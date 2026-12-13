@@ -8,13 +8,6 @@ export const CLIENT_NOTE_TYPES = [
 
 export type ClientNoteTypeValue = (typeof CLIENT_NOTE_TYPES)[number]["value"];
 
-export type ClientNote = {
-  id: string;
-  clientId: string;
-  organizationId: string;
-  type: string;
-  content: string;
-  createdByUserId: string | null;
-  createdAt: Date;
-  updatedAt: Date;
-};
+// Compatibility export for presentation callers. Persistence records are
+// server-owned and must pass through the explicit transport mapper.
+export type { ClientNoteDto as ClientNote } from "@/shared/contracts/clients";

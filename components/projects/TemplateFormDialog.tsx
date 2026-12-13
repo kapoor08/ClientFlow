@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { useForm, useFieldArray } from "react-hook-form";
+import { useWatch, useForm, useFieldArray } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Loader2, Trash2 } from "lucide-react";
@@ -65,7 +65,6 @@ export function TemplateFormDialog({
     control,
     handleSubmit,
     register,
-    watch,
     setValue,
     reset,
     formState: { errors },
@@ -93,18 +92,16 @@ export function TemplateFormDialog({
         name: initial?.name ?? "",
         description: initial?.description ?? "",
         defaultStatus:
-          (initial?.defaultStatus as TemplateFormValues["defaultStatus"]) ??
-          "planning",
+          (initial?.defaultStatus as TemplateFormValues["defaultStatus"]) ?? "planning",
         defaultPriority:
-          (initial?.defaultPriority as TemplateFormValues["defaultPriority"]) ||
-          "none",
+          (initial?.defaultPriority as TemplateFormValues["defaultPriority"]) || "none",
         tasks: initial?.tasks ?? [],
         newTaskTitle: "",
       });
     }
   }, [open, initial, reset]);
 
-  const newTaskTitle = watch("newTaskTitle") ?? "";
+  const newTaskTitle = useWatch({ control, name: "newTaskTitle" }) ?? "";
 
   function addTask() {
     const trimmed = newTaskTitle.trim();
@@ -118,8 +115,7 @@ export function TemplateFormDialog({
       name: values.name,
       description: values.description || null,
       defaultStatus: values.defaultStatus,
-      defaultPriority:
-        values.defaultPriority === "none" ? null : values.defaultPriority,
+      defaultPriority: values.defaultPriority === "none" ? null : values.defaultPriority,
       tasks: values.tasks,
     });
   }
@@ -131,27 +127,21 @@ export function TemplateFormDialog({
         if (!v) onClose();
       }}
     >
-      <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>
-            {initial ? "Edit Template" : "Create Template"}
-          </DialogTitle>
+          <DialogTitle>{initial ? "Edit Template" : "Create Template"}</DialogTitle>
           <DialogDescription>
             Define a reusable project structure with predefined tasks.
           </DialogDescription>
         </DialogHeader>
 
         {error && (
-          <div className="rounded-card border border-danger/20 bg-danger/5 px-4 py-2 text-sm text-danger">
+          <div className="rounded-card border-danger/20 bg-danger/5 text-danger border px-4 py-2 text-sm">
             {error}
           </div>
         )}
 
-        <form
-          id="template-form"
-          onSubmit={handleSubmit(onSubmit)}
-          className="space-y-4 py-2"
-        >
+        <form id="template-form" onSubmit={handleSubmit(onSubmit)} className="space-y-4 py-2">
           <ControlledInput
             name="name"
             label="Template Name*"
@@ -193,15 +183,13 @@ export function TemplateFormDialog({
                 {fields.map((field, i) => (
                   <div
                     key={field.id}
-                    className="flex items-center gap-2 rounded-md border border-border bg-secondary/50 px-3 py-2"
+                    className="border-border bg-secondary/50 flex items-center gap-2 rounded-md border px-3 py-2"
                   >
-                    <span className="flex-1 text-xs text-foreground">
-                      {field.title}
-                    </span>
+                    <span className="text-foreground flex-1 text-xs">{field.title}</span>
                     <button
                       type="button"
                       onClick={() => remove(i)}
-                      className="cursor-pointer text-muted-foreground hover:text-danger"
+                      className="text-muted-foreground hover:text-danger cursor-pointer"
                     >
                       <Trash2 size={12} />
                     </button>
@@ -236,11 +224,7 @@ export function TemplateFormDialog({
         </form>
 
         <DialogFooter>
-          <Button
-            variant="outline"
-            className="cursor-pointer"
-            onClick={onClose}
-          >
+          <Button variant="outline" className="cursor-pointer" onClick={onClose}>
             Cancel
           </Button>
           <Button type="submit" form="template-form" disabled={saving}>

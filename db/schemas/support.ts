@@ -1,4 +1,7 @@
+import { businessChecks } from "./business-checks";
+import { sql } from "drizzle-orm";
 import {
+  index,
   boolean,
   integer,
   jsonb,
@@ -10,53 +13,77 @@ import {
 import { user } from "../auth-schema";
 import { organizations } from "./access";
 import { createdAt, updatedAt } from "./helpers";
+import { utcTransactionTimestamp } from "../utc-timestamps";
 
 // ── Support tickets ───────────────────────────────────────────────────────────
 
-export const supportTickets = pgTable("support_tickets", {
-  id: text("id").primaryKey(),
-  organizationId: text("organization_id")
-    .notNull()
-    .references(() => organizations.id, { onDelete: "cascade" }),
-  createdByUserId: text("created_by_user_id")
-    .notNull()
-    .references(() => user.id),
-  assignedPlatformAdminUserId: text("assigned_platform_admin_user_id").references(
-    () => user.id,
-  ),
-  subject: text("subject").notNull(),
-  description: text("description").notNull(),
-  category: text("category").notNull(),
-  priority: text("priority").notNull().default("normal"),
-  status: text("status").notNull().default("open"),
-  firstResponseDueAt: timestamp("first_response_due_at"),
-  firstRespondedAt: timestamp("first_responded_at"),
-  firstResponseBreachNotifiedAt: timestamp("first_response_breach_notified_at"),
-  resolutionDueAt: timestamp("resolution_due_at"),
-  resolvedAt: timestamp("resolved_at"),
-  resolutionBreachNotifiedAt: timestamp("resolution_breach_notified_at"),
-  closedAt: timestamp("closed_at"),
-  escalationLevel: integer("escalation_level").notNull().default(0),
-  lastEscalatedAt: timestamp("last_escalated_at"),
-  lastActivityAt: timestamp("last_activity_at").defaultNow().notNull(),
-  createdAt: createdAt(),
-  updatedAt: updatedAt(),
-});
+export const supportTickets = pgTable(
+  "support_tickets",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    createdByUserId: text("created_by_user_id")
+      .notNull()
+      .references(() => user.id),
+    assignedPlatformAdminUserId: text("assigned_platform_admin_user_id").references(() => user.id),
+    subject: text("subject").notNull(),
+    description: text("description").notNull(),
+    category: text("category").notNull(),
+    priority: text("priority").notNull().default("normal"),
+    status: text("status").notNull().default("open"),
+    firstResponseDueAt: timestamp("first_response_due_at"),
+    firstRespondedAt: timestamp("first_responded_at"),
+    firstResponseBreachNotifiedAt: timestamp("first_response_breach_notified_at"),
+    resolutionDueAt: timestamp("resolution_due_at"),
+    resolvedAt: timestamp("resolved_at"),
+    resolutionBreachNotifiedAt: timestamp("resolution_breach_notified_at"),
+    closedAt: timestamp("closed_at"),
+    escalationLevel: integer("escalation_level").notNull().default(0),
+    lastEscalatedAt: timestamp("last_escalated_at"),
+    lastActivityAt: timestamp("last_activity_at").default(utcTransactionTimestamp).notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    ...businessChecks("support_tickets"),
+    index("support_tickets_history_idx").on(
+      table.organizationId.asc(),
+      table.createdAt.desc(),
+      table.id.desc(),
+    ),
+  ],
+);
 
-export const supportTicketMessages = pgTable("support_ticket_messages", {
-  id: text("id").primaryKey(),
-  ticketId: text("ticket_id")
-    .notNull()
-    .references(() => supportTickets.id, { onDelete: "cascade" }),
-  authorUserId: text("author_user_id")
-    .notNull()
-    .references(() => user.id),
-  authorRole: text("author_role").notNull(),
-  body: text("body").notNull(),
-  isInternal: boolean("is_internal").notNull().default(false),
-  createdAt: createdAt(),
-  updatedAt: updatedAt(),
-});
+export const supportTicketMessages = pgTable(
+  "support_ticket_messages",
+  {
+    id: text("id").primaryKey(),
+    ticketId: text("ticket_id")
+      .notNull()
+      .references(() => supportTickets.id, { onDelete: "cascade" }),
+    authorUserId: text("author_user_id")
+      .notNull()
+      .references(() => user.id),
+    authorRole: text("author_role").notNull(),
+    body: text("body").notNull(),
+    isInternal: boolean("is_internal").notNull().default(false),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    ...businessChecks("support_ticket_messages"),
+    index("support_messages_history_idx").on(
+      table.ticketId.asc(),
+      table.createdAt.desc(),
+      table.id.desc(),
+    ),
+    index("support_messages_public_history_idx")
+      .on(table.ticketId.asc(), table.createdAt.desc(), table.id.desc())
+      .where(sql`${table.isInternal} = false`),
+  ],
+);
 
 export const supportTicketAttachments = pgTable("support_ticket_attachments", {
   id: text("id").primaryKey(),
@@ -75,17 +102,27 @@ export const supportTicketAttachments = pgTable("support_ticket_attachments", {
   createdAt: createdAt(),
 });
 
-export const supportTicketEvents = pgTable("support_ticket_events", {
-  id: text("id").primaryKey(),
-  ticketId: text("ticket_id")
-    .notNull()
-    .references(() => supportTickets.id, { onDelete: "cascade" }),
-  actorUserId: text("actor_user_id").references(() => user.id),
-  eventType: text("event_type").notNull(),
-  oldValues: jsonb("old_values"),
-  newValues: jsonb("new_values"),
-  createdAt: createdAt(),
-});
+export const supportTicketEvents = pgTable(
+  "support_ticket_events",
+  {
+    id: text("id").primaryKey(),
+    ticketId: text("ticket_id")
+      .notNull()
+      .references(() => supportTickets.id, { onDelete: "cascade" }),
+    actorUserId: text("actor_user_id").references(() => user.id),
+    eventType: text("event_type").notNull(),
+    oldValues: jsonb("old_values"),
+    newValues: jsonb("new_values"),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    index("support_events_history_idx").on(
+      table.ticketId.asc(),
+      table.createdAt.desc(),
+      table.id.desc(),
+    ),
+  ],
+);
 
 export const supportEscalationRules = pgTable(
   "support_escalation_rules",
@@ -124,10 +161,8 @@ export const supportSlaConfig = pgTable(
     updatedAt: updatedAt(),
   },
   (table) => [
-    uniqueIndex("support_sla_config_org_priority_unique").on(
-      table.organizationId,
-      table.priority,
-    ),
+    ...businessChecks("support_sla_config"),
+    uniqueIndex("support_sla_config_org_priority_unique").on(table.organizationId, table.priority),
   ],
 );
 
@@ -143,9 +178,7 @@ export const contactSubmissions = pgTable("contact_submissions", {
   status: text("status").notNull().default("new"),
   processedByUserId: text("processed_by_user_id").references(() => user.id),
   notes: text("notes"),
-  convertedToTicketId: text("converted_to_ticket_id").references(
-    () => supportTickets.id,
-  ),
+  convertedToTicketId: text("converted_to_ticket_id").references(() => supportTickets.id),
   createdAt: createdAt(),
   processedAt: timestamp("processed_at"),
 });

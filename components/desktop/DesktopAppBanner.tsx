@@ -23,6 +23,7 @@ export function DesktopAppBanner() {
     if (typeof window === "undefined") return;
     if (window.electronAPI) return;
     if (window.localStorage.getItem(DISMISS_KEY) === "1") return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Hydrate visibility from browser-only desktop and dismissal state after the server placeholder.
     setVisible(true);
     captureClientEvent(DESKTOP_EVENTS.bannerShown);
   }, []);

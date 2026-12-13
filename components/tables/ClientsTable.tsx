@@ -1,4 +1,5 @@
 "use client";
+import { bindWorkspaceAction } from "@/core/infrastructure/workspace-fetch";
 
 import { useCallback, useState, useTransition } from "react";
 import Link from "next/link";
@@ -17,9 +18,10 @@ import { toast } from "sonner";
 import { getUserInitials } from "@/core/auth";
 import { useDeleteClient } from "@/core/clients/useCase";
 import { CLIENT_STATUS_OPTIONS } from "@/schemas/clients";
-import { loadMoreClientsAction } from "@/server/actions/clients";
+import { loadMoreClientsAction as unbound_loadMoreClientsAction } from "@/server/actions/clients";
 import type { PaginationMeta } from "@/utils/pagination";
-import type { ClientListItem } from "@/server/clients";
+import type { ClientListItemDto as ClientListItem } from "@/shared/contracts/clients";
+const loadMoreClientsAction = bindWorkspaceAction(unbound_loadMoreClientsAction);
 
 // ─── Shared helpers ───────────────────────────────────────────────────────────
 
@@ -40,7 +42,7 @@ function ClientAvatar({
 }) {
   return (
     <div
-      className={`flex shrink-0 items-center justify-center rounded-full bg-brand-100 font-semibold text-primary ${
+      className={`bg-brand-100 text-primary flex shrink-0 items-center justify-center rounded-full font-semibold ${
         size === "md" ? "h-10 w-10 text-sm" : "h-8 w-8 text-xs"
       }`}
     >
@@ -52,7 +54,8 @@ function ClientAvatar({
 // ─── Table columns ────────────────────────────────────────────────────────────
 
 function buildColumns(
-  canWrite: boolean,
+  canEdit: boolean,
+  canDelete: boolean,
   deletingId: string | null,
   onDelete: (clientId: string) => void,
 ): ColumnDef<ClientListItem>[] {
@@ -63,8 +66,8 @@ function buildColumns(
       cell: (client) => (
         <RowActions
           viewHref={`/clients/${client.id}`}
-          editHref={canWrite ? `/clients/${client.id}/edit` : undefined}
-          onDelete={canWrite ? () => onDelete(client.id) : undefined}
+          editHref={canEdit ? `/clients/${client.id}/edit` : undefined}
+          onDelete={canDelete ? () => onDelete(client.id) : undefined}
           isDeleting={deletingId === client.id}
           deleteLabel={client.name}
         />
@@ -75,16 +78,11 @@ function buildColumns(
       header: "Client",
       sortable: true,
       cell: (client) => (
-        <Link
-          href={`/clients/${client.id}`}
-          className="flex items-center gap-3"
-        >
+        <Link href={`/clients/${client.id}`} className="flex items-center gap-3">
           <ClientAvatar name={client.name} email={client.contactEmail} />
           <div>
-            <span className="font-medium text-foreground hover:text-primary">
-              {client.name}
-            </span>
-            <span className="block text-xs text-muted-foreground md:hidden">
+            <span className="text-foreground hover:text-primary font-medium">{client.name}</span>
+            <span className="text-muted-foreground block text-xs md:hidden">
               {client.company || "No company"}
             </span>
           </div>
@@ -96,9 +94,7 @@ function buildColumns(
       header: "Company",
       sortable: true,
       hideOnTablet: true,
-      cell: (client) => (
-        <span className="text-muted-foreground">{client.company || "-"}</span>
-      ),
+      cell: (client) => <span className="text-muted-foreground">{client.company || "-"}</span>,
     },
     {
       key: "contact",
@@ -106,10 +102,8 @@ function buildColumns(
       hideOnMobile: true,
       cell: (client) => (
         <div>
-          <p className="text-sm">
-            {client.contactName || "No primary contact"}
-          </p>
-          <p className="text-xs text-muted-foreground">
+          <p className="text-sm">{client.contactName || "No primary contact"}</p>
+          <p className="text-muted-foreground text-xs">
             {client.contactEmail || client.contactPhone || "-"}
           </p>
         </div>
@@ -121,7 +115,7 @@ function buildColumns(
       sortable: true,
       cell: (client) => (
         <span
-          className={`inline-flex rounded-pill px-2 py-0.5 text-xs font-medium capitalize ${statusBadge[client.status]}`}
+          className={`rounded-pill inline-flex px-2 py-0.5 text-xs font-medium capitalize ${statusBadge[client.status]}`}
         >
           {client.status}
         </span>
@@ -132,9 +126,9 @@ function buildColumns(
       header: "Projects",
       hideOnMobile: true,
       cell: (client) => (
-        <div className="flex items-center gap-1.5 text-muted-foreground">
+        <div className="text-muted-foreground flex items-center gap-1.5">
           <FolderKanban size={13} />
-          <span>{client.projectCount}</span>
+          <span>{client.projectCount ?? "—"}</span>
         </div>
       ),
     },
@@ -144,9 +138,7 @@ function buildColumns(
       sortable: true,
       hideOnTablet: true,
       cell: (client) => (
-        <span className="text-xs text-muted-foreground">
-          {formatDate(client.updatedAt)}
-        </span>
+        <span className="text-muted-foreground text-xs">{formatDate(client.updatedAt)}</span>
       ),
     },
   ];
@@ -164,40 +156,33 @@ function ContactRow({
   if (!value) return null;
   return (
     <div className="flex items-center gap-2.5">
-      <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-secondary">
+      <div className="bg-secondary flex h-6 w-6 shrink-0 items-center justify-center rounded-md">
         <Icon size={11} className="text-muted-foreground" />
       </div>
-      <span className="truncate text-xs text-muted-foreground">{value}</span>
+      <span className="text-muted-foreground truncate text-xs">{value}</span>
     </div>
   );
 }
 
 function ClientGridCard({ client }: { client: ClientListItem }) {
-  const hasContact =
-    client.contactName || client.contactEmail || client.contactPhone;
+  const hasContact = client.contactName || client.contactEmail || client.contactPhone;
 
   return (
     <Link
       href={`/clients/${client.id}`}
-      className="group flex flex-col rounded-card border border-border bg-card shadow-cf-1 transition-all hover:border-primary/30 hover:shadow-cf-2"
+      className="group rounded-card border-border bg-card shadow-cf-1 hover:border-primary/30 hover:shadow-cf-2 flex flex-col border transition-all"
     >
       {/* Header */}
       <div className="flex items-start gap-3 p-5 pb-4">
-        <ClientAvatar
-          name={client.name}
-          email={client.contactEmail}
-          size="md"
-        />
+        <ClientAvatar name={client.name} email={client.contactEmail} size="md" />
         <div className="min-w-0 flex-1">
-          <h3 className="truncate font-semibold text-foreground transition-colors group-hover:text-primary">
+          <h3 className="text-foreground group-hover:text-primary truncate font-semibold transition-colors">
             {client.name}
           </h3>
-          <p className="truncate text-xs text-muted-foreground">
-            {client.company || "No company"}
-          </p>
+          <p className="text-muted-foreground truncate text-xs">{client.company || "No company"}</p>
         </div>
         <span
-          className={`shrink-0 rounded-pill px-2 py-0.5 text-xs font-medium capitalize ${statusBadge[client.status]}`}
+          className={`rounded-pill shrink-0 px-2 py-0.5 text-xs font-medium capitalize ${statusBadge[client.status]}`}
         >
           {client.status}
         </span>
@@ -205,7 +190,7 @@ function ClientGridCard({ client }: { client: ClientListItem }) {
 
       {/* Contact details */}
       {hasContact && (
-        <div className="flex flex-col gap-2 border-t border-border/60 px-5 py-3.5">
+        <div className="border-border/60 flex flex-col gap-2 border-t px-5 py-3.5">
           <ContactRow icon={User} value={client.contactName} />
           <ContactRow icon={Mail} value={client.contactEmail} />
           <ContactRow icon={Phone} value={client.contactPhone} />
@@ -214,16 +199,17 @@ function ClientGridCard({ client }: { client: ClientListItem }) {
 
       {/* Footer */}
       <div
-        className={`flex items-center justify-between px-5 py-3 ${hasContact ? "border-t border-border/60" : "mt-auto border-t border-border/60"}`}
+        className={`flex items-center justify-between px-5 py-3 ${hasContact ? "border-border/60 border-t" : "border-border/60 mt-auto border-t"}`}
       >
-        <div className="flex items-center gap-1.5 text-muted-foreground">
+        <div className="text-muted-foreground flex items-center gap-1.5">
           <FolderKanban size={12} />
           <span className="text-xs">
-            {client.projectCount}{" "}
-            {client.projectCount === 1 ? "project" : "projects"}
+            {client.projectCount === null
+              ? "Projects hidden"
+              : `${client.projectCount} ${client.projectCount === 1 ? "project" : "projects"}`}
           </span>
         </div>
-        <span className="text-[10px] text-muted-foreground">
+        <span className="text-muted-foreground text-[10px]">
           Updated {formatDate(client.updatedAt)}
         </span>
       </div>
@@ -236,13 +222,17 @@ function ClientGridCard({ client }: { client: ClientListItem }) {
 type ClientsTableProps = {
   clients: ClientListItem[];
   pagination: PaginationMeta;
-  canWrite: boolean;
+  canCreate: boolean;
+  canEdit: boolean;
+  canDelete: boolean;
 };
 
 export function ClientsTable({
   clients,
   pagination,
-  canWrite,
+  canCreate,
+  canEdit,
+  canDelete,
 }: ClientsTableProps) {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const deleteClient = useDeleteClient();
@@ -262,9 +252,7 @@ export function ClientsTable({
       await deleteClient.mutateAsync({ clientId });
       toast.success("Client deleted.");
     } catch (err) {
-      toast.error(
-        err instanceof Error ? err.message : "Failed to delete client.",
-      );
+      toast.error(err instanceof Error ? err.message : "Failed to delete client.");
     } finally {
       setDeletingId(null);
     }
@@ -286,7 +274,7 @@ export function ClientsTable({
     [searchParams],
   );
 
-  const columns = buildColumns(canWrite, deletingId, handleDelete);
+  const columns = buildColumns(canEdit, canDelete, deletingId, handleDelete);
 
   const searchExtra = (
     <>
@@ -323,10 +311,10 @@ export function ClientsTable({
       emptyTitle="No clients found."
       emptyDescription="Try a different search term or create your first client."
       emptyAction={
-        canWrite ? (
+        canCreate ? (
           <Link
             href="/clients/new"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+            className="bg-primary text-primary-foreground hover:bg-primary/90 inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-medium"
           >
             Create Client
           </Link>

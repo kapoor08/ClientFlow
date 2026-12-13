@@ -12,11 +12,7 @@ import {
   deleteColumn,
   reorderColumns,
 } from "./repository";
-import type {
-  BoardColumnsResponse,
-  CreateColumnData,
-  UpdateColumnData,
-} from "./entity";
+import type { BoardColumnsResponse, CreateColumnData, UpdateColumnData } from "./entity";
 import type { HttpError } from "@/core/infrastructure";
 import { taskKeys } from "@/core/tasks/useCase";
 
@@ -30,7 +26,7 @@ export function useBoardColumns(
 ): UseQueryResult<BoardColumnsResponse> {
   return useQuery({
     queryKey: columnKeys.list(),
-    queryFn: listColumns,
+    queryFn: ({ signal }) => listColumns({ signal }),
     staleTime: 60 * 1000,
     initialData,
   });
@@ -64,11 +60,7 @@ export function useUpdateColumn(): UseMutationResult<
   });
 }
 
-export function useDeleteColumn(): UseMutationResult<
-  void,
-  HttpError,
-  { columnId: string }
-> {
+export function useDeleteColumn(): UseMutationResult<void, HttpError, { columnId: string }> {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ columnId }) => deleteColumn(columnId),
@@ -79,11 +71,7 @@ export function useDeleteColumn(): UseMutationResult<
   });
 }
 
-export function useReorderColumns(): UseMutationResult<
-  void,
-  HttpError,
-  { orderedIds: string[] }
-> {
+export function useReorderColumns(): UseMutationResult<void, HttpError, { orderedIds: string[] }> {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ orderedIds }) => reorderColumns(orderedIds),

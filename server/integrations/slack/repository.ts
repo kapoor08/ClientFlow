@@ -1,7 +1,7 @@
+import { dbForTenant } from "@/server/db/tenant-db";
 import "server-only";
 
 import { and, eq } from "drizzle-orm";
-import { db } from "@/server/db/client";
 import { orgIntegrations, type SlackIntegrationConfig } from "@/db/schema";
 
 export const SLACK_PROVIDER = "slack" as const;
@@ -29,7 +29,8 @@ function rowFromDb(row: typeof orgIntegrations.$inferSelect): SlackIntegrationRo
 export async function getSlackIntegration(
   organizationId: string,
 ): Promise<SlackIntegrationRow | null> {
-  const [row] = await db
+  const tenantDb = dbForTenant(organizationId);
+  const [row] = await tenantDb
     .select()
     .from(orgIntegrations)
     .where(
@@ -48,7 +49,8 @@ export async function upsertSlackIntegration(input: {
   config: SlackIntegrationConfig;
   installedByUserId: string;
 }): Promise<void> {
-  await db
+  const tenantDb = dbForTenant(input.organizationId);
+  await tenantDb
     .insert(orgIntegrations)
     .values({
       id: crypto.randomUUID(),
@@ -72,7 +74,8 @@ export async function upsertSlackIntegration(input: {
 }
 
 export async function deleteSlackIntegration(organizationId: string): Promise<void> {
-  await db
+  const tenantDb = dbForTenant(organizationId);
+  await tenantDb
     .delete(orgIntegrations)
     .where(
       and(
@@ -83,7 +86,8 @@ export async function deleteSlackIntegration(organizationId: string): Promise<vo
 }
 
 export async function setSlackEnabled(organizationId: string, enabled: boolean): Promise<void> {
-  await db
+  const tenantDb = dbForTenant(organizationId);
+  await tenantDb
     .update(orgIntegrations)
     .set({ enabled, updatedAt: new Date() })
     .where(

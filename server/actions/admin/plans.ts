@@ -2,12 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { getServerSession } from "@/server/auth/session";
-import {
-  createPlan,
-  updatePlan,
-  togglePlanActive,
-  clonePlan,
-} from "@/server/admin/plans";
+import { createPlan, updatePlan, togglePlanActive, clonePlan } from "@/server/admin/plans";
 import { createPlanSchema, planFormSchema, clonePlanSchema } from "@/schemas/admin/plans";
 
 function unauthorized() {
@@ -15,14 +10,12 @@ function unauthorized() {
 }
 
 async function requirePlatformAdmin() {
-  const session = await getServerSession();
+  const session = await getServerSession({ action: "platform-admin" });
   if (!session?.user?.isPlatformAdmin) return null;
   return session;
 }
 
-export async function createPlanAction(
-  values: unknown,
-): Promise<{ error?: string; id?: string }> {
+export async function createPlanAction(values: unknown): Promise<{ error?: string; id?: string }> {
   const session = await requirePlatformAdmin();
   if (!session) return unauthorized();
 
@@ -62,9 +55,7 @@ export async function togglePlanActiveAction(
   return {};
 }
 
-export async function clonePlanAction(
-  values: unknown,
-): Promise<{ error?: string; id?: string }> {
+export async function clonePlanAction(values: unknown): Promise<{ error?: string; id?: string }> {
   const session = await requirePlatformAdmin();
   if (!session) return unauthorized();
 

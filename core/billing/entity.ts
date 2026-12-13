@@ -1,4 +1,5 @@
 import type { PaginationMeta } from "@/utils/pagination";
+import type { BillingInvoiceHistory } from "@/shared/contracts/billing-history";
 
 export type BillingInvoiceItem = {
   id: string;
@@ -43,14 +44,12 @@ export type BillingContext = {
   };
   invoices: BillingInvoiceItem[];
   invoicePagination: PaginationMeta;
+  invoiceHistory: BillingInvoiceHistory;
 };
 
 // ─── Formatting helpers ────────────────────────────────────────────────────────
 
-export function formatPrice(
-  cents: number | null,
-  currencyCode = "USD",
-): string {
+export function formatPrice(cents: number | null, currencyCode = "USD"): string {
   if (cents === null) return "-";
   return new Intl.NumberFormat("en-US", {
     style: "currency",

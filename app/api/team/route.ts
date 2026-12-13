@@ -1,10 +1,11 @@
+import { withWorkspaceRequest } from "@/server/auth/workspace-scope";
 import { NextResponse } from "next/server";
 import { listTeamMembersForUser } from "@/server/team";
 import { requireAuth, apiErrorResponse, ApiError } from "@/server/api/helpers";
 
-export async function GET() {
+export const GET = withWorkspaceRequest(async function GET() {
   try {
-    const { userId } = await requireAuth();
+    const { userId } = await requireAuth({ feature: "teams" });
     const result = await listTeamMembersForUser(userId);
 
     if (!result.access) {
@@ -26,4 +27,4 @@ export async function GET() {
   } catch (err) {
     return apiErrorResponse(err);
   }
-}
+});

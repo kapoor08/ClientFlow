@@ -7,7 +7,7 @@ import { getInvitationsModuleAccessForUser } from "@/server/invitations";
 import { getServerSession } from "@/server/auth/session";
 
 export default async function NewInvitationPage() {
-  const session = await getServerSession();
+  const session = await getServerSession({ feature: "teams" });
   const access = await getInvitationsModuleAccessForUser(session!.user.id);
 
   if (!access || !access.canWrite) {
@@ -21,7 +21,7 @@ export default async function NewInvitationPage() {
       action={
         <Link
           href="/invitations"
-          className="inline-flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
+          className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 text-sm transition-colors"
         >
           <ArrowLeft size={14} />
           Back to Invitations

@@ -1,7 +1,7 @@
+import { dbForTenant } from "@/server/db/tenant-db";
 import "server-only";
 
 import { and, eq } from "drizzle-orm";
-import { db } from "@/server/db/client";
 import { orgIntegrations, type TeamsIntegrationConfig } from "@/db/schema";
 
 export const TEAMS_PROVIDER = "teams" as const;
@@ -29,7 +29,8 @@ function rowFromDb(row: typeof orgIntegrations.$inferSelect): TeamsIntegrationRo
 export async function getTeamsIntegration(
   organizationId: string,
 ): Promise<TeamsIntegrationRow | null> {
-  const [row] = await db
+  const tenantDb = dbForTenant(organizationId);
+  const [row] = await tenantDb
     .select()
     .from(orgIntegrations)
     .where(
@@ -48,7 +49,8 @@ export async function upsertTeamsIntegration(input: {
   config: TeamsIntegrationConfig;
   installedByUserId: string;
 }): Promise<void> {
-  await db
+  const tenantDb = dbForTenant(input.organizationId);
+  await tenantDb
     .insert(orgIntegrations)
     .values({
       id: crypto.randomUUID(),
@@ -72,7 +74,8 @@ export async function upsertTeamsIntegration(input: {
 }
 
 export async function deleteTeamsIntegration(organizationId: string): Promise<void> {
-  await db
+  const tenantDb = dbForTenant(organizationId);
+  await tenantDb
     .delete(orgIntegrations)
     .where(
       and(

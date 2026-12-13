@@ -1,3 +1,4 @@
+import { boundedPaginationOptions } from "@/schemas/pagination";
 import "server-only";
 
 import { and, count, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
@@ -27,6 +28,7 @@ type ListAdminInvitationsOptions = {
 export async function listAdminInvitations(
   opts: ListAdminInvitationsOptions = {},
 ): Promise<PaginatedResult<AdminInvitationRow>> {
+  opts = boundedPaginationOptions(opts, 20);
   const { query, page = 1, pageSize = 20, status } = opts;
 
   // ── WHERE conditions ────────────────────────────────────────────────────────

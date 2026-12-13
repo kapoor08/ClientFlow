@@ -1,3 +1,4 @@
+import { omitDeniedModuleRead } from "@/server/auth/module-action";
 import { redirect } from "next/navigation";
 import { ListPageLayout } from "@/components/layout/templates/ListPageLayout";
 import { Breadcrumbs } from "@/components/common/Breadcrumbs";
@@ -7,15 +8,15 @@ import { listClientsForUser } from "@/server/clients";
 import { getServerSession } from "@/server/auth/session";
 
 export default async function NewProjectPage() {
-  const session = await getServerSession();
+  const session = await getServerSession({ feature: "projects" });
   const userId = session!.user.id;
 
   const [access, clientsResult] = await Promise.all([
     getProjectModuleAccessForUser(userId),
-    listClientsForUser(userId, { pageSize: 500 }),
+    omitDeniedModuleRead(() => listClientsForUser(userId, { pageSize: 500 }), { clients: [] }),
   ]);
 
-  if (!access || !access.canWrite) {
+  if (!access || !access.canCreate) {
     redirect("/unauthorized");
   }
 

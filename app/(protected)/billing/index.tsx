@@ -1,24 +1,35 @@
+import { paginationForPage } from "@/schemas/pagination";
 import { ListPageLayout } from "@/components/layout/templates/ListPageLayout";
 import { getServerSession } from "@/server/auth/session";
 import { getBillingContextForUser } from "@/server/billing";
 import { getPublicPlans } from "@/server/public/plans";
 import { billingSearchParamsCache } from "@/core/billing/searchParams";
 import { BillingContent } from "@/components/billing";
+import { billingHistoryFiltersSchema } from "@/schemas/billing-history";
 
 type BillingPageProps = {
   searchParams: Promise<Record<string, string | string[]>>;
 };
 
 const BillingPage = async ({ searchParams }: BillingPageProps) => {
-  const session = await getServerSession();
+  const session = await getServerSession({ action: "billing" });
   const params = await searchParams;
-  const { dateFrom, dateTo, status, page, pageSize } =
-    billingSearchParamsCache.parse(params);
+  const {
+    dateFrom,
+    dateTo,
+    status,
+    page: requestedPage,
+    pageSize: requestedPageSize,
+  } = billingSearchParamsCache.parse(params);
+  const { page, pageSize } = paginationForPage(requestedPage, requestedPageSize);
 
-  const billing = await getBillingContextForUser(session!.user.id, {
+  const filters = billingHistoryFiltersSchema.safeParse({
     dateFrom: dateFrom ? new Date(dateFrom) : undefined,
     dateTo: dateTo ? new Date(dateTo) : undefined,
     status: status || undefined,
+  });
+  const billing = await getBillingContextForUser(session!.user.id, {
+    ...(filters.success ? filters.data : {}),
     page,
     pageSize,
   });
@@ -51,6 +62,7 @@ const BillingPage = async ({ searchParams }: BillingPageProps) => {
         inv.createdAt instanceof Date ? inv.createdAt.toISOString() : String(inv.createdAt),
     })),
     invoicePagination: billing.invoicePagination,
+    invoiceHistory: billing.invoiceHistory,
   };
 
   const showSuccess = params["success"] === "1";
@@ -58,10 +70,7 @@ const BillingPage = async ({ searchParams }: BillingPageProps) => {
   const plans = await getPublicPlans();
 
   return (
-    <ListPageLayout
-      title="Billing"
-      description="Manage your subscription and invoices"
-    >
+    <ListPageLayout title="Billing" description="Manage your subscription and invoices">
       <BillingContent
         billing={serialized}
         showSuccess={showSuccess}

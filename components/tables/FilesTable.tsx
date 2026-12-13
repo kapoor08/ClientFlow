@@ -1,4 +1,5 @@
 "use client";
+import { bindWorkspaceAction } from "@/core/infrastructure/workspace-fetch";
 
 import { useCallback, useState, useTransition } from "react";
 import Link from "next/link";
@@ -22,12 +23,7 @@ import {
   RowActions,
   type ColumnDef,
 } from "@/components/data-table";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   Dialog,
   DialogContent,
@@ -39,31 +35,29 @@ import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { parseAsString, useQueryState } from "nuqs";
 import { useDeleteFile } from "@/core/files/useCase";
-import { loadMoreFilesAction } from "@/server/actions/files";
+import { loadMoreFilesAction as unbound_loadMoreFilesAction } from "@/server/actions/files";
 import type { OrgFileListItem } from "@/core/files/entity";
-import {
-  FilePreviewModal,
-  type PreviewFile,
-} from "@/components/files/FilePreviewModal";
+import { FilePreviewModal, type PreviewFile } from "@/components/files/FilePreviewModal";
 import type { PaginationMeta } from "@/utils/pagination";
 import { cn } from "@/utils/cn";
 import { formatBytes } from "@/utils/file";
 import { formatDate } from "@/utils/date";
+const loadMoreFilesAction = bindWorkspaceAction(unbound_loadMoreFilesAction);
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-function getFileIcon(mimeType: string | null) {
-  if (!mimeType) return File;
-  if (mimeType.startsWith("image/")) return FileImage;
-  if (mimeType.startsWith("video/")) return FileVideo;
-  if (mimeType === "application/pdf") return FileText;
+function getFileIcon(mimeType: string | null, size = 28) {
+  if (!mimeType) return <File size={size} />;
+  if (mimeType.startsWith("image/")) return <FileImage size={size} />;
+  if (mimeType.startsWith("video/")) return <FileVideo size={size} />;
+  if (mimeType === "application/pdf") return <FileText size={size} />;
   if (mimeType.includes("spreadsheet") || mimeType.includes("excel") || mimeType === "text/csv")
-    return FileSpreadsheet;
+    return <FileSpreadsheet size={size} />;
   if (mimeType.includes("word") || mimeType.includes("document") || mimeType.startsWith("text/"))
-    return FileText;
+    return <FileText size={size} />;
   if (mimeType.includes("zip") || mimeType.includes("tar") || mimeType.includes("archive"))
-    return Archive;
-  return File;
+    return <Archive size={size} />;
+  return <File size={size} />;
 }
 
 function getIconBg(mimeType: string | null): string {
@@ -73,11 +67,9 @@ function getIconBg(mimeType: string | null): string {
   if (mimeType === "application/pdf") return "bg-danger/10 text-danger";
   if (mimeType.includes("spreadsheet") || mimeType.includes("excel") || mimeType === "text/csv")
     return "bg-success/10 text-success";
-  if (mimeType.includes("word") || mimeType.includes("document"))
-    return "bg-info/10 text-info";
+  if (mimeType.includes("word") || mimeType.includes("document")) return "bg-info/10 text-info";
   return "bg-muted text-muted-foreground";
 }
-
 
 // ─── Grid Card ────────────────────────────────────────────────────────────────
 
@@ -95,45 +87,45 @@ function FileGridCard({
   onDelete: (id: string) => void;
 }) {
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const Icon = getFileIcon(file.mimeType);
+  const icon = getFileIcon(file.mimeType);
   const iconBg = getIconBg(file.mimeType);
   const isDeleting = deletingId === file.id;
 
   return (
     <>
-      <div className="group flex flex-col rounded-card border border-border bg-card shadow-cf-1 transition-all hover:shadow-cf-2 overflow-hidden">
+      <div className="group rounded-card border-border bg-card shadow-cf-1 hover:shadow-cf-2 flex flex-col overflow-hidden border transition-all">
         {/* Icon area */}
         <div className={cn("flex items-center justify-center py-8", iconBg, "bg-opacity-40")}>
           <div className={cn("flex h-14 w-14 items-center justify-center rounded-2xl", iconBg)}>
-            <Icon size={28} />
+            {icon}
           </div>
         </div>
 
         {/* Info */}
-        <div className="flex flex-col gap-1 p-3 flex-1">
+        <div className="flex flex-1 flex-col gap-1 p-3">
           <p
-            className="truncate text-sm font-semibold text-foreground leading-snug"
+            className="text-foreground truncate text-sm leading-snug font-semibold"
             title={file.fileName}
           >
             {file.fileName}
           </p>
           <Link
             href={`/projects/${file.projectId}`}
-            className="truncate text-xs text-primary hover:underline"
+            className="text-primary truncate text-xs hover:underline"
             onClick={(e) => e.stopPropagation()}
           >
             {file.projectName}
           </Link>
           {file.clientName && (
-            <p className="truncate text-xs text-muted-foreground">{file.clientName}</p>
+            <p className="text-muted-foreground truncate text-xs">{file.clientName}</p>
           )}
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between gap-2 border-t border-border px-3 py-2">
+        <div className="border-border flex items-center justify-between gap-2 border-t px-3 py-2">
           <div className="flex flex-col">
-            <span className="text-[10px] text-muted-foreground">{formatBytes(file.sizeBytes)}</span>
-            <span className="text-[10px] text-muted-foreground">{formatDate(file.createdAt)}</span>
+            <span className="text-muted-foreground text-[10px]">{formatBytes(file.sizeBytes)}</span>
+            <span className="text-muted-foreground text-[10px]">{formatDate(file.createdAt)}</span>
           </div>
           <TooltipProvider>
             <div className="flex items-center gap-0.5">
@@ -141,8 +133,14 @@ function FileGridCard({
                 <TooltipTrigger asChild>
                   <button
                     type="button"
-                    onClick={() => onPreview({ fileName: file.fileName, storageUrl: file.storageUrl, mimeType: file.mimeType })}
-                    className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                    onClick={() =>
+                      onPreview({
+                        fileName: file.fileName,
+                        storageUrl: file.storageUrl,
+                        mimeType: file.mimeType,
+                      })
+                    }
+                    className="text-muted-foreground hover:bg-secondary hover:text-foreground flex h-7 w-7 cursor-pointer items-center justify-center rounded-md transition-colors"
                   >
                     <Eye size={14} />
                   </button>
@@ -156,7 +154,7 @@ function FileGridCard({
                     download={file.fileName}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                    className="text-muted-foreground hover:bg-secondary hover:text-foreground flex h-7 w-7 cursor-pointer items-center justify-center rounded-md transition-colors"
                   >
                     <Download size={14} />
                   </a>
@@ -170,9 +168,13 @@ function FileGridCard({
                       type="button"
                       disabled={isDeleting}
                       onClick={() => setDeleteOpen(true)}
-                      className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-danger/10 hover:text-danger disabled:opacity-40"
+                      className="text-muted-foreground hover:bg-danger/10 hover:text-danger flex h-7 w-7 cursor-pointer items-center justify-center rounded-md transition-colors disabled:opacity-40"
                     >
-                      {isDeleting ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
+                      {isDeleting ? (
+                        <Loader2 size={14} className="animate-spin" />
+                      ) : (
+                        <Trash2 size={14} />
+                      )}
                     </button>
                   </TooltipTrigger>
                   <TooltipContent>Delete</TooltipContent>
@@ -188,12 +190,30 @@ function FileGridCard({
           <DialogHeader>
             <DialogTitle>Confirm delete</DialogTitle>
           </DialogHeader>
-          <p className="text-sm text-muted-foreground">
-            Are you sure you want to delete &ldquo;{file.fileName}&rdquo;? This action cannot be undone.
+          <p className="text-muted-foreground text-sm">
+            Are you sure you want to delete &ldquo;{file.fileName}&rdquo;? This action cannot be
+            undone.
           </p>
           <DialogFooter>
-            <Button variant="outline" size="sm" onClick={() => setDeleteOpen(false)} className="cursor-pointer">Cancel</Button>
-            <Button variant="destructive" size="sm" onClick={() => { setDeleteOpen(false); onDelete(file.id); }} className="cursor-pointer">Delete</Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setDeleteOpen(false)}
+              className="cursor-pointer"
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={() => {
+                setDeleteOpen(false);
+                onDelete(file.id);
+              }}
+              className="cursor-pointer"
+            >
+              Delete
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -216,7 +236,13 @@ function buildColumns(
       headerClassName: "w-24",
       cell: (file) => (
         <RowActions
-          onPreview={() => onPreview({ fileName: file.fileName, storageUrl: file.storageUrl, mimeType: file.mimeType })}
+          onPreview={() =>
+            onPreview({
+              fileName: file.fileName,
+              storageUrl: file.storageUrl,
+              mimeType: file.mimeType,
+            })
+          }
           downloadHref={file.storageUrl}
           downloadFileName={file.fileName}
           onDelete={canDelete ? () => onDelete(file.id) : undefined}
@@ -230,14 +256,19 @@ function buildColumns(
       header: "File",
       sortable: true,
       cell: (file) => {
-        const Icon = getFileIcon(file.mimeType);
+        const icon = getFileIcon(file.mimeType, 15);
         const iconBg = getIconBg(file.mimeType);
         return (
           <div className="flex items-center gap-3">
-            <div className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-lg", iconBg)}>
-              <Icon size={15} />
+            <div
+              className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-lg", iconBg)}
+            >
+              {icon}
             </div>
-            <span className="max-w-60 truncate text-sm font-medium text-foreground" title={file.fileName}>
+            <span
+              className="text-foreground max-w-60 truncate text-sm font-medium"
+              title={file.fileName}
+            >
               {file.fileName}
             </span>
           </div>
@@ -249,7 +280,10 @@ function buildColumns(
       header: "Project",
       hideOnMobile: true,
       cell: (file) => (
-        <Link href={`/projects/${file.projectId}`} className="text-sm text-muted-foreground hover:text-primary">
+        <Link
+          href={`/projects/${file.projectId}`}
+          className="text-muted-foreground hover:text-primary text-sm"
+        >
           {file.projectName}
         </Link>
       ),
@@ -260,11 +294,14 @@ function buildColumns(
       hideOnTablet: true,
       cell: (file) =>
         file.clientId ? (
-          <Link href={`/clients/${file.clientId}`} className="text-sm text-muted-foreground hover:text-primary">
+          <Link
+            href={`/clients/${file.clientId}`}
+            className="text-muted-foreground hover:text-primary text-sm"
+          >
             {file.clientName ?? "-"}
           </Link>
         ) : (
-          <span className="text-sm text-muted-foreground">-</span>
+          <span className="text-muted-foreground text-sm">-</span>
         ),
     },
     {
@@ -273,7 +310,7 @@ function buildColumns(
       sortable: true,
       hideOnTablet: true,
       cell: (file) => (
-        <span className="text-sm text-muted-foreground">{formatBytes(file.sizeBytes)}</span>
+        <span className="text-muted-foreground text-sm">{formatBytes(file.sizeBytes)}</span>
       ),
     },
     {
@@ -281,7 +318,7 @@ function buildColumns(
       header: "Uploaded",
       sortable: true,
       cell: (file) => (
-        <span className="text-xs text-muted-foreground">{formatDate(file.createdAt)}</span>
+        <span className="text-muted-foreground text-xs">{formatDate(file.createdAt)}</span>
       ),
     },
   ];
@@ -294,11 +331,11 @@ type ProjectOption = { id: string; name: string };
 type FilesTableProps = {
   initialFiles: OrgFileListItem[];
   pagination: PaginationMeta;
-  canWrite: boolean;
+  canDelete: boolean;
   projects: ProjectOption[];
 };
 
-export function FilesTable({ initialFiles, pagination, canWrite, projects }: FilesTableProps) {
+export function FilesTable({ initialFiles, pagination, canDelete, projects }: FilesTableProps) {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [previewFile, setPreviewFile] = useState<PreviewFile | null>(null);
   const deleteFile = useDeleteFile();
@@ -340,7 +377,7 @@ export function FilesTable({ initialFiles, pagination, canWrite, projects }: Fil
     }
   };
 
-  const columns = buildColumns(canWrite, deletingId, handleDelete, setPreviewFile);
+  const columns = buildColumns(canDelete, deletingId, handleDelete, setPreviewFile);
 
   const searchExtra = (
     <>
@@ -371,7 +408,7 @@ export function FilesTable({ initialFiles, pagination, canWrite, projects }: Fil
         gridCard={(file) => (
           <FileGridCard
             file={file}
-            canDelete={canWrite}
+            canDelete={canDelete}
             deletingId={deletingId}
             onPreview={setPreviewFile}
             onDelete={handleDelete}

@@ -1,4 +1,5 @@
 import "server-only";
+import { safeOutboundRequest, parsePublicHttpsUrl } from "@/server/security/outbound-http";
 
 /**
  * Thin wrapper around POSTing JSON to a Power Automate webhook. The URL
@@ -10,7 +11,7 @@ export async function postToPowerAutomate(input: {
   webhookUrl: string;
   payload: Record<string, unknown>;
 }): Promise<{ ok: boolean; status: number; body: string }> {
-  const res = await fetch(input.webhookUrl, {
+  const res = await safeOutboundRequest(input.webhookUrl, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input.payload),
@@ -31,7 +32,7 @@ export async function postToPowerAutomate(input: {
 export function isValidPowerAutomateUrl(raw: string): boolean {
   let url: URL;
   try {
-    url = new URL(raw);
+    url = parsePublicHttpsUrl(raw);
   } catch {
     return false;
   }

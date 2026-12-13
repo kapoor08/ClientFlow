@@ -11,11 +11,7 @@ import {
   updateProjectTemplate,
   deleteProjectTemplate,
 } from "./repository";
-import type {
-  ProjectTemplate,
-  ProjectTemplateInput,
-  ProjectTemplateListResponse,
-} from "./entity";
+import type { ProjectTemplate, ProjectTemplateInput, ProjectTemplateListResponse } from "./entity";
 import type { HttpError } from "@/core/infrastructure";
 
 export const projectTemplateKeys = {
@@ -26,7 +22,7 @@ export const projectTemplateKeys = {
 export function useProjectTemplates(): UseQueryResult<ProjectTemplateListResponse, HttpError> {
   return useQuery({
     queryKey: projectTemplateKeys.list(),
-    queryFn: listProjectTemplates,
+    queryFn: ({ signal }) => listProjectTemplates({ signal }),
   });
 }
 
@@ -58,11 +54,7 @@ export function useUpdateProjectTemplate(): UseMutationResult<
   });
 }
 
-export function useDeleteProjectTemplate(): UseMutationResult<
-  void,
-  HttpError,
-  string
-> {
+export function useDeleteProjectTemplate(): UseMutationResult<void, HttpError, string> {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: deleteProjectTemplate,

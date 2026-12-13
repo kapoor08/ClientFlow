@@ -1,18 +1,17 @@
+import { parsePageNumber, parsePageSize } from "@/utils/pagination-search";
 import { z } from "zod";
-import { createSearchParamsCache, parseAsInteger, parseAsString } from "nuqs/server";
+import { createSearchParamsCache, parseAsString } from "nuqs/server";
 
 export const adminBillingSearchParamsCache = createSearchParamsCache({
   q: parseAsString.withDefault(""),
-  page: parseAsInteger.withDefault(1),
-  pageSize: parseAsInteger.withDefault(20),
+  page: parsePageNumber.withDefault(1),
+  pageSize: parsePageSize.withDefault(20),
   status: parseAsString.withDefault(""),
   plan: parseAsString.withDefault(""),
   cycle: parseAsString.withDefault(""),
 });
 
-export type AdminBillingSearchParams = ReturnType<
-  typeof adminBillingSearchParamsCache.parse
->;
+export type AdminBillingSearchParams = ReturnType<typeof adminBillingSearchParamsCache.parse>;
 
 // ── Mutation schemas ──────────────────────────────────────────────────────────
 

@@ -1,0 +1,19 @@
+# Mutation results and notification delivery (CF-041)
+
+Current transport update: CF-043 replaces browser provider signatures with bounded authenticated content endpoints and 15-minute project reservations. See [bounded uploads](BOUNDED_UPLOADS.md) for current limits, protocol and cutover requirements. Earlier implementation records below describe their original rollout.
+
+A successful client or file mutation reports the committed domain result. Recipient lookup, notification storage, email and push delivery run in the durable worker. Delivery failures cannot turn a successful mutation into an HTTP error or delay its response. CF-040 established this boundary for client create/update; CF-041 extends it to project file finalization.
+
+Migration `0047_file_notification_commit.sql` captures the upload audit and per-recipient delivery intents inside the file insert transaction. The file service sets transaction-local actor context in the same Neon HTTP batch. File metadata, quota charge, reservation consumption, audit and outbox commit together. An audit/outbox insert failure rolls all of them back; the pending upload intent remains retryable. The request performs no notification lookup or dispatch after commit.
+
+Repeated or concurrent finalization with the same upload intent returns the same `{ fileId }`, without another quota charge or destination set. A lost database commit acknowledgement is recovered by looking up the tenant/user-bound committed file. If the database remains unreachable, the result can still be ambiguous; retain and reuse the upload intent when retrying. `POST /api/files` retains its 201 response and `{ fileId }` body, including replay.
+
+Client create/update responses also remain successful while the worker retries delivery. Ordinary session client-create requests do not acquire request idempotency through this change: independently repeating a create after an ambiguous network response can still create another client. Integrations needing that protection should use the existing keyed v1 create API.
+
+File delivery retains the `shared_file_uploaded` preference and captures current active organization members. The snapshot contains the file name and project reference, without storage credentials or asset URLs. Delivery rechecks current membership/user eligibility and skips missing files or unavailable/foreign projects. Email retains suppression/category checks and uses the `files` module. These checks do not revoke messages already delivered before access changed.
+
+The existing domain-outbox scheduler handles file jobs; no new scheduler or provider configuration is needed. Stable IDs, lease fencing, bounded retries, retention and operator review follow [DOMAIN_OUTBOX.md](DOMAIN_OUTBOX.md). Local notification insertion/acknowledgement is atomic. External delivery remains at least once.
+
+Deploy the new file writer and worker with migration 0047 as a coordinated release. Quiesce old writers/workers during cutover to prevent direct-dispatch duplicates and ensure file eligibility checks are active. Apply using `npm run db:migrate` (`npm.cmd run db:migrate` on Windows). The migration adds a file INSERT capture trigger and updates the local notification completion function. It performs no historical backfill or provider calls. File deletion/storage cleanup remains outside CF-041.
+
+Verification uses isolated PostgreSQL schemas with mocked identity and providers. Tests inject notification/email failure, audit/outbox insert failure, concurrent finalization and lost commit acknowledgement. They assert successful HTTP results, stable IDs, one file/quota charge, atomic rollback, persisted retries and eventual delivery. Deleted files, archived projects and revoked members are excluded at delivery. Services, routes, transaction adapter, migration and database constraints are real.

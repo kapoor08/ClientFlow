@@ -1,10 +1,11 @@
+import { withWorkspaceRequest } from "@/server/auth/workspace-scope";
 import { NextRequest, NextResponse } from "next/server";
 import { getAnalyticsSummaryForUser } from "@/server/analytics";
 import { requireAuth, apiErrorResponse, ApiError } from "@/server/api/helpers";
 
-export async function GET(request: NextRequest) {
+export const GET = withWorkspaceRequest(async function GET(request: NextRequest) {
   try {
-    const { userId } = await requireAuth();
+    const { userId } = await requireAuth({ feature: "analytics" });
     const { searchParams } = request.nextUrl;
 
     const dateFromParam = searchParams.get("dateFrom");
@@ -30,4 +31,4 @@ export async function GET(request: NextRequest) {
   } catch (err) {
     return apiErrorResponse(err);
   }
-}
+});

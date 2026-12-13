@@ -1,3 +1,4 @@
+import { paginationForPage } from "@/schemas/pagination";
 import { PageHeader } from "@/components/ui/page-header";
 import { BillingWebhookEventsTable } from "@/components/admin/billing-webhook-events/BillingWebhookEventsTable";
 import { listBillingWebhookEvents } from "@/server/admin/billing-webhook-events";
@@ -8,9 +9,12 @@ export default async function Page({
 }: {
   searchParams: Promise<Record<string, string | string[]>>;
 }) {
-  const { page, pageSize, status } = adminBillingWebhookEventsSearchParamsCache.parse(
-    await searchParams,
-  );
+  const {
+    page: requestedPage,
+    pageSize: requestedPageSize,
+    status,
+  } = adminBillingWebhookEventsSearchParamsCache.parse(await searchParams);
+  const { page, pageSize } = paginationForPage(requestedPage, requestedPageSize);
 
   const result = await listBillingWebhookEvents({
     page,
@@ -22,7 +26,7 @@ export default async function Page({
     <div>
       <PageHeader
         title="Stripe webhook events"
-        description="Inbound events from Stripe. Failed rows can be replayed once the underlying issue is fixed - the same dispatcher the live route uses runs the replay."
+        description="Inbound Stripe events and notification work. Deferred events retry when prerequisites become available. Failed or interrupted events can be retried after their cause is fixed. Legacy events and uncertain notifications require reconciliation."
       />
       <BillingWebhookEventsTable data={result.data} pagination={result.pagination} />
     </div>

@@ -1,4 +1,5 @@
 "use client";
+import { reportDiagnostic } from "@/server/observability/diagnostics";
 
 import { useEffect, useState } from "react";
 import { BellRing, BellOff, Loader2 } from "lucide-react";
@@ -15,12 +16,20 @@ export function PushEnableButton() {
 
   useEffect(() => {
     if (!("Notification" in window) || !("serviceWorker" in navigator)) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Hydrate notification capability from browser-only APIs after the unsupported server placeholder.
     setSupported(true);
 
     // Register service worker
     navigator.serviceWorker
       .register("/sw.js")
-      .catch((err) => console.warn("SW registration failed:", err));
+      .catch((err) =>
+        reportDiagnostic(
+          "warn",
+          "application.components.notifications.pushenablebutton",
+          "SW registration failed:",
+          err,
+        ),
+      );
 
     // Check current subscription state
     navigator.serviceWorker.ready.then((reg) => {
@@ -46,7 +55,12 @@ export function PushEnableButton() {
         setSubscribed(!!endpoint);
       }
     } catch (err) {
-      console.error("Push toggle failed:", err);
+      reportDiagnostic(
+        "error",
+        "application.components.notifications.pushenablebutton",
+        "Push toggle failed:",
+        err,
+      );
     } finally {
       setLoading(false);
     }
@@ -58,7 +72,7 @@ export function PushEnableButton() {
       size="sm"
       onClick={toggle}
       disabled={loading}
-      className="gap-2 cursor-pointer"
+      className="cursor-pointer gap-2"
     >
       {loading ? (
         <Loader2 size={14} className="animate-spin" />

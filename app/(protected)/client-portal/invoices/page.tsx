@@ -1,3 +1,4 @@
+import { readModuleForPage } from "@/server/auth/page-access";
 import { redirect } from "next/navigation";
 import { getServerSession } from "@/server/auth/session";
 import { getOrganizationSettingsContextForUser } from "@/server/organization-settings";
@@ -23,22 +24,20 @@ const STATUS_LABELS: Record<string, string> = {
 };
 
 export default async function ClientPortalInvoicesPage() {
-  const session = await getServerSession();
+  const session = await getServerSession({ feature: "client-portal" });
   if (!session?.user) redirect("/auth/sign-in");
 
   const ctx = await getOrganizationSettingsContextForUser(session.user.id);
   if (!ctx || ctx.roleKey !== "client") redirect("/dashboard");
 
-  const invoices = await getPortalInvoicesForUser(session.user.id);
+  const invoices = await readModuleForPage(() => getPortalInvoicesForUser(session.user.id));
   if (!invoices) redirect("/dashboard");
 
   return (
     <div>
       <div className="mb-6">
-        <h1 className="font-display text-2xl font-semibold text-foreground">
-          Invoices
-        </h1>
-        <p className="mt-1 text-sm text-muted-foreground">
+        <h1 className="font-display text-foreground text-2xl font-semibold">Invoices</h1>
+        <p className="text-muted-foreground mt-1 text-sm">
           {invoices.length} invoice{invoices.length !== 1 ? "s" : ""} on record
         </p>
       </div>
@@ -50,23 +49,23 @@ export default async function ClientPortalInvoicesPage() {
           description="Invoices will appear here once they are issued."
         />
       ) : (
-        <div className="overflow-hidden rounded-card border border-border bg-card shadow-cf-1">
+        <div className="rounded-card border-border bg-card shadow-cf-1 overflow-hidden border">
           <table className="w-full text-sm">
             <thead>
-              <tr className="border-b border-border bg-secondary/50">
-                <th className="px-4 py-3 text-left text-xs font-semibold text-muted-foreground">
+              <tr className="border-border bg-secondary/50 border-b">
+                <th className="text-muted-foreground px-4 py-3 text-left text-xs font-semibold">
                   Date
                 </th>
-                <th className="px-4 py-3 text-left text-xs font-semibold text-muted-foreground">
+                <th className="text-muted-foreground px-4 py-3 text-left text-xs font-semibold">
                   Status
                 </th>
-                <th className="px-4 py-3 text-right text-xs font-semibold text-muted-foreground">
+                <th className="text-muted-foreground px-4 py-3 text-right text-xs font-semibold">
                   Amount
                 </th>
-                <th className="hidden px-4 py-3 text-left text-xs font-semibold text-muted-foreground md:table-cell">
+                <th className="text-muted-foreground hidden px-4 py-3 text-left text-xs font-semibold md:table-cell">
                   Due
                 </th>
-                <th className="hidden px-4 py-3 text-left text-xs font-semibold text-muted-foreground md:table-cell">
+                <th className="text-muted-foreground hidden px-4 py-3 text-left text-xs font-semibold md:table-cell">
                   Paid
                 </th>
                 <th className="w-10" />
@@ -76,9 +75,9 @@ export default async function ClientPortalInvoicesPage() {
               {invoices.map((inv) => (
                 <tr
                   key={inv.id}
-                  className="border-b border-border last:border-0 hover:bg-secondary/30 transition-colors"
+                  className="border-border hover:bg-secondary/30 border-b transition-colors last:border-0"
                 >
-                  <td className="px-4 py-3 text-foreground">
+                  <td className="text-foreground px-4 py-3">
                     {new Date(inv.createdAt).toLocaleDateString("en-US", {
                       month: "short",
                       day: "numeric",
@@ -87,26 +86,27 @@ export default async function ClientPortalInvoicesPage() {
                   </td>
                   <td className="px-4 py-3">
                     <span
-                      className={`inline-flex rounded-pill px-2 py-0.5 text-xs font-medium ${STATUS_STYLES[inv.status] ?? "bg-secondary text-muted-foreground"}`}
+                      className={`rounded-pill inline-flex px-2 py-0.5 text-xs font-medium ${STATUS_STYLES[inv.status] ?? "bg-secondary text-muted-foreground"}`}
                     >
                       {STATUS_LABELS[inv.status] ?? inv.status}
                     </span>
                   </td>
-                  <td className="px-4 py-3 text-right font-medium text-foreground">
+                  <td className="text-foreground px-4 py-3 text-right font-medium">
                     {inv.status === "paid"
                       ? formatCurrency(inv.amountPaidCents, inv.currencyCode)
                       : formatCurrency(inv.amountDueCents, inv.currencyCode)}
                   </td>
-                  <td className="hidden px-4 py-3 text-xs text-muted-foreground md:table-cell">
+                  <td className="text-muted-foreground hidden px-4 py-3 text-xs md:table-cell">
                     {inv.dueAt
                       ? new Date(inv.dueAt).toLocaleDateString("en-US", {
                           month: "short",
                           day: "numeric",
                           year: "numeric",
+                          timeZone: "UTC",
                         })
                       : "-"}
                   </td>
-                  <td className="hidden px-4 py-3 text-xs text-muted-foreground md:table-cell">
+                  <td className="text-muted-foreground hidden px-4 py-3 text-xs md:table-cell">
                     {inv.paidAt
                       ? new Date(inv.paidAt).toLocaleDateString("en-US", {
                           month: "short",
@@ -121,13 +121,13 @@ export default async function ClientPortalInvoicesPage() {
                         href={inv.invoiceUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
+                        className="text-primary inline-flex items-center gap-1 text-xs hover:underline"
                       >
                         <ExternalLink size={13} />
                         View
                       </a>
                     ) : (
-                      <span className="text-xs text-muted-foreground">-</span>
+                      <span className="text-muted-foreground text-xs">-</span>
                     )}
                   </td>
                 </tr>

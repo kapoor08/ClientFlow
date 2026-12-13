@@ -1,23 +1,13 @@
+import { dbForTenant } from "@/server/db/tenant-db";
 import "server-only";
 
-import {
-  and,
-  count,
-  desc,
-  eq,
-  gte,
-  isNull,
-  lt,
-  lte,
-  not,
-  inArray,
-  sum,
-  sql,
-} from "drizzle-orm";
+import { and, count, desc, eq, gte, isNull, lt, lte, not, inArray, sum, sql } from "drizzle-orm";
 import { auditLogs, clients, invoices, projects, tasks } from "@/db/schema";
 import { user } from "@/db/auth-schema";
-import { db } from "@/server/db/client";
+
 import { getOrganizationSettingsContextForUser } from "@/server/organization-settings";
+import { resolveModulePermissionsForUser } from "@/server/auth/permissions";
+import { ModulePermissionDeniedError, moduleActionPermissions } from "@/server/auth/module-action";
 
 export type DashboardTask = {
   id: string;
@@ -61,6 +51,8 @@ export type RevenueTrendPoint = {
 };
 
 export type DashboardContext = {
+  visibility: { clients: boolean; projects: boolean; tasks: boolean };
+  canCreateProject: boolean;
   userName: string | null;
   kpis: DashboardKPIs;
   revenueTrend: RevenueTrendPoint[];
@@ -72,11 +64,31 @@ export type DashboardContext = {
 const TERMINAL_PROJECT_STATUSES = ["completed", "cancelled"] as const;
 const DONE_TASK_STATUSES = ["done", "completed"] as const;
 
-export async function getDashboardContextForUser(
-  userId: string,
-): Promise<DashboardContext | null> {
+export async function getDashboardContextForUser(userId: string): Promise<DashboardContext | null> {
   const context = await getOrganizationSettingsContextForUser(userId);
   if (!context) return null;
+
+  if (!context.roleKey || !["owner", "admin", "manager", "member"].includes(context.roleKey)) {
+    throw new ModulePermissionDeniedError("clients", "read");
+  }
+  const [clientPermissions, projectPermissions, taskPermissions] = await Promise.all(
+    (["clients", "projects", "tasks"] as const).map(async (moduleKey) =>
+      moduleActionPermissions(
+        await resolveModulePermissionsForUser({
+          organizationId: context.organizationId,
+          roleKey: context.roleKey,
+          memberOverrides: context.memberPermissionOverrides,
+          roleConfig: context.rolePermissionsConfig,
+          moduleKey,
+        }),
+      ),
+    ),
+  );
+  const visibility = {
+    clients: clientPermissions.visible,
+    projects: projectPermissions.visible,
+    tasks: taskPermissions.visible && projectPermissions.visible,
+  };
 
   const orgId = context.organizationId;
   const now = new Date();
@@ -84,7 +96,8 @@ export async function getDashboardContextForUser(
   const sevenDaysFromNow = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
   const sixMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 5, 1);
 
-  const [userRow] = await db
+  const tenantDb = dbForTenant(context.organizationId);
+  const [userRow] = await tenantDb
     .select({ name: user.name })
     .from(user)
     .where(eq(user.id, userId))
@@ -104,82 +117,94 @@ export async function getDashboardContextForUser(
     recentActivityRows,
   ] = await Promise.all([
     // Active clients
-    db
-      .select({ value: count(clients.id) })
-      .from(clients)
-      .where(
-        and(
-          eq(clients.organizationId, orgId),
-          eq(clients.status, "active"),
-          isNull(clients.deletedAt),
-        ),
-      ),
+    visibility.clients
+      ? tenantDb
+          .select({ value: count(clients.id) })
+          .from(clients)
+          .where(
+            and(
+              eq(clients.organizationId, orgId),
+              eq(clients.status, "active"),
+              isNull(clients.deletedAt),
+            ),
+          )
+      : [],
 
     // New clients created this calendar month
-    db
-      .select({ value: count(clients.id) })
-      .from(clients)
-      .where(
-        and(
-          eq(clients.organizationId, orgId),
-          isNull(clients.deletedAt),
-          gte(clients.createdAt, monthStart),
-        ),
-      ),
+    visibility.clients
+      ? tenantDb
+          .select({ value: count(clients.id) })
+          .from(clients)
+          .where(
+            and(
+              eq(clients.organizationId, orgId),
+              isNull(clients.deletedAt),
+              gte(clients.createdAt, monthStart),
+            ),
+          )
+      : [],
 
     // Projects not in a terminal status
-    db
-      .select({ value: count(projects.id) })
-      .from(projects)
-      .where(
-        and(
-          eq(projects.organizationId, orgId),
-          isNull(projects.deletedAt),
-          not(inArray(projects.status, TERMINAL_PROJECT_STATUSES)),
-        ),
-      ),
+    visibility.projects
+      ? tenantDb
+          .select({ value: count(projects.id) })
+          .from(projects)
+          .where(
+            and(
+              eq(projects.organizationId, orgId),
+              isNull(projects.deletedAt),
+              not(inArray(projects.status, TERMINAL_PROJECT_STATUSES)),
+            ),
+          )
+      : [],
 
     // Active projects with a due date in the next 7 days
-    db
-      .select({ value: count(projects.id) })
-      .from(projects)
-      .where(
-        and(
-          eq(projects.organizationId, orgId),
-          isNull(projects.deletedAt),
-          not(inArray(projects.status, TERMINAL_PROJECT_STATUSES)),
-          gte(projects.dueDate, now),
-          lte(projects.dueDate, sevenDaysFromNow),
-        ),
-      ),
+    visibility.projects
+      ? tenantDb
+          .select({ value: count(projects.id) })
+          .from(projects)
+          .where(
+            and(
+              eq(projects.organizationId, orgId),
+              isNull(projects.deletedAt),
+              not(inArray(projects.status, TERMINAL_PROJECT_STATUSES)),
+              gte(projects.dueDate, now),
+              lte(projects.dueDate, sevenDaysFromNow),
+            ),
+          )
+      : [],
 
     // Open tasks (not done/completed)
-    db
-      .select({ value: count(tasks.id) })
-      .from(tasks)
-      .where(
-        and(
-          eq(tasks.organizationId, orgId),
-          isNull(tasks.deletedAt),
-          not(inArray(tasks.status, DONE_TASK_STATUSES)),
-        ),
-      ),
+    visibility.tasks
+      ? tenantDb
+          .select({ value: count(tasks.id) })
+          .from(tasks)
+          .where(
+            and(
+              eq(tasks.organizationId, orgId),
+              isNull(tasks.deletedAt),
+              not(inArray(tasks.status, DONE_TASK_STATUSES)),
+            ),
+          )
+      : [],
 
     // Overdue tasks (due date in the past, not done)
-    db
-      .select({ value: count(tasks.id) })
-      .from(tasks)
-      .where(
-        and(
-          eq(tasks.organizationId, orgId),
-          isNull(tasks.deletedAt),
-          not(inArray(tasks.status, DONE_TASK_STATUSES)),
-          lt(tasks.dueDate, now),
-        ),
-      ),
+    visibility.tasks
+      ? tenantDb
+          .select({ value: count(tasks.id) })
+          .from(tasks)
+          .where(
+            and(
+              eq(tasks.organizationId, orgId),
+              isNull(tasks.deletedAt),
+              not(inArray(tasks.status, DONE_TASK_STATUSES)),
+              lt(tasks.dueDate, now),
+            ),
+          )
+      : [],
 
     // Revenue from invoices paid this calendar month
-    db
+    tenantDb
       .select({ value: sum(invoices.amountPaidCents) })
       .from(invoices)
       .where(
@@ -191,7 +216,7 @@ export async function getDashboardContextForUser(
       ),
 
     // Monthly revenue for the last 6 months
-    db
+    tenantDb
       .select({
         month: sql<string>`to_char(date_trunc('month', ${invoices.paidAt}), 'Mon YY')`,
         monthDate: sql<string>`date_trunc('month', ${invoices.paidAt})`,
@@ -209,52 +234,70 @@ export async function getDashboardContextForUser(
       .orderBy(sql`date_trunc('month', ${invoices.paidAt}) asc`),
 
     // Tasks due within the next 7 days or already overdue, joined with project name
-    db
-      .select({
-        id: tasks.id,
-        title: tasks.title,
-        status: tasks.status,
-        priority: tasks.priority,
-        dueDate: tasks.dueDate,
-        projectName: projects.name,
-      })
-      .from(tasks)
-      .leftJoin(projects, eq(tasks.projectId, projects.id))
-      .where(
-        and(
-          eq(tasks.organizationId, orgId),
-          isNull(tasks.deletedAt),
-          not(inArray(tasks.status, DONE_TASK_STATUSES)),
-          lte(tasks.dueDate, sevenDaysFromNow),
-        ),
-      )
-      .orderBy(tasks.dueDate)
-      .limit(8),
+    visibility.tasks
+      ? tenantDb
+          .select({
+            id: tasks.id,
+            title: tasks.title,
+            status: tasks.status,
+            priority: tasks.priority,
+            dueDate: tasks.dueDate,
+            projectName: visibility.projects ? projects.name : sql<string | null>`NULL`,
+          })
+          .from(tasks)
+          .leftJoin(
+            projects,
+            and(
+              eq(tasks.projectId, projects.id),
+              eq(projects.organizationId, orgId),
+              isNull(projects.deletedAt),
+            ),
+          )
+          .where(
+            and(
+              eq(tasks.organizationId, orgId),
+              isNull(tasks.deletedAt),
+              not(inArray(tasks.status, DONE_TASK_STATUSES)),
+              lte(tasks.dueDate, sevenDaysFromNow),
+            ),
+          )
+          .orderBy(tasks.dueDate)
+          .limit(8)
+      : [],
 
     // 5 most recently updated active projects with client name
-    db
-      .select({
-        id: projects.id,
-        name: projects.name,
-        status: projects.status,
-        priority: projects.priority,
-        dueDate: projects.dueDate,
-        clientName: clients.name,
-      })
-      .from(projects)
-      .leftJoin(clients, eq(projects.clientId, clients.id))
-      .where(
-        and(
-          eq(projects.organizationId, orgId),
-          isNull(projects.deletedAt),
-          not(inArray(projects.status, TERMINAL_PROJECT_STATUSES)),
-        ),
-      )
-      .orderBy(desc(projects.updatedAt))
-      .limit(5),
+    visibility.projects
+      ? tenantDb
+          .select({
+            id: projects.id,
+            name: projects.name,
+            status: projects.status,
+            priority: projects.priority,
+            dueDate: projects.dueDate,
+            clientName: visibility.clients ? clients.name : sql<string | null>`NULL`,
+          })
+          .from(projects)
+          .leftJoin(
+            clients,
+            and(
+              eq(projects.clientId, clients.id),
+              eq(clients.organizationId, orgId),
+              isNull(clients.deletedAt),
+            ),
+          )
+          .where(
+            and(
+              eq(projects.organizationId, orgId),
+              isNull(projects.deletedAt),
+              not(inArray(projects.status, TERMINAL_PROJECT_STATUSES)),
+            ),
+          )
+          .orderBy(desc(projects.updatedAt))
+          .limit(5)
+      : [],
 
     // 5 most recent audit log entries with actor name
-    db
+    tenantDb
       .select({
         id: auditLogs.id,
         action: auditLogs.action,
@@ -264,17 +307,35 @@ export async function getDashboardContextForUser(
       })
       .from(auditLogs)
       .leftJoin(user, eq(auditLogs.actorUserId, user.id))
-      .where(eq(auditLogs.organizationId, orgId))
+      .where(
+        and(
+          eq(auditLogs.organizationId, orgId),
+          visibility.clients ? undefined : not(eq(auditLogs.entityType, "client")),
+          visibility.projects ? undefined : not(eq(auditLogs.entityType, "project")),
+          visibility.tasks ? undefined : not(eq(auditLogs.entityType, "task")),
+        ),
+      )
       .orderBy(desc(auditLogs.createdAt))
       .limit(5),
   ]);
 
   // Build a complete 6-month series, filling 0 for months with no data
   // Label format matches PostgreSQL to_char(..., 'Mon YY'): e.g. "Apr 25"
-  const MONTH_ABBR = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-  const trendMap = new Map(
-    revenueTrendRows.map((r) => [r.month, Number(r.totalCents ?? 0)]),
-  );
+  const MONTH_ABBR = [
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+  ];
+  const trendMap = new Map(revenueTrendRows.map((r) => [r.month, Number(r.totalCents ?? 0)]));
   const revenueTrend = Array.from({ length: 6 }, (_, i) => {
     const d = new Date(now.getFullYear(), now.getMonth() - (5 - i), 1);
     const label = `${MONTH_ABBR[d.getMonth()]} ${String(d.getFullYear()).slice(2)}`;
@@ -285,6 +346,8 @@ export async function getDashboardContextForUser(
   });
 
   return {
+    visibility,
+    canCreateProject: projectPermissions.canCreate,
     userName: userRow?.name ?? null,
     kpis: {
       activeClients: activeClientRows[0]?.value ?? 0,

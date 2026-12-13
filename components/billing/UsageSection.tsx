@@ -19,33 +19,33 @@ function UsageCard({
   const isNearLimit = limit !== null && pct >= 80;
 
   return (
-    <div className={`rounded-lg border bg-card p-4 ${isNearLimit ? "border-warning/50" : "border-border"}`}>
-      <div className="flex items-center gap-2 mb-2">
+    <div
+      className={`bg-card rounded-lg border p-4 ${isNearLimit ? "border-warning/50" : "border-border"}`}
+    >
+      <div className="mb-2 flex items-center gap-2">
         <Icon size={14} className="text-muted-foreground" />
-        <p className="text-xs text-muted-foreground">{label}</p>
+        <p className="text-muted-foreground text-xs">{label}</p>
       </div>
-      <p className="font-display text-xl font-bold text-foreground">
+      <p className="font-display text-foreground text-xl font-bold">
         {used}
         {limit !== null && (
-          <span className="ml-1 text-sm font-normal text-muted-foreground">
-            / {limit}
-          </span>
+          <span className="text-muted-foreground ml-1 text-sm font-normal">/ {limit}</span>
         )}
         {limit === null && (
-          <span className="ml-1 text-sm font-normal text-muted-foreground">
-            / ∞
-          </span>
+          <span className="text-muted-foreground ml-1 text-sm font-normal">/ ∞</span>
         )}
       </p>
       {limit !== null && (
         <div className="mt-2">
-          <div className="h-1 w-full rounded-full bg-secondary overflow-hidden">
+          <div className="bg-secondary h-1 w-full overflow-hidden rounded-full">
             <div
               className={`h-full rounded-full transition-all ${isNearLimit ? "bg-warning" : "bg-primary"}`}
               style={{ width: `${pct}%` }}
             />
           </div>
-          <p className={`mt-1 text-[10px] ${isNearLimit ? "text-warning" : "text-muted-foreground"}`}>
+          <p
+            className={`mt-1 text-[10px] ${isNearLimit ? "text-warning" : "text-muted-foreground"}`}
+          >
             {pct}% used
           </p>
         </div>
@@ -59,9 +59,7 @@ function UsageCard({
 export function UsageSection({ usage }: { usage: BillingContext["usage"] }) {
   return (
     <>
-      <h2 className="mb-3 font-display text-lg font-semibold text-foreground">
-        Usage
-      </h2>
+      <h2 className="font-display text-foreground mb-3 text-lg font-semibold">Usage</h2>
       <div className="mb-6 grid gap-3 sm:grid-cols-3">
         <UsageCard
           icon={Users}
@@ -83,9 +81,13 @@ export function UsageSection({ usage }: { usage: BillingContext["usage"] }) {
         />
       </div>
 
-      <h2 className="mb-3 font-display text-lg font-semibold text-foreground">
+      <h2 className="font-display text-foreground mb-3 text-lg font-semibold">
         This Month&apos;s Activity
       </h2>
+      <p className="text-muted-foreground mb-3 text-sm">
+        Monthly activity limits reset on the first day of each month at 00:00 UTC, regardless of
+        your workspace timezone or subscription renewal date.
+      </p>
       <div className="mb-8 grid gap-3 sm:grid-cols-3">
         <UsageCard
           icon={CheckSquare}

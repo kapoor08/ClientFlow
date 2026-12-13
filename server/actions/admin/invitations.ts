@@ -10,16 +10,13 @@ function unauthorized() {
 }
 
 async function requirePlatformAdmin() {
-  const session = await getServerSession();
+  const session = await getServerSession({ action: "platform-admin" });
   if (!session?.user?.isPlatformAdmin) return null;
   return session;
 }
 
 const bulkRevokeSchema = z.object({
-  invitationIds: z
-    .array(z.string().min(1))
-    .min(1, "Select at least one invitation.")
-    .max(200),
+  invitationIds: z.array(z.string().min(1)).min(1, "Select at least one invitation.").max(200),
 });
 
 export async function bulkRevokeInvitationsAction(

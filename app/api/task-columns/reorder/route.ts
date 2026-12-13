@@ -1,17 +1,17 @@
+import { withWorkspaceRequest } from "@/server/auth/workspace-scope";
+import { columnReorderSchema } from "@/schemas/task-mutations";
+import { MAX_TASK_MUTATION_BYTES } from "@/config/mutation-limits";
+import { readJsonBody } from "@/server/api/request";
 import { NextResponse } from "next/server";
-import { requireAuth, apiErrorResponse, ApiError } from "@/server/api/helpers";
+import { requireAuth, apiErrorResponse } from "@/server/api/helpers";
 import { reorderBoardColumnsForUser } from "@/server/task-columns";
 
-export async function PATCH(request: Request) {
+export const PATCH = withWorkspaceRequest(async function PATCH(request: Request) {
   try {
-    const { userId } = await requireAuth();
-    const body = await request.json();
+    const { userId } = await requireAuth({ feature: "tasks" });
+    const body = await readJsonBody(request, undefined, MAX_TASK_MUTATION_BYTES);
 
-    if (!Array.isArray(body.orderedIds)) {
-      throw new ApiError("orderedIds must be an array of strings.", 400);
-    }
-
-    const orderedIds: string[] = body.orderedIds.map(String);
+    const { orderedIds } = columnReorderSchema.parse(body);
 
     await reorderBoardColumnsForUser(userId, orderedIds);
 
@@ -19,4 +19,4 @@ export async function PATCH(request: Request) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

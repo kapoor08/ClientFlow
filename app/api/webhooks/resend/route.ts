@@ -106,7 +106,7 @@ async function handleEvent(event: ResendWebhookEvent) {
         });
       }
       // Complaint rate >0.3% over 24h is the single biggest deliverability
-      // killer - surface these as warnings so they stand out in Sentry.
+      // killer - surface these as warnings so they stand out in application logs.
       logger.warn("email.complaint", { recipientCount: recipients.length });
       return;
     }

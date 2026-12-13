@@ -1,3 +1,4 @@
+import { paginationForPage } from "@/schemas/pagination";
 import { adminBillingSearchParamsCache } from "@/schemas/admin/billing";
 import { getAdminBillingStats, listAdminSubscriptions } from "@/server/admin/billing";
 import { getAdminPlansWithLimits } from "@/server/admin/plans";
@@ -8,8 +9,15 @@ export default async function Page({
 }: {
   searchParams: Promise<Record<string, string | string[]>>;
 }) {
-  const { q, page, pageSize, status, plan, cycle } =
-    adminBillingSearchParamsCache.parse(await searchParams);
+  const {
+    q,
+    page: requestedPage,
+    pageSize: requestedPageSize,
+    status,
+    plan,
+    cycle,
+  } = adminBillingSearchParamsCache.parse(await searchParams);
+  const { page, pageSize } = paginationForPage(requestedPage, requestedPageSize);
 
   const [stats, result, allPlans] = await Promise.all([
     getAdminBillingStats(),

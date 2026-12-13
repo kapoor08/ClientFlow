@@ -63,10 +63,10 @@ const IntegrationsPage = () => {
                   <div className="bg-primary/8 text-primary flex h-9 w-9 items-center justify-center rounded-lg">
                     <Zap size={18} />
                   </div>
-                  <h3 className="font-display text-foreground mt-3 text-sm font-semibold">
+                  <h3 className="font-display text-foreground mt-3 text-base font-semibold">
                     {int.name}
                   </h3>
-                  <p className="text-muted-foreground mt-1.5 text-[13px]">{int.desc}</p>
+                  <p className="text-muted-foreground mt-1.5 text-base">{int.desc}</p>
                 </motion.div>
               ))}
             </motion.div>
@@ -79,7 +79,7 @@ const IntegrationsPage = () => {
           <h2 className="font-display text-foreground text-xl font-bold">
             Need to pull data into your own tools?
           </h2>
-          <p className="text-muted-foreground mt-2 text-sm">
+          <p className="text-muted-foreground mt-2 text-base">
             Use the ClientFlow REST API to read clients, projects, tasks, and invoices from your own
             scripts and workflows. First-party Slack, Teams, and Zapier integrations are on the
             roadmap.

@@ -1,5 +1,7 @@
 "use client";
 
+import { workspaceFetch } from "@/core/infrastructure/workspace-fetch";
+
 import { useState, useTransition } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Clock, Plus, Trash2, Loader2 } from "lucide-react";
@@ -17,6 +19,7 @@ import {
 } from "@/components/ui/select";
 import { LogTimeDialog } from "./LogTimeDialog";
 import { minutesToEstimate } from "@/components/form";
+import { useTimeEntryAccess } from "@/core/time-entries/useAccess";
 
 type Entry = {
   id: string;
@@ -67,6 +70,7 @@ export function TimeTrackingContent({
   const router = useRouter();
   const searchParams = useSearchParams();
   const [, startTransition] = useTransition();
+  const access = useTimeEntryAccess();
   const [logOpen, setLogOpen] = useState(false);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
 
@@ -84,7 +88,7 @@ export function TimeTrackingContent({
   async function handleDelete(id: string) {
     setPendingDeleteId(id);
     try {
-      const res = await fetch(`/api/time-entries/${id}`, { method: "DELETE" });
+      const res = await workspaceFetch(`/api/time-entries/${id}`, { method: "DELETE" });
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as { error?: string } | null;
         throw new Error(body?.error ?? "Failed to delete entry");
@@ -150,7 +154,11 @@ export function TimeTrackingContent({
             className="cursor-pointer"
           />
         </div>
-        <Button onClick={() => setLogOpen(true)} className="cursor-pointer gap-1.5">
+        <Button
+          disabled={!access.canCreate}
+          onClick={() => setLogOpen(true)}
+          className="cursor-pointer gap-1.5"
+        >
           <Plus size={14} />
           Log time
         </Button>
@@ -173,6 +181,7 @@ export function TimeTrackingContent({
             Log your first hours to see them appear here.
           </p>
           <Button
+            disabled={!access.canCreate}
             size="sm"
             className="mt-4 cursor-pointer gap-1.5"
             onClick={() => setLogOpen(true)}
@@ -216,7 +225,7 @@ export function TimeTrackingContent({
                     <span className="block max-w-[280px] truncate">{e.description ?? "-"}</span>
                   </td>
                   <td className="px-4 py-3 text-right">
-                    {e.userId === currentUserId && (
+                    {access.canDelete && (e.userId === currentUserId || access.canDeleteOthers) && (
                       <button
                         type="button"
                         onClick={() => handleDelete(e.id)}

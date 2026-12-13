@@ -1,5 +1,7 @@
 "use client";
 
+import { workspaceFetch } from "@/core/infrastructure/workspace-fetch";
+
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Clock } from "lucide-react";
@@ -19,6 +21,7 @@ import {
 import { DatePicker } from "@/components/form";
 import { parseEstimate, minutesToEstimate } from "@/components/form";
 import { http } from "@/core/infrastructure";
+import { useTimeEntryAccess } from "@/core/time-entries/useAccess";
 
 type TaskOption = { id: string; title: string };
 type ProjectOption = { id: string; name: string };
@@ -39,6 +42,7 @@ type Props = {
 };
 
 export function LogTimeDialog({ open, onClose, onLogged, projectId, taskId, taskTitle }: Props) {
+  const access = useTimeEntryAccess();
   const [draft, setDraft] = useState("");
   const [invalid, setInvalid] = useState(false);
   const [description, setDescription] = useState("");
@@ -53,8 +57,9 @@ export function LogTimeDialog({ open, onClose, onLogged, projectId, taskId, task
   // Project picker - only fetched when dialog is open and project not pre-set.
   const { data: projectsData } = useQuery({
     queryKey: ["projects-for-log"],
-    queryFn: () => http<{ projects: ProjectOption[] }>(`/api/projects?pageSize=200`),
-    enabled: open && !projectId,
+    queryFn: ({ signal }) =>
+      http<{ projects: ProjectOption[] }>(`/api/projects?pageSize=200`, { signal }),
+    enabled: open && access.canCreate && !projectId,
     staleTime: 60 * 1000,
   });
   const projectOptions = projectsData?.projects ?? [];
@@ -63,12 +68,15 @@ export function LogTimeDialog({ open, onClose, onLogged, projectId, taskId, task
   // which project to scope by.
   const { data: tasksData } = useQuery({
     queryKey: ["project-tasks-for-log", effectiveProjectId],
-    queryFn: () =>
-      http<{ tasks: TaskOption[] }>(`/api/tasks?projectId=${effectiveProjectId}&pageSize=200`),
-    enabled: open && !taskId && Boolean(effectiveProjectId),
+    queryFn: ({ signal }) =>
+      http<{ tasks: TaskOption[] }>(`/api/tasks?projectId=${effectiveProjectId}&pageSize=200`, {
+        signal,
+      }),
+    enabled:
+      open && access.canCreate && access.canReadTasks && !taskId && Boolean(effectiveProjectId),
     staleTime: 30 * 1000,
   });
-  const taskOptions = tasksData?.tasks ?? [];
+  const taskOptions = access.canReadTasks ? (tasksData?.tasks ?? []) : [];
 
   function reset() {
     setDraft("");
@@ -81,6 +89,7 @@ export function LogTimeDialog({ open, onClose, onLogged, projectId, taskId, task
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (!access.canCreate || (taskId && !access.canReadTasks)) return;
 
     if (!parsedMinutes) {
       setInvalid(true);
@@ -93,11 +102,12 @@ export function LogTimeDialog({ open, onClose, onLogged, projectId, taskId, task
     }
 
     // Resolve which task ID to log against
-    const resolvedTaskId = taskId ?? (selectedTaskId !== "none" ? selectedTaskId : null);
+    const resolvedTaskId =
+      taskId ?? (access.canReadTasks && selectedTaskId !== "none" ? selectedTaskId : null);
 
     setSaving(true);
     try {
-      const res = await fetch("/api/time-entries", {
+      const res = await workspaceFetch("/api/time-entries", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -172,7 +182,13 @@ export function LogTimeDialog({ open, onClose, onLogged, projectId, taskId, task
           {!projectId && (
             <div className="space-y-1.5">
               <Label>Project *</Label>
-              <Select value={selectedProjectId} onValueChange={setSelectedProjectId}>
+              <Select
+                value={selectedProjectId}
+                onValueChange={(value) => {
+                  setSelectedProjectId(value);
+                  setSelectedTaskId("none");
+                }}
+              >
                 <SelectTrigger className="w-full cursor-pointer">
                   <SelectValue placeholder="Select a project" />
                 </SelectTrigger>
@@ -193,7 +209,11 @@ export function LogTimeDialog({ open, onClose, onLogged, projectId, taskId, task
             {taskId ? (
               <p className="text-foreground text-sm font-medium">{taskTitle ?? taskId}</p>
             ) : (
-              <Select value={selectedTaskId} onValueChange={setSelectedTaskId}>
+              <Select
+                disabled={!access.canReadTasks}
+                value={selectedTaskId}
+                onValueChange={setSelectedTaskId}
+              >
                 <SelectTrigger className="w-full cursor-pointer">
                   <SelectValue placeholder="Select a task (optional)" />
                 </SelectTrigger>
@@ -242,7 +262,11 @@ export function LogTimeDialog({ open, onClose, onLogged, projectId, taskId, task
             >
               Cancel
             </Button>
-            <Button type="submit" disabled={saving} className="cursor-pointer">
+            <Button
+              type="submit"
+              disabled={!access.canCreate || (!!taskId && !access.canReadTasks) || saving}
+              className="cursor-pointer"
+            >
               {saving ? "Saving…" : "Log Time"}
             </Button>
           </div>

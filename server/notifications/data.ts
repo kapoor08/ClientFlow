@@ -1,3 +1,5 @@
+import { dbForTenant } from "@/server/db/tenant-db";
+import { DomainError } from "@/server/domain-errors";
 import "server-only";
 
 import { and, desc, eq, inArray } from "drizzle-orm";
@@ -66,14 +68,15 @@ export async function listNotificationsForUser(
     unreadOnly ? eq(notifications.isRead, false) : undefined,
   );
 
+  const tenantDb = dbForTenant(access.organizationId);
   const [items, unreadRows] = await Promise.all([
-    db
+    tenantDb
       .select()
       .from(notifications)
       .where(where)
       .orderBy(desc(notifications.createdAt))
       .limit(limit),
-    db
+    tenantDb
       .select({ id: notifications.id })
       .from(notifications)
       .where(
@@ -103,9 +106,10 @@ export async function markNotificationReadForUser(
   isRead: boolean,
 ): Promise<void> {
   const access = await getNotificationsModuleAccessForUser(userId);
-  if (!access) throw new Error("No active organization found.");
+  if (!access) throw DomainError.forbidden("No active organization found.");
 
-  await db
+  const tenantDb = dbForTenant(access.organizationId);
+  await tenantDb
     .update(notifications)
     .set({
       isRead,
@@ -124,9 +128,10 @@ export async function markNotificationReadForUser(
 
 export async function markAllNotificationsReadForUser(userId: string): Promise<void> {
   const access = await getNotificationsModuleAccessForUser(userId);
-  if (!access) throw new Error("No active organization found.");
+  if (!access) throw DomainError.forbidden("No active organization found.");
 
-  await db
+  const tenantDb = dbForTenant(access.organizationId);
+  await tenantDb
     .update(notifications)
     .set({ isRead: true, readAt: new Date() })
     .where(
@@ -145,9 +150,10 @@ export async function deleteNotificationForUser(
   notificationId: string,
 ): Promise<void> {
   const access = await getNotificationsModuleAccessForUser(userId);
-  if (!access) throw new Error("No active organization found.");
+  if (!access) throw DomainError.forbidden("No active organization found.");
 
-  await db
+  const tenantDb = dbForTenant(access.organizationId);
+  await tenantDb
     .delete(notifications)
     .where(
       and(
@@ -162,9 +168,10 @@ export async function deleteNotificationForUser(
 
 export async function deleteAllNotificationsForUser(userId: string): Promise<void> {
   const access = await getNotificationsModuleAccessForUser(userId);
-  if (!access) throw new Error("No active organization found.");
+  if (!access) throw DomainError.forbidden("No active organization found.");
 
-  await db
+  const tenantDb = dbForTenant(access.organizationId);
+  await tenantDb
     .delete(notifications)
     .where(
       and(
@@ -182,7 +189,8 @@ export async function getNotificationPreferencesForUser(
   const access = await getNotificationsModuleAccessForUser(userId);
   if (!access) return { access: null, preferences: [] };
 
-  const rows = await db
+  const tenantDb = dbForTenant(access.organizationId);
+  const rows = await tenantDb
     .select({
       eventKey: notificationPreferences.eventKey,
       inAppEnabled: notificationPreferences.inAppEnabled,
@@ -215,12 +223,13 @@ export async function bulkUpdateNotificationPreferencesForUser(
   patch: { inAppEnabled?: boolean; emailEnabled?: boolean },
 ): Promise<void> {
   const access = await getNotificationsModuleAccessForUser(userId);
-  if (!access) throw new Error("No active organization found.");
+  if (!access) throw DomainError.forbidden("No active organization found.");
 
   // Upsert a row for every known event key
+  const tenantDb = dbForTenant(access.organizationId);
   await Promise.all(
     ALL_EVENT_KEYS.map((eventKey) =>
-      db
+      tenantDb
         .insert(notificationPreferences)
         .values({
           id: crypto.randomUUID(),
@@ -252,9 +261,10 @@ export async function updateNotificationPreferenceForUser(
   patch: { inAppEnabled?: boolean; emailEnabled?: boolean },
 ): Promise<void> {
   const access = await getNotificationsModuleAccessForUser(userId);
-  if (!access) throw new Error("No active organization found.");
+  if (!access) throw DomainError.forbidden("No active organization found.");
 
-  await db
+  const tenantDb = dbForTenant(access.organizationId);
+  await tenantDb
     .insert(notificationPreferences)
     .values({
       id: crypto.randomUUID(),
@@ -291,10 +301,11 @@ export async function savePushSubscriptionForUser(
   sub: { endpoint: string; p256dh: string; auth: string },
 ): Promise<void> {
   const access = await getNotificationsModuleAccessForUser(userId);
-  if (!access) throw new Error("No active organization found.");
+  if (!access) throw DomainError.forbidden("No active organization found.");
 
   // Upsert by endpoint (same device may re-subscribe)
-  await db
+  const tenantDb = dbForTenant(access.organizationId);
+  await tenantDb
     .insert(pushSubscriptions)
     .values({
       id: crypto.randomUUID(),
@@ -323,7 +334,8 @@ export async function sendPushNotificationsToUser(
   organizationId: string,
   payload: PushPayload,
 ): Promise<void> {
-  const subs = await db
+  const tenantDb = dbForTenant(organizationId);
+  const subs = await tenantDb
     .select()
     .from(pushSubscriptions)
     .where(
@@ -346,7 +358,8 @@ export async function createNotificationForUser(opts: {
   body?: string;
   data?: Record<string, unknown>;
 }): Promise<void> {
-  await db.insert(notifications).values({
+  const tenantDb = dbForTenant(opts.organizationId);
+  await tenantDb.insert(notifications).values({
     id: crypto.randomUUID(),
     organizationId: opts.organizationId,
     userId: opts.userId,
@@ -364,7 +377,8 @@ export async function getOrgMemberUserIds(
   organizationId: string,
   excludeUserId?: string,
 ): Promise<string[]> {
-  const rows = await db
+  const tenantDb = dbForTenant(organizationId);
+  const rows = await tenantDb
     .select({ userId: organizationMemberships.userId })
     .from(organizationMemberships)
     .where(
@@ -395,7 +409,8 @@ export async function dispatchNotification(opts: {
   if (opts.recipientUserIds.length === 0) return;
 
   // Load saved preferences for these users + this event in one query
-  const savedPrefs = await db
+  const tenantDb = dbForTenant(opts.organizationId);
+  const savedPrefs = await tenantDb
     .select({
       userId: notificationPreferences.userId,
       inAppEnabled: notificationPreferences.inAppEnabled,
@@ -424,7 +439,7 @@ export async function dispatchNotification(opts: {
 
   // Bulk insert in-app notifications
   if (inAppRecipients.length > 0) {
-    await db.insert(notifications).values(
+    await tenantDb.insert(notifications).values(
       inAppRecipients.map((userId) => ({
         id: crypto.randomUUID(),
         organizationId: opts.organizationId,
@@ -444,7 +459,7 @@ export async function dispatchNotification(opts: {
 
   // Send push to all recipients who have subscriptions (regardless of inApp pref)
   if (opts.recipientUserIds.length > 0) {
-    const subs = await db
+    const subs = await tenantDb
       .select()
       .from(pushSubscriptions)
       .where(
@@ -475,7 +490,7 @@ export async function dispatchNotification(opts: {
 
   // Send email notifications to email-enabled recipients
   if (emailRecipientIds.length > 0) {
-    const emailUsers = await db
+    const emailUsers = await tenantDb
       .select({ id: userTable.id, name: userTable.name, email: userTable.email })
       .from(userTable)
       .where(inArray(userTable.id, emailRecipientIds));

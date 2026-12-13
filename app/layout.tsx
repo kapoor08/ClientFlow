@@ -1,7 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { GeistSans } from "geist/font/sans";
 import { GeistMono } from "geist/font/mono";
-import { NuqsAdapter } from "nuqs/adapters/next/app";
 import ClientProviders from "@/providers/ClientProviders";
 import NextTopLoader from "nextjs-toploader";
 import { seoConfig } from "@/config/seo";
@@ -9,6 +8,7 @@ import { organizationSchema, webSiteSchema } from "@/lib/jsonLd";
 import { CookieConsentBanner } from "@/components/consent/CookieConsentBanner";
 import { PostHogProvider } from "@/components/analytics/PostHogProvider";
 import { Suspense } from "react";
+import { headers } from "next/headers";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -56,23 +56,32 @@ export const viewport: Viewport = {
   initialScale: 1,
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  // Reading request headers opts the HTML tree into request-time rendering.
+  // A build-time/ISR shell cannot share the per-response CSP nonce.
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   return (
     <html lang="en">
       <head>
         {/* Organization + WebSite JSON-LD - site-wide structured data */}
         <script
+          nonce={nonce}
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: organizationSchema() }}
         />
-        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: webSiteSchema() }} />
+        <script
+          nonce={nonce}
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: webSiteSchema() }}
+        />
       </head>
       <body className={`${GeistSans.variable} ${GeistMono.variable} scrollbar-thin antialiased`}>
         <NextTopLoader
+          nonce={nonce}
           color="#ffffff33"
           initialPosition={0.08}
           crawlSpeed={200}
@@ -82,9 +91,7 @@ export default function RootLayout({
           easing="ease-in-out"
           speed={200}
         />
-        <NuqsAdapter>
-          <ClientProviders>{children}</ClientProviders>
-        </NuqsAdapter>
+        <ClientProviders>{children}</ClientProviders>
         {/* Suspense required because PostHogProvider reads useSearchParams */}
         <Suspense fallback={null}>
           <PostHogProvider />

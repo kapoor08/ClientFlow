@@ -1,3 +1,4 @@
+import { boundedPaginationOptions } from "@/schemas/pagination";
 import "server-only";
 
 import { count, desc, eq } from "drizzle-orm";
@@ -35,6 +36,7 @@ type ListOptions = {
 export async function listWebhookDeliveries(
   opts: ListOptions = {},
 ): Promise<PaginatedResult<AdminWebhookDeliveryRow>> {
+  opts = boundedPaginationOptions(opts, 25);
   const { status = "exhausted", page = 1, pageSize = 25 } = opts;
 
   const where = status === "all" ? undefined : eq(outboundWebhookDeliveries.status, status);

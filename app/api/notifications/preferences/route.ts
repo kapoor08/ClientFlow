@@ -1,3 +1,6 @@
+import { withWorkspaceRequest } from "@/server/auth/workspace-scope";
+import { notificationPreferenceRequestSchema } from "@/schemas/http-requests";
+import { readJsonBody } from "@/server/api/request";
 import { NextRequest, NextResponse } from "next/server";
 import {
   getNotificationPreferencesForUser,
@@ -7,21 +10,21 @@ import { requireAuth, apiErrorResponse, ApiError } from "@/server/api/helpers";
 import type { NotificationEventKey } from "@/schemas/notifications";
 
 // GET /api/notifications/preferences
-export async function GET() {
+export const GET = withWorkspaceRequest(async function GET() {
   try {
-    const { userId } = await requireAuth();
+    const { userId } = await requireAuth({ feature: "notifications" });
     const result = await getNotificationPreferencesForUser(userId);
     return NextResponse.json(result);
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});
 
 // PATCH /api/notifications/preferences - { eventKey, inAppEnabled?, emailEnabled? }
-export async function PATCH(request: NextRequest) {
+export const PATCH = withWorkspaceRequest(async function PATCH(request: NextRequest) {
   try {
-    const { userId } = await requireAuth();
-    const body = await request.json();
+    const { userId } = await requireAuth({ feature: "notifications" });
+    const body = await readJsonBody(request, notificationPreferenceRequestSchema);
 
     const { eventKey, inAppEnabled, emailEnabled } = body as {
       eventKey: NotificationEventKey;
@@ -40,4 +43,4 @@ export async function PATCH(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

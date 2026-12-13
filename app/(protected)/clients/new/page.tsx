@@ -6,10 +6,10 @@ import { getClientModuleAccessForUser } from "@/server/clients";
 import { getServerSession } from "@/server/auth/session";
 
 export default async function NewClientPage() {
-  const session = await getServerSession();
+  const session = await getServerSession({ feature: "clients" });
   const access = await getClientModuleAccessForUser(session!.user.id);
 
-  if (!access || !access.canWrite) {
+  if (!access || !access.canCreate) {
     redirect("/unauthorized");
   }
 

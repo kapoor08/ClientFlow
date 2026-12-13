@@ -1,0 +1,105 @@
+name: Controlled database expansion
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Exact reviewed commit SHA
+        required: true
+        type: string
+      backup_reference:
+        description: Nonsecret tested restore checkpoint reference
+        required: true
+        type: string
+      candidate_reference:
+        description: Nonsecret READY deployment reference, verified against this SHA and production configuration
+        required: true
+        type: string
+      compatibility_reviewed:
+        description: Old/new app compatibility evidence reviewed for every pending migration
+        required: true
+        type: boolean
+      restore_verified:
+        description: Restore procedure/checkpoint and write-loss implications reviewed
+        required: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-database-release
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DATABASE_URL: postgres://ci:ci@localhost:5432/ci
+      BETTER_AUTH_SECRET: ci-only-not-a-real-secret-ci-only-not-a-real-secret
+      BETTER_AUTH_URL: https://build.example.invalid
+      NEXT_PUBLIC_APP_URL: https://build.example.invalid
+      EMAIL_FROM: ci@example.invalid
+      RESEND_API_KEY: re_ci_dummy
+      RESEND_WEBHOOK_SECRET: whsec_ci_dummy
+      STRIPE_SECRET_KEY: sk_test_ci_dummy
+      STRIPE_WEBHOOK_SECRET: whsec_ci_dummy
+      CRON_SECRET: ci-cron-secret
+      NEXT_TELEMETRY_DISABLED: "1"
+      EXPECTED_SHA: ${{ inputs.expected_sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24.17.0
+          cache: npm
+      - name: Use the validated npm lockfile resolver
+        run: npm install --global npm@11.13.0
+      - name: Verify exact source revision
+        run: node -e "if (process.env.EXPECTED_SHA !== process.env.GITHUB_SHA) process.exit(1)"
+      - run: npm ci
+      - run: npm run db:check
+      - run: npm run ops:check
+      - run: npm run typecheck
+      - run: npm run typecheck:tests
+      - run: node scripts/check-test-typecheck.mjs
+      - run: npm test -- --maxWorkers=2
+      - name: Verification build (no production database credentials)
+        run: npm run vercel-build
+
+  migrate:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production-database-release
+    env:
+      DATABASE_URL: ${{ secrets.PRODUCTION_MIGRATION_DATABASE_URL }}
+      NEON_DATABASE_URL: ${{ secrets.PRODUCTION_MIGRATION_DATABASE_URL }}
+      MIGRATION_EXPECTED_SHA: ${{ inputs.expected_sha }}
+      MIGRATION_BACKUP_REFERENCE: ${{ inputs.backup_reference }}
+      MIGRATION_CANDIDATE_REFERENCE: ${{ inputs.candidate_reference }}
+      MIGRATION_COMPATIBILITY_REVIEWED: ${{ inputs.compatibility_reviewed }}
+      MIGRATION_RESTORE_VERIFIED: ${{ inputs.restore_verified }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24.17.0
+          cache: npm
+      - name: Use the validated npm lockfile resolver
+        run: npm install --global npm@11.13.0
+      - run: npm ci
+      - name: Read-only ledger/hash/expand preflight
+        run: node scripts/check-release-migrations.mjs
+      - name: Apply only the reviewed pending expansion
+        run: npm run db:migrate
+      - name: Verify ledger reached the reviewed revision
+        run: node scripts/check-release-migrations.mjs --expect-current
+      # No app build or promotion occurs after database mutation in this job.
+      # Operator promotion of the already READY candidate is a separate gate.

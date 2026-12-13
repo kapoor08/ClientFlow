@@ -21,7 +21,8 @@ import type { SendEmailInput } from "@/server/email/types";
  * sends queue at once and all hit the same Resend incident.
  *
  * If all attempts fail we throw the last error so callers can decide whether
- * to swallow it (Better Auth fallback prints to console) or surface it.
+ * to handle it or surface it. Authentication mail errors are replaced by a
+ * fixed error at the public send boundary so provider echoes cannot escape.
  */
 const EMAIL_RETRY_DELAYS_MS = [250, 1000, 4000];
 
@@ -29,9 +30,16 @@ function jitter(ms: number): number {
   return ms + Math.floor(Math.random() * ms * 0.5) - Math.floor(ms * 0.25);
 }
 
+function isAuthenticationMail(tags: SendEmailInput["tags"]): boolean {
+  return tags?.some((tag) => tag.name === "module" && tag.value === "auth") ?? false;
+}
+
 async function sendWithRetry<T>(
   send: () => Promise<T>,
-  ctx: { to: string; tags?: Array<{ name: string; value: string }> },
+  ctx: {
+    tags?: Array<{ name: string; value: string }>;
+    provider: "resend" | "emailjs";
+  },
 ): Promise<T> {
   let lastErr: unknown;
   for (let attempt = 0; attempt < EMAIL_RETRY_DELAYS_MS.length; attempt++) {
@@ -40,14 +48,26 @@ async function sendWithRetry<T>(
     } catch (err) {
       lastErr = err;
       const isLast = attempt === EMAIL_RETRY_DELAYS_MS.length - 1;
-      logger.warn("email.send_failed", {
-        attempt: attempt + 1,
-        maxAttempts: EMAIL_RETRY_DELAYS_MS.length,
-        to: ctx.to,
-        tags: ctx.tags,
-        willRetry: !isLast,
-        errorMessage: err instanceof Error ? err.message : String(err),
-      });
+      if (isAuthenticationMail(ctx.tags)) {
+        const category = ctx.tags?.find((tag) => tag.name === "category")?.value;
+        const template =
+          category && ["verify_email", "reset_password", "sign_in_otp"].includes(category)
+            ? category
+            : "auth";
+        logger.warn("auth.email.retry", {
+          provider: ctx.provider,
+          template,
+          attempt: attempt + 1,
+          maxAttempts: EMAIL_RETRY_DELAYS_MS.length,
+          willRetry: !isLast,
+        });
+      } else
+        logger.warn("email.send_failed", {
+          attempt: attempt + 1,
+          maxAttempts: EMAIL_RETRY_DELAYS_MS.length,
+          provider: ctx.provider,
+          willRetry: !isLast,
+        });
       if (isLast) break;
       await new Promise((resolve) => setTimeout(resolve, jitter(EMAIL_RETRY_DELAYS_MS[attempt])));
     }
@@ -115,8 +135,16 @@ function appendUnsubscribeFooterText(text: string, unsubUrl: string): string {
  */
 async function sendEmail(input: SendEmailInput) {
   if (isInngestConfigured) {
-    await inngest.send({ name: "email/send.requested", data: input });
-    return;
+    try {
+      await inngest.send({ name: "email/send.requested", data: input });
+    } catch (error) {
+      if (isAuthenticationMail(input.tags)) throw new Error("Authentication email enqueue failed.");
+      void error;
+      throw new Error("Email enqueue failed.");
+    }
+    return isAuthenticationMail(input.tags)
+      ? { delivered: false, reason: "queued" as const }
+      : undefined;
   }
   return sendEmailNow(input);
 }
@@ -126,6 +154,21 @@ async function sendEmail(input: SendEmailInput) {
  * provider with retry. Exported so the Inngest worker can call it.
  */
 export async function sendEmailNow(input: SendEmailInput) {
+  try {
+    return await sendEmailNowInternal(input);
+  } catch (error) {
+    if (isAuthenticationMail(input.tags)) throw new Error("Authentication email delivery failed.");
+    void error;
+    throw new Error("Email delivery failed.");
+  }
+}
+
+async function sendEmailNowInternal(input: SendEmailInput) {
+  // Historical task/client references can still resolve the retained user
+  // tombstone. Its sentinel address must never be submitted to a provider.
+  if (input.to.trim().toLowerCase().endsWith("@deleted.clientflow.local")) {
+    return { delivered: false, reason: "deleted-account" as const };
+  }
   // Suppression check - skip non-critical sends to unsubscribed / bounced /
   // complained addresses. Critical modules (auth, billing, security) bypass.
   const critical = isCritical(input.tags);
@@ -164,7 +207,7 @@ export async function sendEmailNow(input: SendEmailInput) {
           subject: input.subject,
           html,
         }),
-      { to: input.to, tags: input.tags },
+      { tags: input.tags, provider: "emailjs" },
     );
     // Best-effort heartbeat. Status page reads `email_send_success` to
     // derive the email-delivery component state without making test sends.
@@ -177,8 +220,9 @@ export async function sendEmailNow(input: SendEmailInput) {
         to: input.to,
         subject: input.subject,
         html,
+        idempotencyKey: input.idempotencyKey,
       }),
-    { to: input.to, tags: input.tags },
+    { tags: input.tags, provider: "resend" },
   );
   void bumpSignal(SIGNAL_KEYS.EMAIL_SEND_SUCCESS, { provider: "resend" });
   return result;

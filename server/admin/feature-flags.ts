@@ -1,3 +1,4 @@
+import { DomainError } from "@/server/domain-errors";
 import "server-only";
 
 import { and, asc, count, desc, eq, ilike, or } from "drizzle-orm";
@@ -67,7 +68,7 @@ export async function upsertFeatureFlag(
   adminUserId: string,
 ): Promise<void> {
   if (!FEATURE_FLAG_KEYS.includes(key)) {
-    throw new Error(`Unknown feature flag key: ${key}`);
+    throw DomainError.notFound("Feature flag not found.");
   }
 
   const [existing] = await db
@@ -143,7 +144,7 @@ export async function upsertFlagOverride(
   adminUserId: string,
 ): Promise<void> {
   if (!FEATURE_FLAG_KEYS.includes(key)) {
-    throw new Error(`Unknown feature flag key: ${key}`);
+    throw DomainError.notFound("Feature flag not found.");
   }
 
   const [existing] = await db

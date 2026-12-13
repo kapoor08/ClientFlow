@@ -16,37 +16,20 @@ import type { ProjectFile } from "@/core/files/entity";
 import { formatBytes } from "@/utils/file";
 import { formatDate } from "@/utils/date";
 import { FilePreviewModal } from "./FilePreviewModal";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 
 function getFileIcon(mimeType: string | null) {
-  if (!mimeType) return File;
-  if (mimeType.startsWith("image/")) return FileImage;
-  if (mimeType.startsWith("video/")) return FileVideo;
-  if (mimeType === "application/pdf") return FileText;
-  if (
-    mimeType.includes("spreadsheet") ||
-    mimeType.includes("excel") ||
-    mimeType === "text/csv"
-  )
-    return FileSpreadsheet;
-  if (
-    mimeType.includes("word") ||
-    mimeType.includes("document") ||
-    mimeType.startsWith("text/")
-  )
-    return FileText;
-  if (
-    mimeType.includes("zip") ||
-    mimeType.includes("archive") ||
-    mimeType.includes("tar")
-  )
-    return Archive;
-  return File;
+  if (!mimeType) return <File size={17} />;
+  if (mimeType.startsWith("image/")) return <FileImage size={17} />;
+  if (mimeType.startsWith("video/")) return <FileVideo size={17} />;
+  if (mimeType === "application/pdf") return <FileText size={17} />;
+  if (mimeType.includes("spreadsheet") || mimeType.includes("excel") || mimeType === "text/csv")
+    return <FileSpreadsheet size={17} />;
+  if (mimeType.includes("word") || mimeType.includes("document") || mimeType.startsWith("text/"))
+    return <FileText size={17} />;
+  if (mimeType.includes("zip") || mimeType.includes("archive") || mimeType.includes("tar"))
+    return <Archive size={17} />;
+  return <File size={17} />;
 }
 
 function getIconBg(mimeType: string | null): string {
@@ -56,8 +39,7 @@ function getIconBg(mimeType: string | null): string {
   if (mimeType === "application/pdf") return "bg-danger/10 text-danger";
   if (mimeType.includes("spreadsheet") || mimeType.includes("excel") || mimeType === "text/csv")
     return "bg-success/10 text-success";
-  if (mimeType.includes("word") || mimeType.includes("document"))
-    return "bg-info/10 text-info";
+  if (mimeType.includes("word") || mimeType.includes("document")) return "bg-info/10 text-info";
   return "bg-muted text-muted-foreground";
 }
 
@@ -68,36 +50,26 @@ type FileCardProps = {
   isDeleting: boolean;
 };
 
-export function FileCard({
-  file,
-  canDelete,
-  onDelete,
-  isDeleting,
-}: FileCardProps) {
+export function FileCard({ file, canDelete, onDelete, isDeleting }: FileCardProps) {
   const [previewing, setPreviewing] = useState(false);
-  const Icon = getFileIcon(file.mimeType);
+  const icon = getFileIcon(file.mimeType);
   const iconBg = getIconBg(file.mimeType);
 
   return (
     <>
-      <div className="group flex items-center gap-3 rounded-card border border-border bg-card p-3.5 shadow-cf-1 transition-all hover:border-primary/20 hover:shadow-cf-2">
+      <div className="group rounded-card border-border bg-card shadow-cf-1 hover:border-primary/20 hover:shadow-cf-2 flex items-center gap-3 border p-3.5 transition-all">
         {/* Icon */}
         <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${iconBg}`}>
-          <Icon size={17} />
+          {icon}
         </div>
 
         {/* Info */}
         <div className="min-w-0 flex-1">
-          <p
-            className="truncate text-sm font-medium text-foreground"
-            title={file.fileName}
-          >
+          <p className="text-foreground truncate text-sm font-medium" title={file.fileName}>
             {file.fileName}
           </p>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            {[formatBytes(file.sizeBytes), formatDate(file.createdAt)]
-              .filter(Boolean)
-              .join(" · ")}
+          <p className="text-muted-foreground mt-0.5 text-xs">
+            {[formatBytes(file.sizeBytes), formatDate(file.createdAt)].filter(Boolean).join(" · ")}
           </p>
         </div>
 
@@ -108,7 +80,7 @@ export function FileCard({
               <TooltipTrigger asChild>
                 <button
                   onClick={() => setPreviewing(true)}
-                  className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                  className="text-muted-foreground hover:bg-secondary hover:text-foreground flex h-7 w-7 cursor-pointer items-center justify-center rounded-md transition-colors"
                 >
                   <Eye size={13} />
                 </button>
@@ -123,7 +95,7 @@ export function FileCard({
                   target="_blank"
                   rel="noopener noreferrer"
                   download={file.fileName}
-                  className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                  className="text-muted-foreground hover:bg-secondary hover:text-foreground flex h-7 w-7 cursor-pointer items-center justify-center rounded-md transition-colors"
                 >
                   <Download size={13} />
                 </a>
@@ -137,7 +109,7 @@ export function FileCard({
                   <button
                     onClick={() => onDelete(file.id)}
                     disabled={isDeleting}
-                    className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-danger/10 hover:text-danger disabled:opacity-40"
+                    className="text-muted-foreground hover:bg-danger/10 hover:text-danger flex h-7 w-7 cursor-pointer items-center justify-center rounded-md transition-colors disabled:opacity-40"
                   >
                     <Trash2 size={13} />
                   </button>
@@ -149,10 +121,7 @@ export function FileCard({
         </TooltipProvider>
       </div>
 
-      <FilePreviewModal
-        file={previewing ? file : null}
-        onClose={() => setPreviewing(false)}
-      />
+      <FilePreviewModal file={previewing ? file : null} onClose={() => setPreviewing(false)} />
     </>
   );
 }

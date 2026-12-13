@@ -23,20 +23,22 @@ export const invitationKeys = {
   roles: () => [...invitationKeys.all, "roles"] as const,
 };
 
-export function useInvitations(params: {
-  page?: number;
-  pageSize?: number;
-} = {}): UseQueryResult<InvitationListResponse, HttpError> {
+export function useInvitations(
+  params: {
+    page?: number;
+    pageSize?: number;
+  } = {},
+): UseQueryResult<InvitationListResponse, HttpError> {
   return useQuery({
     queryKey: invitationKeys.list(params),
-    queryFn: () => listInvitations(params),
+    queryFn: ({ signal }) => listInvitations(params, { signal }),
   });
 }
 
 export function useAssignableRoles(): UseQueryResult<AssignableRolesResponse, HttpError> {
   return useQuery({
     queryKey: invitationKeys.roles(),
-    queryFn: getAssignableRoles,
+    queryFn: ({ signal }) => getAssignableRoles({ signal }),
   });
 }
 

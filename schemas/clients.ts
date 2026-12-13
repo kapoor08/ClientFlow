@@ -1,13 +1,13 @@
 import { z } from "zod";
 import { isValidPhoneNumber } from "libphonenumber-js";
+import type { ClientStatus } from "@/shared/contracts/clients";
+export type { ClientStatus } from "@/shared/contracts/clients";
 
 export const CLIENT_STATUS_OPTIONS = [
   { value: "active", label: "Active" },
   { value: "inactive", label: "Inactive" },
   { value: "archived", label: "Archived" },
-] as const;
-
-export type ClientStatus = (typeof CLIENT_STATUS_OPTIONS)[number]["value"];
+] as const satisfies ReadonlyArray<{ value: ClientStatus; label: string }>;
 
 const clientStatusValues = CLIENT_STATUS_OPTIONS.map((o) => o.value) as [
   ClientStatus,
@@ -27,10 +27,7 @@ export const clientFormSchema = z.object({
     .string()
     .min(1, "Contact name is required.")
     .max(255, "Contact name must be 255 characters or fewer."),
-  contactEmail: z.union([
-    z.string().email("Enter a valid contact email address."),
-    z.literal(""),
-  ]),
+  contactEmail: z.union([z.string().email("Enter a valid contact email address."), z.literal("")]),
   contactPhone: z
     .string()
     .refine(

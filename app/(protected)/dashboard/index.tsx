@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { readModuleForPage } from "@/server/auth/page-access";
 import { Button } from "@/components/ui/button";
 import { ListPageLayout } from "@/components/layout/templates/ListPageLayout";
 import { getServerSession } from "@/server/auth/session";
@@ -12,8 +13,8 @@ import {
 } from "@/components/dashboard";
 
 const DashboardPage = async () => {
-  const session = await getServerSession();
-  const data = await getDashboardContextForUser(session!.user.id);
+  const session = await getServerSession({ feature: "dashboard" });
+  const data = await readModuleForPage(() => getDashboardContextForUser(session!.user.id));
 
   if (!data) {
     return (
@@ -27,6 +28,8 @@ const DashboardPage = async () => {
 
   // Serialize Date objects to ISO strings for client components
   const dashboard = {
+    visibility: data.visibility,
+    canCreateProject: data.canCreateProject,
     userName: data.userName,
     kpis: data.kpis,
     revenueTrend: data.revenueTrend,
@@ -40,8 +43,7 @@ const DashboardPage = async () => {
     })),
     recentActivity: data.recentActivity.map((a) => ({
       ...a,
-      createdAt:
-        a.createdAt instanceof Date ? a.createdAt.toISOString() : String(a.createdAt),
+      createdAt: a.createdAt instanceof Date ? a.createdAt.toISOString() : String(a.createdAt),
     })),
   };
 
@@ -50,9 +52,11 @@ const DashboardPage = async () => {
       title="Dashboard"
       description={`Welcome back, ${firstName}. Here's what's happening.`}
       action={
-        <Button size="sm" asChild>
-          <Link href="/projects/new">New Project</Link>
-        </Button>
+        data.canCreateProject ? (
+          <Button size="sm" asChild>
+            <Link href="/projects/new">New Project</Link>
+          </Button>
+        ) : undefined
       }
     >
       <DashboardStats data={dashboard} />
@@ -61,10 +65,12 @@ const DashboardPage = async () => {
         <RevenueTrendChart data={data.revenueTrend} />
       </div>
 
-      <RecentTasksList tasksDueSoon={dashboard.tasksDueSoon} />
+      {data.visibility.tasks && <RecentTasksList tasksDueSoon={dashboard.tasksDueSoon} />}
 
       <div className="mt-8 grid gap-6 lg:grid-cols-5">
-        <RecentProjectsTable recentProjects={dashboard.recentProjects} />
+        {data.visibility.projects && (
+          <RecentProjectsTable recentProjects={dashboard.recentProjects} />
+        )}
         <RecentActivityList recentActivity={dashboard.recentActivity} />
       </div>
     </ListPageLayout>

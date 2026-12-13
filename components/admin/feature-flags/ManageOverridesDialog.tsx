@@ -37,6 +37,7 @@ export function ManageOverridesDialog({ flag, open, onOpenChange }: Props) {
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Reset request status/results when the dialog or debounced organization query changes.
     setLoading(true);
     fetch(`/api/admin/feature-flags/${encodeURIComponent(flag.key)}/overrides`)
       .then((r) => r.json())
@@ -58,6 +59,7 @@ export function ManageOverridesDialog({ flag, open, onOpenChange }: Props) {
   useEffect(() => {
     const q = picker.trim();
     if (q.length < 2) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- Reset request status/results when the dialog or debounced organization query changes.
       setPickerResults([]);
       return;
     }

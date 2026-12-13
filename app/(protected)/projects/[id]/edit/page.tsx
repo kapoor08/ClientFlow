@@ -1,3 +1,5 @@
+import { omitDeniedModuleRead } from "@/server/auth/module-action";
+import { readModuleForPage } from "@/server/auth/page-access";
 import { notFound, redirect } from "next/navigation";
 import { ListPageLayout } from "@/components/layout/templates/ListPageLayout";
 import { Breadcrumbs } from "@/components/common/Breadcrumbs";
@@ -11,13 +13,13 @@ type EditProjectPageProps = {
 };
 
 export default async function EditProjectPage({ params }: EditProjectPageProps) {
-  const session = await getServerSession();
+  const session = await getServerSession({ feature: "projects" });
   const userId = session!.user.id;
   const { id } = await params;
 
   const [result, clientsResult] = await Promise.all([
-    getProjectForEditForUser(userId, id),
-    listClientsForUser(userId, { pageSize: 500 }),
+    readModuleForPage(() => getProjectForEditForUser(userId, id)),
+    omitDeniedModuleRead(() => listClientsForUser(userId, { pageSize: 500 }), { clients: [] }),
   ]);
 
   if (!result.access) {
@@ -26,7 +28,7 @@ export default async function EditProjectPage({ params }: EditProjectPageProps) 
   if (!result.project) {
     notFound();
   }
-  if (!result.access.canWrite) {
+  if (!result.access.canEdit) {
     redirect("/unauthorized");
   }
 
@@ -34,6 +36,9 @@ export default async function EditProjectPage({ params }: EditProjectPageProps) 
     value: c.id,
     label: c.company ? `${c.name} (${c.company})` : c.name,
   }));
+  if (!clientOptions.some((option) => option.value === result.project!.values.clientId)) {
+    clientOptions.push({ value: result.project.values.clientId, label: "Current client" });
+  }
 
   return (
     <div>

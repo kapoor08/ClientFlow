@@ -1,14 +1,18 @@
 "use server";
+import { withWorkspaceAction } from "@/server/auth/workspace-scope";
 
-import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { getServerSession } from "@/server/auth/session";
 import { getOrganizationSettingsContextForUser } from "@/server/organization-settings";
-import { addTicketMessage, createSupportTicket } from "@/server/support";
+import {
+  replyToSupportTicketForUser,
+  createSupportTicket,
+  SupportReplyError,
+} from "@/server/support";
 import { addMessageSchema, createTicketSchema } from "@/schemas/support";
 
 async function getPortalContext() {
-  const session = await getServerSession();
+  const session = await getServerSession({ feature: "client-portal" });
   if (!session?.user) return null;
   const ctx = await getOrganizationSettingsContextForUser(session.user.id);
   if (!ctx || ctx.roleKey !== "client") return null;
@@ -17,38 +21,46 @@ async function getPortalContext() {
 
 export async function createTicketAction(
   values: unknown,
+  workspaceOrganizationId?: string,
 ): Promise<{ error?: string; id?: string }> {
-  const ctx = await getPortalContext();
-  if (!ctx) return { error: "Unauthorized" };
+  return withWorkspaceAction(workspaceOrganizationId, async () => {
+    const ctx = await getPortalContext();
+    if (!ctx) return { error: "Unauthorized" };
 
-  const parsed = createTicketSchema.safeParse(values);
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Invalid input" };
+    const parsed = createTicketSchema.safeParse(values);
+    if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Invalid input" };
 
-  try {
-    const id = await createSupportTicket(ctx.userId, ctx.orgId, parsed.data);
-    revalidatePath("/client-portal/support");
-    return { id };
-  } catch {
-    return { error: "Failed to create ticket." };
-  }
+    try {
+      const id = await createSupportTicket(ctx.userId, ctx.orgId, parsed.data);
+      revalidatePath("/client-portal/support");
+      return { id };
+    } catch {
+      return { error: "Failed to create ticket." };
+    }
+  });
 }
 
 export async function replyToTicketAction(
   values: unknown,
+  workspaceOrganizationId?: string,
 ): Promise<{ error?: string }> {
-  const ctx = await getPortalContext();
-  if (!ctx) return { error: "Unauthorized" };
+  return withWorkspaceAction(workspaceOrganizationId, async () => {
+    const ctx = await getPortalContext();
+    if (!ctx) return { error: "Unauthorized" };
 
-  const parsed = addMessageSchema.safeParse(values);
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Invalid input" };
+    const parsed = addMessageSchema.safeParse(values);
+    if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Invalid input" };
 
-  const { ticketId, body } = parsed.data;
+    const { ticketId } = parsed.data;
 
-  try {
-    await addTicketMessage(ticketId, ctx.userId, "user", body, false);
-    revalidatePath(`/client-portal/support/${ticketId}`);
-    return {};
-  } catch {
-    return { error: "Failed to send reply." };
-  }
+    try {
+      await replyToSupportTicketForUser(ctx.userId, parsed.data);
+      revalidatePath(`/client-portal/support/${ticketId}`);
+      return {};
+    } catch (error) {
+      return {
+        error: error instanceof SupportReplyError ? error.message : "Failed to send reply.",
+      };
+    }
+  });
 }

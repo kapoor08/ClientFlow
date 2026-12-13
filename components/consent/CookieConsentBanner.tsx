@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
+import { usePathname } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -17,6 +18,7 @@ import { CONSENT_OPEN_SETTINGS_EVENT, readConsent, writeConsent } from "@/lib/co
  * `openConsentSettings()` in `@/lib/consent`.
  */
 export function CookieConsentBanner() {
+  const home = usePathname() === "/";
   const [mounted, setMounted] = useState(false);
   const [visible, setVisible] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
@@ -65,6 +67,28 @@ export function CookieConsentBanner() {
       role="dialog"
       aria-labelledby="cookie-consent-heading"
       aria-describedby="cookie-consent-body"
+      style={
+        home
+          ? ({
+              "--background": "0 0% 100%",
+              "--foreground": "215 45% 16%",
+              "--muted-foreground": "215 16% 38%",
+              "--muted": "214 35% 95%",
+              "--border": "214 25% 86%",
+              "--primary": "221 78% 49%",
+              "--primary-foreground": "0 0% 100%",
+              "--secondary": "214 35% 95%",
+              "--secondary-foreground": "215 45% 16%",
+              fontFamily: "var(--font-geist-sans), sans-serif",
+              "--cf-font-display": "var(--font-geist-sans), sans-serif",
+              colorScheme: "light",
+              color: "hsl(var(--foreground))",
+            } as CSSProperties)
+          : ({
+              fontFamily: "var(--font-geist-sans), sans-serif",
+              "--cf-font-display": "var(--font-geist-sans), sans-serif",
+            } as CSSProperties)
+      }
       className="fixed inset-x-0 bottom-0 z-50 px-4 pb-4 sm:px-6 sm:pb-6"
     >
       <div className="border-border bg-background mx-auto max-w-3xl rounded-xl border p-5 shadow-lg sm:p-6">
@@ -76,10 +100,7 @@ export function CookieConsentBanner() {
             <p id="cookie-consent-body" className="text-muted-foreground mt-1 text-sm">
               Essential cookies keep you signed in and the app working. With your consent, we&apos;d
               also like to use analytics and marketing cookies. See our{" "}
-              <Link
-                href="/legal/cookies"
-                className="hover:text-foreground underline underline-offset-2"
-              >
+              <Link href="/legal/cookies" className="text-foreground underline underline-offset-2">
                 Cookie Policy
               </Link>
               .

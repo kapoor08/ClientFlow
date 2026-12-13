@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { TASK_STATUS_OPTIONS } from "@/constants/task";
+import type { ModulePermissions } from "@/config/role-permissions";
 import { useQuery } from "@tanstack/react-query";
 import { Check, Clock, ListTodo, Plus } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -13,27 +15,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Calendar } from "@/components/ui/calendar";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/utils/cn";
 import { http } from "@/core/infrastructure";
 import { TimeEstimateInput } from "@/components/form";
 import { useTasks, useUpdateTask, useUpdateTaskAssignees } from "@/core/tasks/useCase";
-import {
-  formatDueShort,
-  PRIORITY_BADGE,
-  STATUS_BADGE,
-} from "@/core/tasks/entity";
+import { formatDueShort, PRIORITY_BADGE, STATUS_BADGE } from "@/core/tasks/entity";
 import { getInitials } from "@/utils/user";
 import { getEstimateColor } from "@/utils/task";
 import type { TaskListItem } from "@/core/tasks/entity";
@@ -43,13 +32,7 @@ import { CreateTaskDialog, TaskDetailSheet } from "@/components/tasks";
 
 type MemberOption = { userId: string; name: string; email: string };
 
-const STATUS_OPTIONS = [
-  { value: "todo", label: "Todo" },
-  { value: "in_progress", label: "In Progress" },
-  { value: "testing_qa", label: "Testing / QA" },
-  { value: "completed", label: "Completed" },
-  { value: "done", label: "Done" },
-];
+const STATUS_OPTIONS = TASK_STATUS_OPTIONS;
 
 const PRIORITY_OPTIONS = [
   { value: "urgent", label: "Urgent" },
@@ -73,10 +56,12 @@ function buildPayload(
     projectId: task.projectId,
     title: task.title,
     status: overrides.status ?? task.status,
-    priority: "priority" in overrides ? (overrides.priority ?? undefined) : (task.priority ?? undefined),
-    assigneeUserId: task.assigneeUserId ?? undefined,
-    dueDate: "dueDate" in overrides ? (overrides.dueDate ?? undefined) : (task.dueDate ?? undefined),
-    estimateMinutes: "estimateMinutes" in overrides ? overrides.estimateMinutes : task.estimateMinutes,
+    priority:
+      "priority" in overrides ? (overrides.priority ?? undefined) : (task.priority ?? undefined),
+    dueDate:
+      "dueDate" in overrides ? (overrides.dueDate ?? undefined) : (task.dueDate ?? undefined),
+    estimateMinutes:
+      "estimateMinutes" in overrides ? overrides.estimateMinutes : task.estimateMinutes,
     columnId: task.columnId ?? undefined,
   };
 }
@@ -85,24 +70,28 @@ function buildPayload(
 
 type Props = {
   projectId: string;
-  canWrite: boolean;
+  access: ModulePermissions;
   currentUserId?: string;
 };
 
-export function ProjectTasksSection({ projectId, canWrite, currentUserId }: Props) {
+export function ProjectTasksSection({ projectId, access: initialAccess, currentUserId }: Props) {
   const [createOpen, setCreateOpen] = useState(false);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [memberSearch, setMemberSearch] = useState("");
 
   const { data, isLoading } = useTasks({ projectId, pageSize: 100 });
   const tasks = data?.tasks ?? [];
+  const access = data?.access ?? initialAccess;
 
   const updateTask = useUpdateTask();
   const updateAssignees = useUpdateTaskAssignees();
 
   const { data: teamData } = useQuery({
     queryKey: ["team-task-list"],
-    queryFn: () => http<{ members: MemberOption[] }>("/api/team").then((r) => ({ members: r.members ?? [] })),
+    queryFn: ({ signal }) =>
+      http<{ members: MemberOption[] }>("/api/team", { signal }).then((r) => ({
+        members: r.members ?? [],
+      })),
     staleTime: 60 * 1000,
   });
   const allMembers = teamData?.members ?? [];
@@ -152,20 +141,26 @@ export function ProjectTasksSection({ projectId, canWrite, currentUserId }: Prop
 
   return (
     <>
-      <div className="rounded-card border border-border bg-card shadow-cf-1">
+      <div className="rounded-card border-border bg-card shadow-cf-1 border">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-border px-6 py-4">
-          <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+        <div className="border-border flex items-center justify-between border-b px-6 py-4">
+          <div className="text-foreground flex items-center gap-2 text-sm font-semibold">
             <ListTodo size={15} className="text-muted-foreground" />
             Tasks
             {!isLoading && (
-              <span className="rounded-full bg-secondary px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
+              <span className="bg-secondary text-muted-foreground rounded-full px-1.5 py-0.5 text-xs font-medium">
                 {tasks.length}
               </span>
             )}
           </div>
-          {canWrite && (
-            <Button size="sm" variant="outline" className="cursor-pointer" onClick={() => setCreateOpen(true)}>
+          {access.canCreate && (
+            <Button
+              disabled={!access.canCreate}
+              size="sm"
+              variant="outline"
+              className="cursor-pointer"
+              onClick={() => setCreateOpen(true)}
+            >
               <Plus size={13} /> New Task
             </Button>
           )}
@@ -174,14 +169,16 @@ export function ProjectTasksSection({ projectId, canWrite, currentUserId }: Prop
         {/* Body */}
         {isLoading ? (
           <div className="space-y-2 p-4">
-            {[1, 2, 3].map((i) => <Skeleton key={i} className="h-12 w-full rounded-lg" />)}
+            {[1, 2, 3].map((i) => (
+              <Skeleton key={i} className="h-12 w-full rounded-lg" />
+            ))}
           </div>
         ) : tasks.length === 0 ? (
           <div className="flex flex-col items-center gap-2 px-6 py-10 text-center">
             <ListTodo size={28} className="text-muted-foreground/30" />
-            <p className="text-sm font-medium text-muted-foreground">No tasks yet</p>
-            {canWrite && (
-              <p className="text-xs text-muted-foreground/70">
+            <p className="text-muted-foreground text-sm font-medium">No tasks yet</p>
+            {access.canCreate && (
+              <p className="text-muted-foreground/70 text-xs">
                 Click &quot;New Task&quot; to add the first task.
               </p>
             )}
@@ -190,13 +187,25 @@ export function ProjectTasksSection({ projectId, canWrite, currentUserId }: Prop
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-border bg-secondary/40">
-                  <th className="px-4 py-2.5 text-left text-xs font-semibold text-muted-foreground">Task</th>
-                  <th className="px-4 py-2.5 text-left text-xs font-semibold text-muted-foreground">Status</th>
-                  <th className="hidden px-4 py-2.5 text-left text-xs font-semibold text-muted-foreground sm:table-cell">Priority</th>
-                  <th className="hidden px-4 py-2.5 text-left text-xs font-semibold text-muted-foreground md:table-cell">Assignee</th>
-                  <th className="hidden px-4 py-2.5 text-left text-xs font-semibold text-muted-foreground lg:table-cell">Due</th>
-                  <th className="hidden px-4 py-2.5 text-left text-xs font-semibold text-muted-foreground xl:table-cell">Estimate</th>
+                <tr className="border-border bg-secondary/40 border-b">
+                  <th className="text-muted-foreground px-4 py-2.5 text-left text-xs font-semibold">
+                    Task
+                  </th>
+                  <th className="text-muted-foreground px-4 py-2.5 text-left text-xs font-semibold">
+                    Status
+                  </th>
+                  <th className="text-muted-foreground hidden px-4 py-2.5 text-left text-xs font-semibold sm:table-cell">
+                    Priority
+                  </th>
+                  <th className="text-muted-foreground hidden px-4 py-2.5 text-left text-xs font-semibold md:table-cell">
+                    Assignee
+                  </th>
+                  <th className="text-muted-foreground hidden px-4 py-2.5 text-left text-xs font-semibold lg:table-cell">
+                    Due
+                  </th>
+                  <th className="text-muted-foreground hidden px-4 py-2.5 text-left text-xs font-semibold xl:table-cell">
+                    Estimate
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -209,21 +218,19 @@ export function ProjectTasksSection({ projectId, canWrite, currentUserId }: Prop
                         : [];
 
                   const isOverdue =
-                    task.dueDate &&
-                    task.status !== "done" &&
-                    new Date(task.dueDate) < new Date();
+                    task.dueDate && task.status !== "done" && new Date(task.dueDate) < new Date();
 
                   return (
                     <tr
                       key={task.id}
-                      className="group border-b border-border/60 last:border-0 hover:bg-secondary/30 transition-colors"
+                      className="group border-border/60 hover:bg-secondary/30 border-b transition-colors last:border-0"
                     >
                       {/* Task name - opens detail sheet */}
                       <td className="px-4 py-3">
                         <button
                           type="button"
                           onClick={() => setSelectedTaskId(task.id)}
-                          className="text-left text-sm font-medium text-foreground hover:text-primary transition-colors cursor-pointer line-clamp-1"
+                          className="text-foreground hover:text-primary line-clamp-1 cursor-pointer text-left text-sm font-medium transition-colors"
                         >
                           {task.title}
                         </button>
@@ -231,10 +238,14 @@ export function ProjectTasksSection({ projectId, canWrite, currentUserId }: Prop
 
                       {/* Status */}
                       <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
-                        <Select value={task.status} onValueChange={(v) => handleStatusChange(task, v)}>
+                        <Select
+                          disabled={!access.canEdit}
+                          value={task.status}
+                          onValueChange={(v) => handleStatusChange(task, v)}
+                        >
                           <SelectTrigger
                             className={cn(
-                              "h-auto w-fit gap-1 rounded-pill border-0 px-2 py-0.5 text-xs font-medium shadow-none focus:ring-0 focus:ring-offset-0 cursor-pointer hover:opacity-80",
+                              "rounded-pill h-auto w-fit cursor-pointer gap-1 border-0 px-2 py-0.5 text-xs font-medium shadow-none hover:opacity-80 focus:ring-0 focus:ring-offset-0",
                               STATUS_BADGE[task.status] ?? "bg-secondary text-muted-foreground",
                             )}
                           >
@@ -242,8 +253,17 @@ export function ProjectTasksSection({ projectId, canWrite, currentUserId }: Prop
                           </SelectTrigger>
                           <SelectContent position="popper" side="bottom" sideOffset={4}>
                             {STATUS_OPTIONS.map((o) => (
-                              <SelectItem key={o.value} value={o.value} className="cursor-pointer text-xs">
-                                <span className={cn("inline-flex rounded-pill px-2 py-0.5 text-xs font-medium", STATUS_BADGE[o.value] ?? "bg-secondary text-muted-foreground")}>
+                              <SelectItem
+                                key={o.value}
+                                value={o.value}
+                                className="cursor-pointer text-xs"
+                              >
+                                <span
+                                  className={cn(
+                                    "rounded-pill inline-flex px-2 py-0.5 text-xs font-medium",
+                                    STATUS_BADGE[o.value] ?? "bg-secondary text-muted-foreground",
+                                  )}
+                                >
                                   {o.label}
                                 </span>
                               </SelectItem>
@@ -253,13 +273,21 @@ export function ProjectTasksSection({ projectId, canWrite, currentUserId }: Prop
                       </td>
 
                       {/* Priority */}
-                      <td className="hidden px-4 py-3 sm:table-cell" onClick={(e) => e.stopPropagation()}>
-                        <Select value={task.priority ?? "none"} onValueChange={(v) => handlePriorityChange(task, v)}>
+                      <td
+                        className="hidden px-4 py-3 sm:table-cell"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <Select
+                          disabled={!access.canEdit}
+                          value={task.priority ?? "none"}
+                          onValueChange={(v) => handlePriorityChange(task, v)}
+                        >
                           <SelectTrigger
                             className={cn(
-                              "h-auto w-fit gap-1 rounded-pill border-0 px-2 py-0.5 text-xs font-medium shadow-none focus:ring-0 focus:ring-offset-0 cursor-pointer hover:opacity-80 capitalize",
+                              "rounded-pill h-auto w-fit cursor-pointer gap-1 border-0 px-2 py-0.5 text-xs font-medium capitalize shadow-none hover:opacity-80 focus:ring-0 focus:ring-offset-0",
                               task.priority
-                                ? (PRIORITY_BADGE[task.priority] ?? "bg-secondary text-muted-foreground")
+                                ? (PRIORITY_BADGE[task.priority] ??
+                                    "bg-secondary text-muted-foreground")
                                 : "bg-secondary text-muted-foreground",
                             )}
                           >
@@ -267,11 +295,22 @@ export function ProjectTasksSection({ projectId, canWrite, currentUserId }: Prop
                           </SelectTrigger>
                           <SelectContent position="popper" side="bottom" sideOffset={4}>
                             <SelectItem value="none" className="cursor-pointer text-xs">
-                              <span className="inline-flex rounded-pill px-2 py-0.5 text-xs font-medium bg-secondary text-muted-foreground">None</span>
+                              <span className="rounded-pill bg-secondary text-muted-foreground inline-flex px-2 py-0.5 text-xs font-medium">
+                                None
+                              </span>
                             </SelectItem>
                             {PRIORITY_OPTIONS.map((o) => (
-                              <SelectItem key={o.value} value={o.value} className="cursor-pointer text-xs">
-                                <span className={cn("inline-flex rounded-pill px-2 py-0.5 text-xs font-medium capitalize", PRIORITY_BADGE[o.value] ?? "bg-secondary text-muted-foreground")}>
+                              <SelectItem
+                                key={o.value}
+                                value={o.value}
+                                className="cursor-pointer text-xs"
+                              >
+                                <span
+                                  className={cn(
+                                    "rounded-pill inline-flex px-2 py-0.5 text-xs font-medium capitalize",
+                                    PRIORITY_BADGE[o.value] ?? "bg-secondary text-muted-foreground",
+                                  )}
+                                >
                                   {o.label}
                                 </span>
                               </SelectItem>
@@ -281,22 +320,34 @@ export function ProjectTasksSection({ projectId, canWrite, currentUserId }: Prop
                       </td>
 
                       {/* Assignee */}
-                      <td className="hidden px-4 py-3 md:table-cell" onClick={(e) => e.stopPropagation()}>
-                        <Popover onOpenChange={(open) => { if (!open) setMemberSearch(""); }}>
-                          <PopoverTrigger asChild>
-                            <button type="button" className="flex items-center gap-1 cursor-pointer min-w-[80px]">
+                      <td
+                        className="hidden px-4 py-3 md:table-cell"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <Popover
+                          onOpenChange={(open) => {
+                            if (!open) setMemberSearch("");
+                          }}
+                        >
+                          <PopoverTrigger disabled={!access.canEdit} asChild>
+                            <button
+                              type="button"
+                              className="flex min-w-[80px] cursor-pointer items-center gap-1"
+                            >
                               {effectiveAssignees.length > 0 ? (
                                 <div className="flex -space-x-1">
                                   {effectiveAssignees.slice(0, 3).map((a) => (
                                     <TooltipProvider key={a.userId} delayDuration={300}>
                                       <Tooltip>
                                         <TooltipTrigger asChild>
-                                          <div className={cn(
-                                            "flex h-6 w-6 items-center justify-center rounded-full border border-card text-[9px] font-semibold",
-                                            a.userId === currentUserId
-                                              ? "bg-primary text-primary-foreground"
-                                              : "bg-brand-100 text-primary",
-                                          )}>
+                                          <div
+                                            className={cn(
+                                              "border-card flex h-6 w-6 items-center justify-center rounded-full border text-[9px] font-semibold",
+                                              a.userId === currentUserId
+                                                ? "bg-primary text-primary-foreground"
+                                                : "bg-brand-100 text-primary",
+                                            )}
+                                          >
                                             {getInitials(a.name)}
                                           </div>
                                         </TooltipTrigger>
@@ -305,31 +356,43 @@ export function ProjectTasksSection({ projectId, canWrite, currentUserId }: Prop
                                     </TooltipProvider>
                                   ))}
                                   {effectiveAssignees.length > 3 && (
-                                    <div className="flex h-6 w-6 items-center justify-center rounded-full border border-card bg-secondary text-[9px] font-medium text-muted-foreground">
+                                    <div className="border-card bg-secondary text-muted-foreground flex h-6 w-6 items-center justify-center rounded-full border text-[9px] font-medium">
                                       +{effectiveAssignees.length - 3}
                                     </div>
                                   )}
                                 </div>
                               ) : (
-                                <span className="text-xs text-muted-foreground/50 hover:text-muted-foreground">Unassigned</span>
+                                <span className="text-muted-foreground/50 hover:text-muted-foreground text-xs">
+                                  Unassigned
+                                </span>
                               )}
                             </button>
                           </PopoverTrigger>
-                          <PopoverContent className="w-64 p-2" align="start" side="bottom" sideOffset={4}>
+                          <PopoverContent
+                            className="w-64 p-2"
+                            align="start"
+                            side="bottom"
+                            sideOffset={4}
+                          >
                             <Input
                               placeholder="Search members…"
                               value={memberSearch}
                               onChange={(e) => setMemberSearch(e.target.value)}
                               className="mb-2 h-7 text-xs"
                             />
-                            <div className="max-h-48 overflow-y-auto space-y-0.5">
+                            <div className="max-h-48 space-y-0.5 overflow-y-auto">
                               {filteredMembers.map((m) => {
-                                const isAssigned = effectiveAssignees.some((a) => a.userId === m.userId);
+                                const isAssigned = effectiveAssignees.some(
+                                  (a) => a.userId === m.userId,
+                                );
                                 return (
                                   <button
+                                    disabled={!access.canEdit}
                                     key={m.userId}
                                     type="button"
-                                    onClick={() => handleAssigneesChange(task, m.userId, !isAssigned)}
+                                    onClick={() =>
+                                      handleAssigneesChange(task, m.userId, !isAssigned)
+                                    }
                                     className={cn(
                                       "flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors",
                                       isAssigned
@@ -337,14 +400,16 @@ export function ProjectTasksSection({ projectId, canWrite, currentUserId }: Prop
                                         : "hover:bg-secondary/50 text-muted-foreground",
                                     )}
                                   >
-                                    <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand-100 text-[9px] font-semibold text-primary">
+                                    <div className="bg-brand-100 text-primary flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[9px] font-semibold">
                                       {getInitials(m.name)}
                                     </div>
                                     <div className="min-w-0 flex-1">
-                                      <p className="truncate text-foreground">{m.name}</p>
-                                      <p className="truncate text-muted-foreground">{m.email}</p>
+                                      <p className="text-foreground truncate">{m.name}</p>
+                                      <p className="text-muted-foreground truncate">{m.email}</p>
                                     </div>
-                                    {isAssigned && <Check size={12} className="shrink-0 text-primary" />}
+                                    {isAssigned && (
+                                      <Check size={12} className="text-primary shrink-0" />
+                                    )}
                                   </button>
                                 );
                               })}
@@ -354,21 +419,29 @@ export function ProjectTasksSection({ projectId, canWrite, currentUserId }: Prop
                       </td>
 
                       {/* Due Date */}
-                      <td className="hidden px-4 py-3 lg:table-cell" onClick={(e) => e.stopPropagation()}>
+                      <td
+                        className="hidden px-4 py-3 lg:table-cell"
+                        onClick={(e) => e.stopPropagation()}
+                      >
                         <Popover>
                           <TooltipProvider delayDuration={400}>
                             <Tooltip>
                               <TooltipTrigger asChild>
-                                <PopoverTrigger asChild>
+                                <PopoverTrigger disabled={!access.canEdit} asChild>
                                   <button
                                     type="button"
                                     className={cn(
-                                      "flex items-center gap-1 text-xs transition-colors hover:text-foreground cursor-pointer",
-                                      isOverdue ? "text-danger font-medium" : "text-muted-foreground",
+                                      "hover:text-foreground flex cursor-pointer items-center gap-1 text-xs transition-colors",
+                                      isOverdue
+                                        ? "text-danger font-medium"
+                                        : "text-muted-foreground",
                                     )}
                                   >
                                     {task.dueDate ? (
-                                      <><Clock size={11} />{formatDueShort(task.dueDate)}</>
+                                      <>
+                                        <Clock size={11} />
+                                        {formatDueShort(task.dueDate)}
+                                      </>
                                     ) : (
                                       <span className="text-muted-foreground/50">Set due date</span>
                                     )}
@@ -378,7 +451,12 @@ export function ProjectTasksSection({ projectId, canWrite, currentUserId }: Prop
                               <TooltipContent>Click to set due date</TooltipContent>
                             </Tooltip>
                           </TooltipProvider>
-                          <PopoverContent className="w-auto p-0" align="start" side="bottom" sideOffset={4}>
+                          <PopoverContent
+                            className="w-auto p-0"
+                            align="start"
+                            side="bottom"
+                            sideOffset={4}
+                          >
                             <Calendar
                               mode="single"
                               selected={task.dueDate ? new Date(task.dueDate) : undefined}
@@ -386,11 +464,12 @@ export function ProjectTasksSection({ projectId, canWrite, currentUserId }: Prop
                               initialFocus
                             />
                             {task.dueDate && (
-                              <div className="border-t border-border px-3 py-2">
+                              <div className="border-border border-t px-3 py-2">
                                 <button
+                                  disabled={!access.canEdit}
                                   type="button"
                                   onClick={() => handleDueDateChange(task, undefined)}
-                                  className="text-xs text-muted-foreground hover:text-danger transition-colors cursor-pointer"
+                                  className="text-muted-foreground hover:text-danger cursor-pointer text-xs transition-colors"
                                 >
                                   Clear date
                                 </button>
@@ -400,8 +479,12 @@ export function ProjectTasksSection({ projectId, canWrite, currentUserId }: Prop
                         </Popover>
                       </td>
                       {/* Estimate */}
-                      <td className="hidden px-4 py-3 xl:table-cell" onClick={(e) => e.stopPropagation()}>
+                      <td
+                        className="hidden px-4 py-3 xl:table-cell"
+                        onClick={(e) => e.stopPropagation()}
+                      >
                         <TimeEstimateInput
+                          disabled={!access.canEdit}
                           value={task.estimateMinutes}
                           onChange={(minutes) => handleEstimateChange(task, minutes)}
                           size="sm"

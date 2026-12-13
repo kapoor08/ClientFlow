@@ -1,6 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { headers } from "next/headers";
-import { auth } from "@/server/auth/auth";
+import { getServerSession } from "@/server/auth/session";
 import { mintExchangeToken } from "@/server/auth/desktop-exchange-store";
 
 const NONCE_PATTERN = /^[a-f0-9]{16,128}$/;
@@ -19,7 +18,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(new URL("/auth/sign-in", request.url));
   }
 
-  const session = await auth.api.getSession({ headers: await headers() });
+  const session = await getServerSession({ action: "authentication" });
   if (!session?.user?.id) {
     const signIn = new URL("/auth/sign-in", request.url);
     signIn.searchParams.set("redirectTo", `/desktop/return-prep?nonce=${nonce}`);

@@ -58,7 +58,7 @@ const ApiDocsPage = () => (
                   </span>
                   <div>
                     <code className="text-foreground font-mono text-[13px]">{ep.path}</code>
-                    <p className="text-muted-foreground mt-0.5 text-[13px]">{ep.desc}</p>
+                    <p className="text-muted-foreground mt-0.5 text-base">{ep.desc}</p>
                   </div>
                 </div>
               ))}
@@ -75,11 +75,11 @@ const ApiDocsPage = () => (
                 >
                   <div className="flex items-center gap-2">
                     <f.icon size={15} className="text-primary" />
-                    <h3 className="font-display text-foreground text-[13px] font-semibold">
+                    <h3 className="font-display text-foreground text-base font-semibold">
                       {f.title}
                     </h3>
                   </div>
-                  <p className="text-muted-foreground mt-1 text-[13px]">{f.desc}</p>
+                  <p className="text-muted-foreground mt-1 text-base">{f.desc}</p>
                 </div>
               ))}
             </div>

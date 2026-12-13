@@ -63,8 +63,8 @@ export async function maybeOpenAutoIncident(
     const startedAt = outageStartedAt;
 
     try {
-      await db.transaction(async (tx) => {
-        await tx.insert(statusIncidents).values({
+      await db.batch([
+        db.insert(statusIncidents).values({
           id,
           slug,
           title: `Outage on ${componentName}`,
@@ -74,25 +74,36 @@ export async function maybeOpenAutoIncident(
           isScheduled: false,
           postedByUserId: null,
           isAutoOpened: true,
-        });
-        await tx.insert(statusIncidentUpdates).values({
+        }),
+        db.insert(statusIncidentUpdates).values({
           id: crypto.randomUUID(),
           incidentId: id,
           body: initialBody,
           stateAtPost: "investigating",
           postedByUserId: null,
-        });
-        await tx.insert(statusIncidentComponents).values({
+        }),
+        db.insert(statusIncidentComponents).values({
           incidentId: id,
           componentId,
-        });
-      });
+        }),
+        db
+          .update(statusComponents)
+          .set({ updatedAt: new Date() })
+          .where(eq(statusComponents.id, componentId)),
+      ]);
     } catch (err) {
       // Slug-conflict means a parallel probe already opened this exact
       // incident. That's the desired outcome - no work to do.
-      const message = err instanceof Error ? err.message : String(err);
-      if (message.includes("status_incidents_slug_unique") || message.includes("duplicate key")) {
-        return;
+      let cause: unknown = err;
+      for (let depth = 0; depth < 5 && cause && typeof cause === "object"; depth++) {
+        if (
+          "code" in cause &&
+          cause.code === "23505" &&
+          "constraint" in cause &&
+          cause.constraint === "status_incidents_slug_unique"
+        )
+          return;
+        cause = "cause" in cause ? cause.cause : null;
       }
       throw err;
     }
@@ -106,13 +117,6 @@ export async function maybeOpenAutoIncident(
       kind: "opened",
       updateBody: initialBody,
     });
-
-    // Also touch the cached component row so admin UIs reflect the
-    // latest auto-open in real time. Lightweight: just `updatedAt`.
-    await db
-      .update(statusComponents)
-      .set({ updatedAt: new Date() })
-      .where(eq(statusComponents.id, componentId));
 
     logger.info("status.auto_incident.opened", {
       slug,

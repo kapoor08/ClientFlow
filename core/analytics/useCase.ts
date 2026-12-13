@@ -6,22 +6,22 @@ import { resolveDateRange } from "./entity";
 
 export const analyticsKeys = {
   all: ["analytics"] as const,
-  summary: (filters: AnalyticsFilters) =>
-    [...analyticsKeys.all, "summary", filters] as const,
+  summary: (filters: AnalyticsFilters) => [...analyticsKeys.all, "summary", filters] as const,
 };
 
-export function useAnalytics(
-  filters: AnalyticsFilters,
-): UseQueryResult<AnalyticsResponse> {
+export function useAnalytics(filters: AnalyticsFilters): UseQueryResult<AnalyticsResponse> {
   const { dateFrom, dateTo } = resolveDateRange(filters.datePreset);
   return useQuery({
     queryKey: analyticsKeys.summary(filters),
-    queryFn: () =>
-      getAnalytics({
-        dateFrom,
-        dateTo,
-        clientId: filters.clientId || undefined,
-      }),
+    queryFn: ({ signal }) =>
+      getAnalytics(
+        {
+          dateFrom,
+          dateTo,
+          clientId: filters.clientId || undefined,
+        },
+        { signal },
+      ),
     staleTime: 2 * 60 * 1000,
   });
 }

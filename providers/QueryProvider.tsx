@@ -1,11 +1,20 @@
 "use client";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
+import {
+  registerQueryClient,
+  beginQueryTransition,
+  queryTransitionSnapshot,
+} from "@/core/infrastructure/query-transition";
+import { reloadDocument } from "@/core/infrastructure/document-navigation";
+import { authClient } from "@/utils/auth-client";
+import { getDocumentWorkspaceId } from "@/core/infrastructure/workspace-fetch";
 
 /**
- * TanStack Query Provider for the application
- * Provides React Query context to all components
+ * Single query-client configuration for root and authenticated scopes.
+ * Separate instances are intentional: private scopes must not reuse the root
+ * client's cache. Keep policy changes here so all scopes share the defaults.
  */
 
 export function QueryProvider({ children }: { children: ReactNode }) {
@@ -14,16 +23,11 @@ export function QueryProvider({ children }: { children: ReactNode }) {
       new QueryClient({
         defaultOptions: {
           queries: {
-            // Stale time: how long before data is considered stale (5 minutes)
-            staleTime: 5 * 60 * 1000,
-            // Cache time: how long inactive data stays in cache (10 minutes)
-            gcTime: 10 * 60 * 1000,
+            // Preserve the root provider's one-minute freshness policy.
+            staleTime: 60 * 1000,
             // Retry failed requests 1 time
             retry: 1,
-            // Refetch on window focus (for tab switching updates)
-            refetchOnWindowFocus: true,
-            // Don't refetch on reconnect by default
-            refetchOnReconnect: false,
+            refetchOnWindowFocus: false,
           },
           mutations: {
             // Retry failed mutations 0 times (don't retry by default)
@@ -33,7 +37,46 @@ export function QueryProvider({ children }: { children: ReactNode }) {
       }),
   );
 
+  useEffect(() => registerQueryClient(queryClient), [queryClient]);
+  return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+}
+
+export type QueryIdentity = { userId: string; sessionId: string; organizationId?: string };
+export function queryIdentityKey(identity: QueryIdentity) {
+  return JSON.stringify([identity.userId, identity.sessionId, identity.organizationId ?? null]);
+}
+function SessionGuard({ identity, children }: { identity: QueryIdentity; children: ReactNode }) {
+  const session = authClient.useSession();
+  const documentWorkspace = identity.organizationId ? getDocumentWorkspaceId() : undefined;
+  const changedWorkspace =
+    documentWorkspace !== undefined && documentWorkspace !== identity.organizationId;
+  const changed =
+    changedWorkspace ||
+    (!session.isPending &&
+      (session.error?.status === 401 ||
+        session.error?.status === 403 ||
+        (!session.error &&
+          (!session.data ||
+            session.data.user.id !== identity.userId ||
+            session.data.session.id !== identity.sessionId))));
+  useEffect(() => {
+    if (!changed) return;
+    if (!queryTransitionSnapshot().blocked) beginQueryTransition();
+    reloadDocument();
+  }, [changed]);
+  return changed ? <p role="status">Refreshing session…</p> : children;
+}
+/** Distinct clients namespace inline keys, optimistic writes and invalidations. */
+export function AuthenticatedQueryProvider({
+  identity,
+  children,
+}: {
+  identity: QueryIdentity;
+  children: ReactNode;
+}) {
   return (
-    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    <QueryProvider key={queryIdentityKey(identity)}>
+      <SessionGuard identity={identity}>{children}</SessionGuard>
+    </QueryProvider>
   );
 }

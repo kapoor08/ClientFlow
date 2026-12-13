@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to ClientFlow are documented in this file.
+Earlier development notes are retained below and can be superseded by later remediation. They are not the current setup, security or release authority; use the [maintained documentation](docs/README.md) and [issue register](CLIENTFLOW_PRODUCTION_ISSUES.md). Historical implementation descriptions and filenames remain for context.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).

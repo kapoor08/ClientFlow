@@ -76,10 +76,7 @@ export function useResendVerificationEmail() {
 }
 
 export function useSignOut() {
-  const invalidateAuth = useInvalidateAuth();
-
   return useMutation({
     mutationFn: signOutUser,
-    onSuccess: invalidateAuth,
   });
 }

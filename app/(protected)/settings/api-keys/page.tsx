@@ -1,5 +1,7 @@
 "use client";
 
+import { workspaceFetch } from "@/core/infrastructure/workspace-fetch";
+
 import { useState } from "react";
 import { Plus, Trash2, Ban, Copy, Check, Loader2, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -79,7 +81,7 @@ export default function ApiKeysPage() {
 
   const { data, isLoading } = useQuery<{ keys: ApiKeyItem[] }>({
     queryKey: ["api-keys"],
-    queryFn: () => fetch("/api/api-keys").then((r) => r.json()),
+    queryFn: ({ signal }) => workspaceFetch("/api/api-keys", { signal }).then((r) => r.json()),
   });
 
   const createMutation = useMutation({
@@ -92,7 +94,7 @@ export default function ApiKeysPage() {
             : newKeyExpiry === "365"
               ? 365
               : undefined;
-      const res = await fetch("/api/api-keys", {
+      const res = await workspaceFetch("/api/api-keys", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: newKeyName, expiresInDays }),
@@ -120,7 +122,7 @@ export default function ApiKeysPage() {
 
   const revokeMutation = useMutation({
     mutationFn: (keyId: string) =>
-      fetch(`/api/api-keys/${keyId}`, {
+      workspaceFetch(`/api/api-keys/${keyId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "revoke" }),
@@ -134,7 +136,7 @@ export default function ApiKeysPage() {
   });
 
   const deleteMutation = useMutation({
-    mutationFn: (keyId: string) => fetch(`/api/api-keys/${keyId}`, { method: "DELETE" }),
+    mutationFn: (keyId: string) => workspaceFetch(`/api/api-keys/${keyId}`, { method: "DELETE" }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["api-keys"] });
       setDeleteTarget(null);

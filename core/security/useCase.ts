@@ -12,16 +12,12 @@ export const securityKeys = {
 export function useSessions(): UseQueryResult<SessionsResponse> {
   return useQuery({
     queryKey: securityKeys.sessions(),
-    queryFn: listSessions,
+    queryFn: ({ signal }) => listSessions({ signal }),
     staleTime: 30 * 1000,
   });
 }
 
-export function useRevokeSession(): UseMutationResult<
-  void,
-  HttpError,
-  { sessionId: string }
-> {
+export function useRevokeSession(): UseMutationResult<void, HttpError, { sessionId: string }> {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ sessionId }) => revokeSession(sessionId),
@@ -29,11 +25,7 @@ export function useRevokeSession(): UseMutationResult<
   });
 }
 
-export function useRevokeAllSessions(): UseMutationResult<
-  { revoked: number },
-  HttpError,
-  void
-> {
+export function useRevokeAllSessions(): UseMutationResult<{ revoked: number }, HttpError, void> {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: revokeAllSessions,

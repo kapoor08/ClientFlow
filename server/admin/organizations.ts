@@ -1,3 +1,4 @@
+import { boundedPaginationOptions } from "@/schemas/pagination";
 import "server-only";
 
 import { and, asc, count, desc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
@@ -15,11 +16,7 @@ import {
   projects,
 } from "@/db/schema";
 import { user, session } from "@/db/auth-schema";
-import {
-  buildPaginationMeta,
-  paginationOffset,
-  type PaginatedResult,
-} from "@/utils/pagination";
+import { buildPaginationMeta, paginationOffset, type PaginatedResult } from "@/utils/pagination";
 
 export type AdminOrgRow = {
   id: string;
@@ -54,15 +51,8 @@ const SORTABLE_COLUMNS = {
 export async function listAdminOrganizations(
   opts: ListAdminOrgsOptions = {},
 ): Promise<PaginatedResult<AdminOrgRow>> {
-  const {
-    query,
-    page = 1,
-    pageSize = 20,
-    sort,
-    order = "desc",
-    status,
-    plan,
-  } = opts;
+  opts = boundedPaginationOptions(opts, 20);
+  const { query, page = 1, pageSize = 20, sort, order = "desc", status, plan } = opts;
 
   // ── WHERE conditions ────────────────────────────────────────────────────────
   const conditions = [isNull(organizations.deletedAt)];
@@ -85,8 +75,7 @@ export async function listAdminOrganizations(
 
   // ── Sorted column ──────────────────────────────────────────────────────────
   const sortCol =
-    SORTABLE_COLUMNS[sort as keyof typeof SORTABLE_COLUMNS] ??
-    organizations.createdAt;
+    SORTABLE_COLUMNS[sort as keyof typeof SORTABLE_COLUMNS] ?? organizations.createdAt;
   const orderFn = order === "asc" ? asc : desc;
 
   // ── Fetch page ──────────────────────────────────────────────────────────────
@@ -153,7 +142,10 @@ export async function listAdminOrganizations(
         status: subscriptions.status,
       })
       .from(organizationCurrentSubscriptions)
-      .innerJoin(subscriptions, eq(organizationCurrentSubscriptions.subscriptionId, subscriptions.id))
+      .innerJoin(
+        subscriptions,
+        eq(organizationCurrentSubscriptions.subscriptionId, subscriptions.id),
+      )
       .innerJoin(plans, eq(subscriptions.planId, plans.id))
       .where(inArray(organizationCurrentSubscriptions.organizationId, orgIds)),
   ]);
@@ -182,16 +174,16 @@ export async function listAdminOrganizations(
 }
 
 export async function getAdminOrgDetail(orgId: string) {
-  const [org] = await db
-    .select()
-    .from(organizations)
-    .where(eq(organizations.id, orgId))
-    .limit(1);
+  const [org] = await db.select().from(organizations).where(eq(organizations.id, orgId)).limit(1);
 
   if (!org) return null;
 
   const [settings, members, orgProjects, orgClients, subRow] = await Promise.all([
-    db.select().from(organizationSettings).where(eq(organizationSettings.organizationId, orgId)).limit(1),
+    db
+      .select()
+      .from(organizationSettings)
+      .where(eq(organizationSettings.organizationId, orgId))
+      .limit(1),
 
     db
       .select({
@@ -212,13 +204,23 @@ export async function getAdminOrgDetail(orgId: string) {
       .orderBy(organizationMemberships.joinedAt),
 
     db
-      .select({ id: projects.id, name: projects.name, status: projects.status, createdAt: projects.createdAt })
+      .select({
+        id: projects.id,
+        name: projects.name,
+        status: projects.status,
+        createdAt: projects.createdAt,
+      })
       .from(projects)
       .where(and(eq(projects.organizationId, orgId), isNull(projects.deletedAt)))
       .orderBy(desc(projects.createdAt)),
 
     db
-      .select({ id: clients.id, name: clients.name, status: clients.status, createdAt: clients.createdAt })
+      .select({
+        id: clients.id,
+        name: clients.name,
+        status: clients.status,
+        createdAt: clients.createdAt,
+      })
       .from(clients)
       .where(and(eq(clients.organizationId, orgId), isNull(clients.deletedAt)))
       .orderBy(desc(clients.createdAt)),
@@ -236,7 +238,10 @@ export async function getAdminOrgDetail(orgId: string) {
         stripeSubscriptionId: subscriptions.stripeSubscriptionId,
       })
       .from(organizationCurrentSubscriptions)
-      .innerJoin(subscriptions, eq(organizationCurrentSubscriptions.subscriptionId, subscriptions.id))
+      .innerJoin(
+        subscriptions,
+        eq(organizationCurrentSubscriptions.subscriptionId, subscriptions.id),
+      )
       .innerJoin(plans, eq(subscriptions.planId, plans.id))
       .where(eq(organizationCurrentSubscriptions.organizationId, orgId))
       .limit(1),
@@ -252,11 +257,7 @@ export async function getAdminOrgDetail(orgId: string) {
   };
 }
 
-export async function suspendOrganization(
-  orgId: string,
-  reason: string,
-  adminUserId: string,
-) {
+export async function suspendOrganization(orgId: string, reason: string, adminUserId: string) {
   const now = new Date();
   await db
     .update(organizations)

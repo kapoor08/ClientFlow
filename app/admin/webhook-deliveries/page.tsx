@@ -1,3 +1,4 @@
+import { paginationForPage } from "@/schemas/pagination";
 import { PageHeader } from "@/components/ui/page-header";
 import { WebhookDeliveriesTable } from "@/components/admin/webhook-deliveries/WebhookDeliveriesTable";
 import { listWebhookDeliveries } from "@/server/admin/webhook-deliveries";
@@ -8,9 +9,12 @@ export default async function Page({
 }: {
   searchParams: Promise<Record<string, string | string[]>>;
 }) {
-  const { page, pageSize, status } = adminWebhookDeliveriesSearchParamsCache.parse(
-    await searchParams,
-  );
+  const {
+    page: requestedPage,
+    pageSize: requestedPageSize,
+    status,
+  } = adminWebhookDeliveriesSearchParamsCache.parse(await searchParams);
+  const { page, pageSize } = paginationForPage(requestedPage, requestedPageSize);
 
   const result = await listWebhookDeliveries({
     page,

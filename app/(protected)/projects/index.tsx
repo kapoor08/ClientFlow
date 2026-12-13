@@ -1,3 +1,5 @@
+import { paginationForPage } from "@/schemas/pagination";
+import { readModuleForPage } from "@/server/auth/page-access";
 import Link from "next/link";
 import { LayoutTemplate, Archive, ArrowLeft } from "lucide-react";
 import { listProjectsForUser } from "@/server/projects";
@@ -13,24 +15,37 @@ type ProjectsPageProps = {
 };
 
 export default async function ProjectsPage({ searchParams }: ProjectsPageProps) {
-  const session = await getServerSession();
-  const { q, page, pageSize, sort, order, status, priority, dateFrom, dateTo, view } =
-    projectsSearchParamsCache.parse(await searchParams);
+  const session = await getServerSession({ feature: "projects" });
+  const {
+    q,
+    page: requestedPage,
+    pageSize: requestedPageSize,
+    sort,
+    order,
+    status,
+    priority,
+    dateFrom,
+    dateTo,
+    view,
+  } = projectsSearchParamsCache.parse(await searchParams);
+  const { page, pageSize } = paginationForPage(requestedPage, requestedPageSize);
 
   const archivedOnly = view === "archived";
 
-  const { access, projects, pagination } = await listProjectsForUser(session!.user.id, {
-    query: q,
-    page,
-    pageSize,
-    sort,
-    order: sort ? (order === "asc" ? "asc" : "desc") : "desc",
-    status: status || undefined,
-    priority: priority || undefined,
-    dateFrom: dateFrom ? new Date(dateFrom) : undefined,
-    dateTo: dateTo ? new Date(dateTo) : undefined,
-    archivedOnly,
-  });
+  const { access, projects, pagination } = await readModuleForPage(() =>
+    listProjectsForUser(session!.user.id, {
+      query: q,
+      page,
+      pageSize,
+      sort,
+      order: sort ? (order === "asc" ? "asc" : "desc") : "desc",
+      status: status || undefined,
+      priority: priority || undefined,
+      dateFrom: dateFrom ? new Date(dateFrom) : undefined,
+      dateTo: dateTo ? new Date(dateTo) : undefined,
+      archivedOnly,
+    }),
+  );
 
   if (!access) {
     return (
@@ -41,7 +56,7 @@ export default async function ProjectsPage({ searchParams }: ProjectsPageProps) 
   }
 
   const capStatus =
-    access.canWrite && !archivedOnly ? await getProjectCapStatus(access.organizationId) : null;
+    access.canCreate && !archivedOnly ? await getProjectCapStatus(access.organizationId) : null;
 
   return (
     <ListPageLayout
@@ -66,7 +81,7 @@ export default async function ProjectsPage({ searchParams }: ProjectsPageProps) 
               Archived
             </Link>
           )}
-          {access.canWrite && !archivedOnly && capStatus && (
+          {access.canCreate && !archivedOnly && capStatus && (
             <>
               <Link
                 href="/projects/templates"
@@ -84,7 +99,9 @@ export default async function ProjectsPage({ searchParams }: ProjectsPageProps) 
       <ProjectsTable
         projects={projects}
         pagination={pagination}
-        canWrite={access.canWrite}
+        canCreate={access.canCreate}
+        canEdit={access.canEdit}
+        canDelete={access.canDelete}
         archivedOnly={archivedOnly}
       />
     </ListPageLayout>

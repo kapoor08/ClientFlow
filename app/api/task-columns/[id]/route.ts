@@ -1,18 +1,23 @@
+import { withWorkspaceRequest } from "@/server/auth/workspace-scope";
+import { MAX_TASK_MUTATION_BYTES } from "@/config/mutation-limits";
+import { taskColumnUpdateRequestSchema } from "@/schemas/http-requests";
+import { readJsonBody } from "@/server/api/request";
 import { NextResponse } from "next/server";
 import { requireAuth, apiErrorResponse } from "@/server/api/helpers";
-import {
-  updateBoardColumnForUser,
-  deleteBoardColumnForUser,
-} from "@/server/task-columns";
+import { updateBoardColumnForUser, deleteBoardColumnForUser } from "@/server/task-columns";
 
-export async function PATCH(
+export const PATCH = withWorkspaceRequest(async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const { userId } = await requireAuth();
+    const { userId } = await requireAuth({ feature: "tasks" });
     const { id: columnId } = await params;
-    const body = await request.json();
+    const body = await readJsonBody(
+      request,
+      taskColumnUpdateRequestSchema,
+      MAX_TASK_MUTATION_BYTES,
+    );
 
     const input: {
       name?: string;
@@ -25,13 +30,10 @@ export async function PATCH(
     if (body.color !== undefined) input.color = String(body.color);
     if (body.columnType !== undefined) {
       input.columnType =
-        body.columnType === "none" || body.columnType === null
-          ? null
-          : String(body.columnType);
+        body.columnType === "none" || body.columnType === null ? null : String(body.columnType);
     }
     if (body.description !== undefined) {
-      input.description =
-        body.description === null ? null : String(body.description);
+      input.description = body.description === null ? null : String(body.description);
     }
 
     await updateBoardColumnForUser(userId, columnId, input);
@@ -40,14 +42,14 @@ export async function PATCH(
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});
 
-export async function DELETE(
+export const DELETE = withWorkspaceRequest(async function DELETE(
   _request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const { userId } = await requireAuth();
+    const { userId } = await requireAuth({ feature: "tasks" });
     const { id: columnId } = await params;
 
     await deleteBoardColumnForUser(userId, columnId);
@@ -56,4 +58,4 @@ export async function DELETE(
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

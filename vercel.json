@@ -2,6 +2,13 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "regions": ["bom1"],
   "functions": {
+    "app/api/cron/billing-events/route.ts": { "maxDuration": 300 },
+    "app/api/cron/domain-outbox/route.ts": { "maxDuration": 60 },
+    "app/api/cron/dunning-sweep/route.ts": { "maxDuration": 300 },
+    "app/api/cron/status-probe/route.ts": { "maxDuration": 300 },
+    "app/api/cron/status-daily-rollup/route.ts": { "maxDuration": 300 },
+    "app/api/cron/status-email-heartbeat/route.ts": { "maxDuration": 300 },
+    "app/api/cron/upload-cleanup/route.ts": { "maxDuration": 300 },
     "app/api/billing/webhook/route.ts": { "maxDuration": 30 },
     "app/api/invoices/[id]/pdf/route.ts": { "maxDuration": 60 },
     "app/api/exports/[entity]/route.ts": { "maxDuration": 60 },

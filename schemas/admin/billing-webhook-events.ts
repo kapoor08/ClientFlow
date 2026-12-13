@@ -1,8 +1,9 @@
-import { createSearchParamsCache, parseAsInteger, parseAsString } from "nuqs/server";
+import { parsePageNumber, parsePageSize } from "@/utils/pagination-search";
+import { createSearchParamsCache, parseAsString } from "nuqs/server";
 
 export const adminBillingWebhookEventsSearchParamsCache = createSearchParamsCache({
-  page: parseAsInteger.withDefault(1),
-  pageSize: parseAsInteger.withDefault(25),
+  page: parsePageNumber.withDefault(1),
+  pageSize: parsePageSize.withDefault(25),
   status: parseAsString.withDefault("failed"),
 });
 

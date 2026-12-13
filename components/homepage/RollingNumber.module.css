@@ -1,0 +1,35 @@
+.number {
+  display: inline-block;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  vertical-align: baseline;
+}
+.visual {
+  display: inline-flex;
+  align-items: baseline;
+}
+.digit {
+  display: inline-block;
+  position: relative;
+  overflow: hidden;
+  width: 1ch;
+  height: 1em;
+  line-height: 1;
+  vertical-align: baseline;
+}
+.track {
+  display: flex;
+  flex-direction: column;
+  line-height: 1;
+}
+.track > span {
+  display: block;
+  height: 1em;
+  flex: 0 0 1em;
+  line-height: 1;
+  text-align: center;
+}
+.punctuation {
+  display: inline-block;
+  line-height: 1;
+}

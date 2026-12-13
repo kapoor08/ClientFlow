@@ -2,108 +2,136 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { useTheme } from "next-themes";
-
-declare global {
-  interface Window {
-    turnstile?: {
-      render: (
-        el: HTMLElement,
-        opts: {
-          sitekey: string;
-          theme?: "light" | "dark" | "auto";
-          callback?: (token: string) => void;
-          "expired-callback"?: () => void;
-          "error-callback"?: () => void;
-          appearance?: "always" | "execute" | "interaction-only";
-        },
-      ) => string;
-      reset: (widgetId?: string) => void;
-      remove: (widgetId?: string) => void;
-    };
-  }
-}
-
-const SCRIPT_SRC = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
-
-let scriptLoadingPromise: Promise<void> | null = null;
-
-function loadScript(): Promise<void> {
-  if (typeof window === "undefined") return Promise.resolve();
-  if (window.turnstile) return Promise.resolve();
-  if (scriptLoadingPromise) return scriptLoadingPromise;
-
-  scriptLoadingPromise = new Promise<void>((resolve) => {
-    const script = document.createElement("script");
-    script.src = SCRIPT_SRC;
-    script.async = true;
-    script.defer = true;
-    script.onload = () => resolve();
-    script.onerror = () => resolve(); // graceful - widget just won't render
-    document.head.appendChild(script);
-  });
-  return scriptLoadingPromise;
-}
+import { acquireTurnstile } from "./turnstile-script";
 
 type Props = {
-  /** Form field name. Server reads request.formData.get(name). */
+  /** A single React-owned form field; provider-generated fields are disabled. */
   name?: string;
-  /** Programmatic callback if you want the token outside a form context. */
   onToken?: (token: string) => void;
   className?: string;
 };
 
-/**
- * Cloudflare Turnstile widget. Renders nothing if NEXT_PUBLIC_TURNSTILE_SITE_KEY
- * isn't set - that lets local development run without a Cloudflare account.
- *
- * On success, writes the token into a hidden input named `cf-turnstile-response`
- * (or whatever `name` you pass) so a plain HTML form submission picks it up
- * automatically.
- */
-export function TurnstileWidget({ name = "cf-turnstile-response", onToken, className }: Props) {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const widgetIdRef = useRef<string | null>(null);
-  const [token, setToken] = useState("");
-  const inputId = useId();
+/** Unconfigured development retains its existing no-widget behavior. */
+export function TurnstileWidget(props: Props) {
   const { resolvedTheme } = useTheme();
+  const sitekey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim();
+  const theme = resolvedTheme === "dark" ? "dark" : "light";
+  if (!sitekey) return null;
+  return (
+    <TurnstileSession key={`${sitekey}:${theme}`} {...props} sitekey={sitekey} theme={theme} />
+  );
+}
 
-  const sitekey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
+function TurnstileSession({
+  name = "cf-turnstile-response",
+  onToken,
+  className,
+  sitekey,
+  theme,
+}: Props & { sitekey: string; theme: "light" | "dark" }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const tokenCallback = useRef(onToken);
+  useEffect(() => {
+    tokenCallback.current = onToken;
+  }, [onToken]);
+  const [token, setToken] = useState("");
+  const [phase, setPhase] = useState<"loading" | "ready" | "verified" | "failed">("loading");
+  const [failure, setFailure] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const inputId = useId();
 
   useEffect(() => {
-    if (!sitekey || !containerRef.current) return;
-    let cancelled = false;
-    loadScript().then(() => {
-      if (cancelled || !containerRef.current || !window.turnstile) return;
-      widgetIdRef.current = window.turnstile.render(containerRef.current, {
-        sitekey,
-        theme: resolvedTheme === "dark" ? "dark" : "light",
-        callback: (t) => {
-          setToken(t);
-          onToken?.(t);
-        },
-        "expired-callback": () => setToken(""),
-        "error-callback": () => setToken(""),
-      });
-    });
-    return () => {
-      cancelled = true;
-      if (widgetIdRef.current && window.turnstile) {
-        try {
-          window.turnstile.remove(widgetIdRef.current);
-        } catch {
-          // safe to ignore - script may have unloaded
-        }
-        widgetIdRef.current = null;
-      }
+    const container = containerRef.current;
+    if (!container) return;
+    let active = true,
+      invalidated = false;
+    let widgetId: string | null = null;
+    let api: Awaited<ReturnType<typeof acquireTurnstile>["promise"]> | undefined;
+    const loader = acquireTurnstile();
+    const fail = (message: string) => {
+      if (!active) return;
+      invalidated = true;
+      setToken("");
+      tokenCallback.current?.("");
+      setFailure(message);
+      setPhase("failed");
     };
-  }, [sitekey, resolvedTheme, onToken]);
-
-  if (!sitekey) return null;
+    loader.promise
+      .then((loaded) => {
+        if (!active) return;
+        api = loaded;
+        setPhase("ready");
+        widgetId = api.render(container, {
+          sitekey,
+          theme,
+          "response-field": false,
+          retry: "never",
+          "refresh-expired": "never",
+          "refresh-timeout": "never",
+          callback: (value) => {
+            if (!active || invalidated) return;
+            if (!value) {
+              fail("Security verification failed. Please try again.");
+              return;
+            }
+            setToken(value);
+            tokenCallback.current?.(value);
+            setPhase("verified");
+          },
+          "expired-callback": () => fail("Security verification expired. Please try again."),
+          "error-callback": () => fail("Security verification failed. Please try again."),
+          "timeout-callback": () => fail("Security verification timed out. Please try again."),
+          "unsupported-callback": () =>
+            fail("Security verification is unavailable in this browser. Please try again."),
+        });
+        if (typeof widgetId !== "string" || !widgetId)
+          fail("Security verification failed. Please try again.");
+      })
+      .catch(() => fail("Unable to load security verification. Please retry."));
+    return () => {
+      active = false;
+      loader.release();
+      if (widgetId !== null && api) {
+        try {
+          api.remove(widgetId);
+        } catch {
+          /* Clear the owned container below. */
+        }
+      }
+      container.replaceChildren();
+      tokenCallback.current?.("");
+    };
+  }, [sitekey, theme, attempt]);
 
   return (
     <div className={className}>
+      {phase === "loading" && (
+        <p role="status" className="text-muted-foreground text-sm">
+          Loading security verification…
+        </p>
+      )}
       <div ref={containerRef} />
       <input id={inputId} type="hidden" name={name} value={token} readOnly />
+      {phase === "failed" && (
+        <div>
+          <p role="alert" className="text-danger text-sm">
+            {failure}
+          </p>
+          <button
+            type="button"
+            className="text-primary focus-visible:ring-ring rounded px-1 py-1 text-sm underline focus-visible:ring-2"
+            onClick={() => {
+              setToken("");
+              tokenCallback.current?.("");
+              setFailure("");
+              setPhase("loading");
+              setAttempt((value) => value + 1);
+            }}
+          >
+            Retry security verification
+          </button>
+        </div>
+      )}
     </div>
   );
 }

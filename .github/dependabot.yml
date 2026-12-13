@@ -40,6 +40,7 @@ updates:
         update-types: ["version-update:semver-major"]
 
   # ── GitHub Actions ────────────────────────────────────────────────────────
+  # Full commit pins retain version comments for reviewed Dependabot updates.
   - package-ecosystem: github-actions
     directory: "/"
     schedule:

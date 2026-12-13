@@ -6,14 +6,28 @@ import { account, session, twoFactorTable, user, verification } from "@/db/auth-
 import { bootstrapWorkspaceForUser } from "@/server/organization-settings";
 import { sendVerifyEmail, sendPasswordReset, sendSignInOtp } from "@/server/email/send";
 import { db } from "@/server/db/client";
-import { signInLockout, lockoutKey } from "@/server/rate-limit";
+import { signInFailures } from "@/server/auth/sign-in-failure-store";
+import { createSignInProtection } from "@/server/auth/sign-in-protection";
 import { validatePassword } from "@/lib/password-policy";
 import { verifyTurnstileToken, isTurnstileConfigured } from "@/server/security/turnstile";
 import { desktopExchangePlugin } from "@/server/auth/desktop-exchange-plugin";
+import { ssoSessionPlugin } from "@/server/auth/sso-session-plugin";
+import { authUserOptions, authTwoFactorOptions } from "@/server/auth/schema-options";
+import { deliverAuthEmail } from "@/server/auth/email-delivery";
+import {
+  createAccountRequestGuard,
+  createSessionCreationGuard,
+} from "@/server/auth/session-creation-guard";
 
 const baseURL =
   process.env.BETTER_AUTH_URL || process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
 const requireEmailVerification = process.env.BETTER_AUTH_REQUIRE_EMAIL_VERIFICATION === "true";
+const accountRequestGuard = createAccountRequestGuard();
+const signInProtection = createSignInProtection({
+  store: signInFailures,
+  challengeConfigured: isTurnstileConfigured && Boolean(process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY),
+  verifyChallenge: verifyTurnstileToken,
+});
 
 // Better Auth default token expiries
 const VERIFY_EMAIL_EXPIRY_MS = 24 * 60 * 60 * 1000; // 24 hours
@@ -33,16 +47,11 @@ function formatExpiry(ms: number) {
 export const auth = betterAuth({
   baseURL,
   secret: process.env.BETTER_AUTH_SECRET,
-  user: {
-    additionalFields: {
-      isPlatformAdmin: {
-        type: "boolean",
-        defaultValue: false,
-        input: false,
-      },
-    },
-  },
+  user: authUserOptions,
   databaseHooks: {
+    session: {
+      create: { before: createSessionCreationGuard() },
+    },
     user: {
       create: {
         async after(createdUser) {
@@ -88,42 +97,33 @@ export const auth = betterAuth({
     enabled: true,
     autoSignIn: false,
     requireEmailVerification,
+    onPasswordReset: async ({ user }) => {
+      await signInProtection.recover(user.email);
+    },
     minPasswordLength: 8,
     sendResetPassword: async ({ user: currentUser, url }) => {
-      try {
-        const result = await sendPasswordReset(currentUser.email, {
+      await deliverAuthEmail("reset_password", () =>
+        sendPasswordReset(currentUser.email, {
           recipient_name: currentUser.name || currentUser.email,
           action_url: url,
           expires_at: formatExpiry(RESET_PASSWORD_EXPIRY_MS),
           support_email: process.env.RESEND_REPLY_TO_EMAIL ?? "",
-        });
-        if (!result?.delivered) {
-          console.info(`[BetterAuth:reset-password] ${currentUser.email} -> ${url}`);
-        }
-      } catch (error) {
-        console.error(`[BetterAuth:reset-password] Email delivery failed:`, error);
-        console.info(`[BetterAuth:reset-password] Fallback URL for ${currentUser.email} -> ${url}`);
-      }
+        }),
+      );
     },
   },
   emailVerification: {
     sendOnSignIn: true,
     sendOnSignUp: true,
     sendVerificationEmail: async ({ user: currentUser, url }) => {
-      try {
-        const result = await sendVerifyEmail(currentUser.email, {
+      await deliverAuthEmail("verify_email", () =>
+        sendVerifyEmail(currentUser.email, {
           recipient_name: currentUser.name || currentUser.email,
           action_url: url,
           expires_at: formatExpiry(VERIFY_EMAIL_EXPIRY_MS),
           app_url: baseURL,
-        });
-        if (!result?.delivered) {
-          console.info(`[BetterAuth:verify-email] ${currentUser.email} -> ${url}`);
-        }
-      } catch (error) {
-        console.error(`[BetterAuth:verify-email] Email delivery failed:`, error);
-        console.info(`[BetterAuth:verify-email] Fallback URL for ${currentUser.email} -> ${url}`);
-      }
+        }),
+      );
     },
   },
   hooks: {
@@ -134,16 +134,16 @@ export const auth = betterAuth({
      *     (lib/password-policy). Throwing APIError here aborts the request with
      *     a 422 + the readable rule message.
      *
-     *  2. /sign-in/email - per-email lockout. Five failed attempts in any
-     *     15-minute window blocks further attempts on that account regardless
-     *     of source IP. Counter only increments on actual sign-in attempts and
-     *     is not reset on success - under threshold it expires naturally.
+     *  2. /sign-in/email - read failed-credential state; require step-up
+     *     after five failures. Only the after hook records credential failures.
      */
     before: createAuthMiddleware(async (ctx) => {
+      const accountAccess = await accountRequestGuard(ctx);
       const path = ctx.path;
 
       if (path === "/sign-up/email" || path === "/reset-password") {
-        const pwd = (ctx.body as { password?: unknown } | undefined)?.password;
+        const body = ctx.body as { password?: unknown; newPassword?: unknown } | undefined;
+        const pwd = path === "/reset-password" ? body?.newPassword : body?.password;
         const err = validatePassword(pwd);
         if (err) {
           throw new APIError("UNPROCESSABLE_ENTITY", { message: err });
@@ -167,22 +167,13 @@ export const auth = betterAuth({
         }
       }
 
-      if (path === "/sign-in/email") {
-        const email = (ctx.body as { email?: unknown } | undefined)?.email;
-        if (typeof email === "string" && email.length > 0) {
-          const { success } = await signInLockout.limit(lockoutKey(email));
-          if (!success) {
-            throw new APIError("TOO_MANY_REQUESTS", {
-              message:
-                "Too many failed attempts. Try again in a few minutes or reset your password.",
-            });
-          }
-        }
-      }
+      await signInProtection.before(ctx);
+      return accountAccess;
     }),
+    after: signInProtection.after,
   },
   plugins: [
-    twoFactor({ issuer: "ClientFlow" }),
+    twoFactor(authTwoFactorOptions),
     /**
      * Email-OTP fallback. Lets users sign in with a 6-digit code emailed to
      * them when their password is unavailable (forgotten, away from password
@@ -194,19 +185,17 @@ export const auth = betterAuth({
       otpLength: 6,
       expiresIn: 10 * 60, // 10 minutes - balances forwarding delays vs replay
       sendVerificationOTP: async ({ email, otp }) => {
-        try {
-          await sendSignInOtp(email, {
+        await deliverAuthEmail("sign_in_otp", () =>
+          sendSignInOtp(email, {
             recipient_name: email,
             otp,
             expires_in_minutes: "10",
-          });
-        } catch (error) {
-          console.error(`[BetterAuth:sign-in-otp] delivery failed:`, error);
-          console.info(`[BetterAuth:sign-in-otp] Fallback OTP for ${email}: ${otp}`);
-        }
+          }),
+        );
       },
     }),
     desktopExchangePlugin(),
+    ssoSessionPlugin(),
   ],
   socialProviders:
     process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET

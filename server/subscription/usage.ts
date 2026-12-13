@@ -1,8 +1,10 @@
+import { dbForTenant } from "@/server/db/tenant-db";
 import "server-only";
 
-import { and, eq, gte, lte } from "drizzle-orm";
-import { db } from "@/server/db/client";
+import { and, eq, sql } from "drizzle-orm";
+
 import { usageCounters } from "@/db/schema";
+import { utcUsageMonth } from "./usage-period";
 
 export type UsageCheckResult = {
   used: number;
@@ -12,29 +14,20 @@ export type UsageCheckResult = {
   isWarning: boolean;
 };
 
-function getMonthBounds() {
-  const now = new Date();
-  const start = new Date(now.getFullYear(), now.getMonth(), 1);
-  const end = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
-  return { start, end };
-}
-
 export async function checkMonthlyUsage(
   organizationId: string,
   featureKey: string,
   limit: number,
 ): Promise<UsageCheckResult> {
-  const { start, end } = getMonthBounds();
-
-  const [row] = await db
+  const tenantDb = dbForTenant(organizationId);
+  const [row] = await tenantDb
     .select({ usedValue: usageCounters.usedValue })
     .from(usageCounters)
     .where(
       and(
         eq(usageCounters.organizationId, organizationId),
         eq(usageCounters.featureKey, featureKey),
-        gte(usageCounters.periodStart, start),
-        lte(usageCounters.periodStart, end),
+        eq(usageCounters.periodStart, utcUsageMonth()),
       ),
     )
     .limit(1);
@@ -51,38 +44,30 @@ export async function checkMonthlyUsage(
   };
 }
 
+/** Atomic metering, not quota reservation. Retrying after an ambiguous
+ * acknowledgement can count again; callers still own operation deduplication.
+ */
 export async function incrementMonthlyUsage(
   organizationId: string,
   featureKey: string,
 ): Promise<void> {
-  const { start, end } = getMonthBounds();
-
-  const [existing] = await db
-    .select({ id: usageCounters.id, usedValue: usageCounters.usedValue })
-    .from(usageCounters)
-    .where(
-      and(
-        eq(usageCounters.organizationId, organizationId),
-        eq(usageCounters.featureKey, featureKey),
-        gte(usageCounters.periodStart, start),
-        lte(usageCounters.periodStart, end),
-      ),
-    )
-    .limit(1);
-
-  if (existing) {
-    await db
-      .update(usageCounters)
-      .set({ usedValue: existing.usedValue + 1, updatedAt: new Date() })
-      .where(eq(usageCounters.id, existing.id));
-  } else {
-    await db.insert(usageCounters).values({
+  const start = utcUsageMonth();
+  const tenantDb = dbForTenant(organizationId);
+  await tenantDb
+    .insert(usageCounters)
+    .values({
       id: crypto.randomUUID(),
       organizationId,
       featureKey,
       periodStart: start,
-      periodEnd: end,
+      periodEnd: sql`${start} + interval '1 month'`,
       usedValue: 1,
+    })
+    .onConflictDoUpdate({
+      target: [usageCounters.organizationId, usageCounters.featureKey, usageCounters.periodStart],
+      set: {
+        usedValue: sql`${usageCounters.usedValue} + 1`,
+        updatedAt: sql`statement_timestamp() at time zone 'UTC'`,
+      },
     });
-  }
 }

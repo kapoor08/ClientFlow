@@ -5,7 +5,7 @@ import { OrganizationStepForm } from "@/components/forms/onboarding";
 import { Building2 } from "lucide-react";
 
 export default async function OnboardingOrganizationPage() {
-  const session = await getServerSession();
+  const session = await getServerSession({ action: "onboarding" });
   if (!session?.user) redirect("/auth/sign-in");
 
   const ctx = await getOrganizationSettingsContextForUser(session.user.id);
@@ -25,29 +25,28 @@ export default async function OnboardingOrganizationPage() {
             >
               {step}
             </div>
-            {step < 3 && (
-              <div className="h-px w-8 bg-border" />
-            )}
+            {step < 3 && <div className="bg-border h-px w-8" />}
           </div>
         ))}
-        <span className="ml-3 text-xs text-muted-foreground">Step 1 of 3</span>
+        <span className="text-muted-foreground ml-3 text-xs">Step 1 of 3</span>
       </div>
 
       {/* Header */}
       <div className="mb-8">
-        <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-primary/10">
+        <div className="bg-primary/10 mb-3 flex h-11 w-11 items-center justify-center rounded-xl">
           <Building2 size={20} className="text-primary" />
         </div>
-        <h1 className="font-display text-2xl font-semibold text-foreground">
+        <h1 className="font-display text-foreground text-2xl font-semibold">
           Set up your organization
         </h1>
-        <p className="mt-2 text-sm text-muted-foreground">
+        <p className="text-muted-foreground mt-2 text-sm">
           Tell us about your agency or team. You can always update this later in settings.
         </p>
       </div>
 
       {/* Form */}
       <OrganizationStepForm
+        organizationId={ctx?.organizationId}
         defaultName={ctx?.organizationName ?? ""}
         defaultSlug={ctx?.organizationSlug ?? ""}
         defaultTimezone={ctx?.timezone ?? "UTC"}

@@ -1,3 +1,6 @@
+import { withWorkspaceRequest } from "@/server/auth/workspace-scope";
+import { securityPolicyRequestSchema } from "@/schemas/http-requests";
+import { readJsonBody } from "@/server/api/request";
 import { NextRequest, NextResponse } from "next/server";
 import {
   getOrganizationSettingsContextForUser,
@@ -5,9 +8,9 @@ import {
 } from "@/server/organization-settings";
 import { requireAuth, apiErrorResponse } from "@/server/api/helpers";
 
-export async function GET() {
+export const GET = withWorkspaceRequest(async function GET() {
   try {
-    const { userId } = await requireAuth();
+    const { userId } = await requireAuth({ feature: "settings" });
     const ctx = await getOrganizationSettingsContextForUser(userId);
     if (!ctx) return NextResponse.json({ sessionTimeoutHours: null, ipAllowlist: [] });
     return NextResponse.json({
@@ -17,12 +20,12 @@ export async function GET() {
   } catch (err) {
     return apiErrorResponse(err);
   }
-}
+});
 
-export async function PATCH(request: NextRequest) {
+export const PATCH = withWorkspaceRequest(async function PATCH(request: NextRequest) {
   try {
-    const { userId } = await requireAuth();
-    const body = await request.json();
+    const { userId } = await requireAuth({ feature: "settings" });
+    const body = await readJsonBody(request, securityPolicyRequestSchema);
     await updateSecurityPoliciesForUser(userId, {
       sessionTimeoutHours: body?.sessionTimeoutHours ?? undefined,
       ipAllowlist: body?.ipAllowlist ?? undefined,
@@ -31,4 +34,4 @@ export async function PATCH(request: NextRequest) {
   } catch (err) {
     return apiErrorResponse(err);
   }
-}
+});

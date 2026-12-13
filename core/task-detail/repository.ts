@@ -1,4 +1,8 @@
+import type { HttpOptions } from "@/core/infrastructure/http";
+import { workspaceFetch } from "@/core/infrastructure/workspace-fetch";
+import { runUpload, type UploadRequestOptions } from "@/core/infrastructure/upload-request";
 import { http } from "@/core/infrastructure";
+import type { HistoryOptions, HistoryPageInfo } from "@/schemas/history-pagination";
 import type {
   TaskDetail,
   TaskComment,
@@ -8,29 +12,35 @@ import type {
   SignedUploadParams,
 } from "./entity";
 
-export function getTaskDetail(taskId: string): Promise<TaskDetail> {
-  return http<TaskDetail>(`/api/tasks/${taskId}`);
-}
-
-export function listComments(taskId: string): Promise<{ comments: TaskComment[] }> {
-  return http<{ comments: TaskComment[] }>(`/api/tasks/${taskId}/comments`);
-}
-
-export function createComment(
+export function getTaskDetail(
   taskId: string,
-  body: string,
-): Promise<{ commentId: string }> {
+  request: Pick<HttpOptions, "signal"> = {},
+): Promise<TaskDetail> {
+  return http<TaskDetail>(`/api/tasks/${taskId}`, request);
+}
+
+export function listComments(
+  taskId: string,
+  options: HistoryOptions = {},
+  request: Pick<HttpOptions, "signal"> = {},
+): Promise<{ comments: TaskComment[]; pageInfo: HistoryPageInfo }> {
+  const query = new URLSearchParams();
+  if (options.cursor) query.set("cursor", options.cursor);
+  if (options.limit) query.set("limit", String(options.limit));
+  return http<{ comments: TaskComment[]; pageInfo: HistoryPageInfo }>(
+    `/api/tasks/${taskId}/comments?${query}`,
+    request,
+  );
+}
+
+export function createComment(taskId: string, body: string): Promise<{ commentId: string }> {
   return http<{ commentId: string }>(`/api/tasks/${taskId}/comments`, {
     method: "POST",
     body: { body },
   });
 }
 
-export function updateComment(
-  taskId: string,
-  commentId: string,
-  body: string,
-): Promise<void> {
+export function updateComment(taskId: string, commentId: string, body: string): Promise<void> {
   return http<void>(`/api/tasks/${taskId}/comments/${commentId}`, {
     method: "PATCH",
     body: { body },
@@ -43,30 +53,37 @@ export function deleteComment(taskId: string, commentId: string): Promise<void> 
   });
 }
 
-export function listActivity(taskId: string): Promise<{ activity: TaskActivity[] }> {
-  return http<{ activity: TaskActivity[] }>(`/api/tasks/${taskId}/activity`);
+export function listActivity(
+  taskId: string,
+  options: HistoryOptions = {},
+  request: Pick<HttpOptions, "signal"> = {},
+): Promise<{ activity: TaskActivity[]; pageInfo: HistoryPageInfo }> {
+  const query = new URLSearchParams();
+  if (options.cursor) query.set("cursor", options.cursor);
+  if (options.limit) query.set("limit", String(options.limit));
+  return http<{ activity: TaskActivity[]; pageInfo: HistoryPageInfo }>(
+    `/api/tasks/${taskId}/activity?${query}`,
+    request,
+  );
 }
 
 // ─── Subtasks ──────────────────────────────────────────────────────────────────
 
-export function listSubtasks(taskId: string): Promise<{ subtasks: SubtaskItem[] }> {
-  return http<{ subtasks: SubtaskItem[] }>(`/api/tasks/${taskId}/subtasks`);
+export function listSubtasks(
+  taskId: string,
+  request: Pick<HttpOptions, "signal"> = {},
+): Promise<{ subtasks: SubtaskItem[] }> {
+  return http<{ subtasks: SubtaskItem[] }>(`/api/tasks/${taskId}/subtasks`, request);
 }
 
-export function createSubtask(
-  taskId: string,
-  title: string,
-): Promise<{ taskId: string }> {
+export function createSubtask(taskId: string, title: string): Promise<{ taskId: string }> {
   return http<{ taskId: string }>(`/api/tasks/${taskId}/subtasks`, {
     method: "POST",
     body: { title },
   });
 }
 
-export function toggleSubtask(
-  taskId: string,
-  subtaskId: string,
-): Promise<void> {
+export function toggleSubtask(taskId: string, subtaskId: string): Promise<void> {
   return http<void>(`/api/tasks/${taskId}/subtasks/${subtaskId}/toggle`, {
     method: "PATCH",
   });
@@ -82,38 +99,39 @@ export function deleteSubtask(taskId: string, subtaskId: string): Promise<void> 
 
 export function listAttachments(
   taskId: string,
+  request: Pick<HttpOptions, "signal"> = {},
 ): Promise<{ attachments: TaskAttachment[] }> {
-  return http<{ attachments: TaskAttachment[] }>(
-    `/api/tasks/${taskId}/attachments`,
-  );
+  return http<{ attachments: TaskAttachment[] }>(`/api/tasks/${taskId}/attachments`, request);
 }
 
 export function getAttachmentSignedParams(
   taskId: string,
+  request: Pick<HttpOptions, "signal"> = {},
+  file?: Pick<File, "name" | "type" | "size">,
 ): Promise<SignedUploadParams> {
-  return http<SignedUploadParams>(`/api/tasks/${taskId}/attachments/sign`);
+  return http<SignedUploadParams>(`/api/tasks/${taskId}/attachments/sign`, {
+    ...request,
+    method: "POST",
+    body: file ? { fileName: file.name, mimeType: file.type || null, sizeBytes: file.size } : {},
+  });
 }
 
 export function saveAttachment(
   taskId: string,
   data: {
-    storageKey: string;
-    storageUrl: string;
+    uploadIntentId: string;
     fileName: string;
-    mimeType: string | null;
-    sizeBytes: number | null;
   },
+  request: Pick<HttpOptions, "signal"> = {},
 ): Promise<{ attachmentId: string }> {
   return http<{ attachmentId: string }>(`/api/tasks/${taskId}/attachments`, {
     method: "POST",
     body: data,
+    signal: request.signal,
   });
 }
 
-export function deleteAttachment(
-  taskId: string,
-  attachmentId: string,
-): Promise<void> {
+export function deleteAttachment(taskId: string, attachmentId: string): Promise<void> {
   return http<void>(`/api/tasks/${taskId}/attachments/${attachmentId}`, {
     method: "DELETE",
   });
@@ -122,24 +140,37 @@ export function deleteAttachment(
 export async function uploadToCloudinary(
   file: File,
   params: SignedUploadParams,
-): Promise<{ publicId: string; secureUrl: string }> {
-  const formData = new FormData();
-  formData.append("file", file);
-  formData.append("api_key", params.apiKey);
-  formData.append("timestamp", String(params.timestamp));
-  formData.append("signature", params.signature);
-  formData.append("folder", params.folder);
+  request: UploadRequestOptions = {},
+): Promise<{ publicId: string }> {
+  const expected = `/api/tasks/${encodeURIComponent(params.taskId)}/attachments/content`;
+  if (params.uploadUrl !== expected) throw new Error("Invalid upload destination.");
+  return runUpload(async (signal) => {
+    const res = await workspaceFetch(expected, {
+      method: "POST",
+      headers: {
+        "Content-Type": file.type || "application/octet-stream",
+        "x-file-name": encodeURIComponent(file.name),
+        "x-upload-intent": params.uploadIntentId,
+      },
+      body: file,
+      signal,
+    });
 
-  const res = await fetch(
-    `https://api.cloudinary.com/v1_1/${params.cloudName}/auto/upload`,
-    { method: "POST", body: formData },
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(err.error ?? "Upload failed.");
+    }
+
+    signal.throwIfAborted();
+    const data = (await res.json()) as { publicId: string };
+    signal.throwIfAborted();
+    return data;
+  }, request);
+}
+
+export function cancelAttachmentUpload(taskId: string, uploadIntentId: string): Promise<void> {
+  return http<void>(
+    `/api/tasks/${encodeURIComponent(taskId)}/attachments/uploads/${encodeURIComponent(uploadIntentId)}/cancel`,
+    { method: "POST" },
   );
-
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({})) as { error?: { message?: string } };
-    throw new Error(err.error?.message ?? "Upload failed.");
-  }
-
-  const data = await res.json() as { public_id: string; secure_url: string };
-  return { publicId: data.public_id, secureUrl: data.secure_url };
 }

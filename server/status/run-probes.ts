@@ -1,3 +1,4 @@
+import { DomainError } from "@/server/domain-errors";
 import "server-only";
 
 import { eq } from "drizzle-orm";
@@ -87,7 +88,7 @@ export async function runSingleProbe(componentId: string): Promise<{
     .limit(1);
 
   if (!component) {
-    throw new Error(`Status component ${componentId} not found`);
+    throw DomainError.notFound("Status component not found.");
   }
 
   const probeResult = await runProbe(component.probeConfig);

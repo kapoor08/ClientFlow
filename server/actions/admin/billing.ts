@@ -9,25 +9,19 @@ import {
   refundStripeInvoice,
   type RefundResult,
 } from "@/server/admin/billing";
-import {
-  extendTrialSchema,
-  changePlanSchema,
-  refundInvoiceSchema,
-} from "@/schemas/admin/billing";
+import { extendTrialSchema, changePlanSchema, refundInvoiceSchema } from "@/schemas/admin/billing";
 
 function unauthorized() {
   return { error: "Unauthorized." };
 }
 
 async function requirePlatformAdmin() {
-  const session = await getServerSession();
+  const session = await getServerSession({ action: "platform-admin" });
   if (!session?.user?.isPlatformAdmin) return null;
   return session;
 }
 
-export async function extendTrialAction(
-  values: unknown,
-): Promise<{ error?: string }> {
+export async function extendTrialAction(values: unknown): Promise<{ error?: string }> {
   const session = await requirePlatformAdmin();
   if (!session) return unauthorized();
 
@@ -39,9 +33,7 @@ export async function extendTrialAction(
   return {};
 }
 
-export async function changePlanAction(
-  values: unknown,
-): Promise<{ error?: string }> {
+export async function changePlanAction(values: unknown): Promise<{ error?: string }> {
   const session = await requirePlatformAdmin();
   if (!session) return unauthorized();
 

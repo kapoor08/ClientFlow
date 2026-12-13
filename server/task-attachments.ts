@@ -1,12 +1,24 @@
+import { dbForTenant } from "@/server/db/tenant-db";
 import "server-only";
-
-import { and, asc, eq, isNull } from "drizzle-orm";
-import { tasks, taskAttachments, taskAuditLogs } from "@/db/schema";
+import { and, asc, eq } from "drizzle-orm";
+import { taskAttachments } from "@/db/schema";
 import { user } from "@/db/auth-schema";
-import { db } from "@/server/db/client";
-import { cloudinary } from "@/server/third-party/cloudinary";
-import { getOrganizationSettingsContextForUser } from "@/server/organization-settings";
 
+import { DomainError } from "@/server/domain-errors";
+import { commitTenantMutation } from "@/server/outbox/commit";
+import { getOrganizationSettingsContextForUser } from "@/server/organization-settings";
+import { verifyTaskAttachmentAccess as verifyTaskAccess } from "@/server/task-attachments/access";
+import {
+  reserveTaskUpload,
+  verifiedTaskUpload,
+  verifiedTaskAttachmentTarget,
+} from "@/server/task-attachments/uploads";
+import {
+  finalizeTaskAttachmentSchema,
+  type TaskAttachmentUploadInput,
+} from "@/schemas/task-attachments";
+import { UploadIntentError } from "@/server/files/errors";
+import type { z } from "zod";
 export type TaskAttachmentItem = {
   id: string;
   storageKey: string;
@@ -18,45 +30,16 @@ export type TaskAttachmentItem = {
   createdAt: Date;
 };
 
-export type SaveAttachmentInput = {
-  storageKey: string;
-  storageUrl: string;
-  fileName: string;
-  mimeType: string | null;
-  sizeBytes: number | null;
-};
-
-async function verifyTaskAccess(
-  userId: string,
-  taskId: string,
-): Promise<{ organizationId: string } | null> {
-  const context = await getOrganizationSettingsContextForUser(userId);
-  if (!context) return null;
-
-  const [task] = await db
-    .select({ id: tasks.id })
-    .from(tasks)
-    .where(
-      and(
-        eq(tasks.id, taskId),
-        eq(tasks.organizationId, context.organizationId),
-        isNull(tasks.deletedAt),
-      ),
-    )
-    .limit(1);
-
-  if (!task) return null;
-  return { organizationId: context.organizationId };
-}
-
+export type SaveAttachmentInput = z.infer<typeof finalizeTaskAttachmentSchema>;
 export async function listTaskAttachments(
   userId: string,
   taskId: string,
 ): Promise<TaskAttachmentItem[] | null> {
-  const access = await verifyTaskAccess(userId, taskId);
+  const access = await verifyTaskAccess(userId, taskId, "read");
   if (!access) return null;
 
-  const rows = await db
+  const tenantDb = dbForTenant(access.organizationId);
+  const rows = await tenantDb
     .select({
       id: taskAttachments.id,
       storageKey: taskAttachments.storageKey,
@@ -69,7 +52,12 @@ export async function listTaskAttachments(
     })
     .from(taskAttachments)
     .leftJoin(user, eq(taskAttachments.uploadedByUserId, user.id))
-    .where(eq(taskAttachments.taskId, taskId))
+    .where(
+      and(
+        eq(taskAttachments.taskId, taskId),
+        eq(taskAttachments.organizationId, access.organizationId),
+      ),
+    )
     .orderBy(asc(taskAttachments.createdAt));
 
   return rows;
@@ -78,117 +66,114 @@ export async function listTaskAttachments(
 export async function saveTaskAttachment(
   userId: string,
   taskId: string,
-  input: SaveAttachmentInput,
+  value: SaveAttachmentInput,
 ): Promise<{ attachmentId: string }> {
-  const access = await verifyTaskAccess(userId, taskId);
-  if (!access) throw new Error("Task not found.");
-
+  const access = await verifyTaskAccess(userId, taskId, "edit");
+  if (!access) throw DomainError.notFound("Task not found.");
+  const input = finalizeTaskAttachmentSchema.parse(value);
+  const verified = await verifiedTaskUpload(userId, taskId, input.uploadIntentId);
+  if (verified.existingId) return { attachmentId: verified.existingId };
+  if (!verified.asset) throw new UploadIntentError();
+  await getOrganizationSettingsContextForUser(userId, { revalidate: true });
+  const current = await verifyTaskAccess(userId, taskId, "edit");
+  if (!current || current.organizationId !== access.organizationId) throw new UploadIntentError();
   const attachmentId = crypto.randomUUID();
-
-  await db.insert(taskAttachments).values({
-    id: attachmentId,
-    organizationId: access.organizationId,
-    taskId,
-    uploadedByUserId: userId,
-    storageProvider: "cloudinary",
-    storageKey: input.storageKey,
-    storageUrl: input.storageUrl,
-    fileName: input.fileName,
-    mimeType: input.mimeType,
-    sizeBytes: input.sizeBytes,
-  });
-
-  db.insert(taskAuditLogs)
-    .values({
-      id: crypto.randomUUID(),
-      organizationId: access.organizationId,
-      taskId,
-      actorUserId: userId,
-      action: "attachment.added",
-      newValues: { fileName: input.fileName, attachmentId },
-    })
-    .catch(console.error);
-
+  const tenantDb = dbForTenant(access.organizationId);
+  try {
+    await commitTenantMutation(
+      access.organizationId,
+      userId,
+      tenantDb.insert(taskAttachments).values({
+        id: attachmentId,
+        organizationId: access.organizationId,
+        taskId,
+        uploadedByUserId: userId,
+        storageProvider: "cloudinary",
+        storageKey: verified.intent.storageKey,
+        uploadIntentId: input.uploadIntentId,
+        fileName: input.fileName,
+        ...verified.asset,
+      }),
+    );
+  } catch (error) {
+    const [existing] = await tenantDb
+      .select({ id: taskAttachments.id })
+      .from(taskAttachments)
+      .where(
+        and(
+          eq(taskAttachments.uploadIntentId, input.uploadIntentId),
+          eq(taskAttachments.organizationId, access.organizationId),
+          eq(taskAttachments.taskId, taskId),
+          eq(taskAttachments.uploadedByUserId, userId),
+        ),
+      )
+      .limit(1);
+    if (existing) return { attachmentId: existing.id };
+    throw error;
+  }
   return { attachmentId };
 }
 
 export async function deleteTaskAttachment(
   userId: string,
   attachmentId: string,
+  taskId?: string,
 ): Promise<void> {
-  const context = await getOrganizationSettingsContextForUser(userId);
-  if (!context) throw new Error("No active organization found.");
-
-  const [attachment] = await db
+  if (!taskId) throw DomainError.notFound("Task not found.");
+  const access = await verifyTaskAccess(userId, taskId, "delete");
+  if (!access) throw DomainError.notFound("Task not found.");
+  const tenantDb = dbForTenant(access.organizationId);
+  const [attachment] = await tenantDb
     .select({
       id: taskAttachments.id,
+      organizationId: taskAttachments.organizationId,
       taskId: taskAttachments.taskId,
+      uploadedByUserId: taskAttachments.uploadedByUserId,
+      storageProvider: taskAttachments.storageProvider,
       storageKey: taskAttachments.storageKey,
-      fileName: taskAttachments.fileName,
-      mimeType: taskAttachments.mimeType,
+      uploadIntentId: taskAttachments.uploadIntentId,
+      resourceType: taskAttachments.resourceType,
     })
     .from(taskAttachments)
     .where(
       and(
         eq(taskAttachments.id, attachmentId),
-        eq(taskAttachments.organizationId, context.organizationId),
+        eq(taskAttachments.taskId, taskId),
+        eq(taskAttachments.organizationId, access.organizationId),
       ),
     )
     .limit(1);
-
-  if (!attachment) throw new Error("Attachment not found.");
-
-  const resourceType = attachment.mimeType?.startsWith("image/")
-    ? "image"
-    : attachment.mimeType?.startsWith("video/")
-      ? "video"
-      : "raw";
-
-  await cloudinary.uploader.destroy(attachment.storageKey, {
-    resource_type: resourceType,
-  });
-  await db
-    .delete(taskAttachments)
-    .where(eq(taskAttachments.id, attachmentId));
-
-  db.insert(taskAuditLogs)
-    .values({
-      id: crypto.randomUUID(),
-      organizationId: context.organizationId,
-      taskId: attachment.taskId,
-      actorUserId: userId,
-      action: "attachment.deleted",
-      oldValues: { fileName: attachment.fileName, attachmentId },
-    })
-    .catch(console.error);
+  if (!attachment) throw DomainError.notFound("Attachment not found.");
+  await verifiedTaskAttachmentTarget(attachment);
+  const removed = await commitTenantMutation(
+    access.organizationId,
+    userId,
+    tenantDb
+      .delete(taskAttachments)
+      .where(
+        and(
+          eq(taskAttachments.id, attachmentId),
+          eq(taskAttachments.taskId, taskId),
+          eq(taskAttachments.organizationId, access.organizationId),
+          eq(taskAttachments.uploadIntentId, attachment.uploadIntentId!),
+          eq(taskAttachments.storageKey, attachment.storageKey),
+          eq(taskAttachments.resourceType, attachment.resourceType!),
+          eq(taskAttachments.uploadedByUserId, attachment.uploadedByUserId!),
+        ),
+      )
+      .returning({ id: taskAttachments.id }),
+  );
+  if (!removed.length) throw DomainError.conflict("Attachment changed. Refresh and try again.");
 }
 
 export async function getSignedUploadParamsForTask(
   userId: string,
   taskId: string,
-): Promise<{
-  signature: string;
-  timestamp: number;
-  cloudName: string;
-  apiKey: string;
-  folder: string;
-}> {
-  const access = await verifyTaskAccess(userId, taskId);
-  if (!access) throw new Error("Task not found.");
-
-  const timestamp = Math.round(Date.now() / 1000);
-  const folder = `clientflow/${access.organizationId}/tasks/${taskId}`;
-
-  const signature = cloudinary.utils.api_sign_request(
-    { timestamp, folder },
-    process.env.CLOUDINARY_API_SECRET!,
-  );
-
-  return {
-    signature,
-    timestamp,
-    cloudName: process.env.CLOUDINARY_CLOUD_NAME!,
-    apiKey: process.env.CLOUDINARY_API_KEY!,
-    folder,
-  };
+  input: TaskAttachmentUploadInput,
+) {
+  if (!(await verifyTaskAccess(userId, taskId, "edit")))
+    throw DomainError.notFound("Task not found.");
+  return reserveTaskUpload(userId, taskId, input);
 }
+export const getTaskAttachmentUploadAccess = (userId: string, taskId: string) =>
+  verifyTaskAccess(userId, taskId, "edit");

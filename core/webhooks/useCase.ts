@@ -5,12 +5,7 @@ import {
   type UseMutationResult,
   type UseQueryResult,
 } from "@tanstack/react-query";
-import {
-  listWebhooks,
-  createWebhook,
-  updateWebhook,
-  deleteWebhook,
-} from "./repository";
+import { listWebhooks, createWebhook, updateWebhook, deleteWebhook } from "./repository";
 import type {
   CreateWebhookInput,
   UpdateWebhookInput,
@@ -27,15 +22,11 @@ export const webhookKeys = {
 export function useWebhooks(): UseQueryResult<WebhookListResponse, HttpError> {
   return useQuery({
     queryKey: webhookKeys.list(),
-    queryFn: listWebhooks,
+    queryFn: ({ signal }) => listWebhooks({ signal }),
   });
 }
 
-export function useCreateWebhook(): UseMutationResult<
-  { webhook: WebhookItem },
-  HttpError,
-  CreateWebhookInput
-> {
+export function useCreateWebhook(): UseMutationResult<WebhookItem, HttpError, CreateWebhookInput> {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: createWebhook,

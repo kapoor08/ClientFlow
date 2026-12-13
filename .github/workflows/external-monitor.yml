@@ -1,0 +1,35 @@
+name: Independent ClientFlow monitor
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "7-57/10 * * * *"
+permissions:
+  contents: read
+concurrency:
+  group: independent-clientflow-monitor
+  cancel-in-progress: false
+jobs:
+  probe:
+    if: vars.CLIENTFLOW_EXTERNAL_MONITOR_ENABLED == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      CLIENTFLOW_EXTERNAL_MONITOR_ENABLED: "1"
+      CLIENTFLOW_MONITOR_ORIGIN: ${{ vars.CLIENTFLOW_MONITOR_ORIGIN }}
+      CLIENTFLOW_MONITOR_FALLBACK_URL: ${{ vars.CLIENTFLOW_MONITOR_FALLBACK_URL }}
+      CLIENTFLOW_MONITOR_INDEPENDENCE_REVIEW: ${{ vars.CLIENTFLOW_MONITOR_INDEPENDENCE_REVIEW }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Probe app, database readiness and independent emergency page
+        run: node scripts/external-monitor/run.mjs
+      - name: Retain bounded independent evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: independent-monitor-report
+          path: test-results/external-monitor/report.json
+          if-no-files-found: warn
+          retention-days: 14

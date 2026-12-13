@@ -1,10 +1,11 @@
+import { withWorkspaceRequest } from "@/server/auth/workspace-scope";
 import { NextResponse } from "next/server";
 import { listSessionsForCurrentUser } from "@/server/security/data";
 import { requireAuth, apiErrorResponse, ApiError } from "@/server/api/helpers";
 
-export async function GET() {
+export const GET = withWorkspaceRequest(async function GET() {
   try {
-    await requireAuth();
+    await requireAuth({ action: "session-controls" });
     const result = await listSessionsForCurrentUser();
 
     if (!result) {
@@ -22,4 +23,4 @@ export async function GET() {
   } catch (err) {
     return apiErrorResponse(err);
   }
-}
+});

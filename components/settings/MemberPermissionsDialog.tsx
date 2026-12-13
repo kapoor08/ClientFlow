@@ -1,5 +1,7 @@
 "use client";
 
+import { workspaceFetch } from "@/core/infrastructure/workspace-fetch";
+
 import { useState } from "react";
 import { toast } from "sonner";
 import { Settings2, RotateCcw } from "lucide-react";
@@ -35,9 +37,15 @@ type Props = {
 };
 
 export function MemberPermissionsDialog({
-  open, onOpenChange,
-  membershipId, memberName, roleKey, roleName,
-  orgRolePermissions, initialOverrides, onSaved,
+  open,
+  onOpenChange,
+  membershipId,
+  memberName,
+  roleKey,
+  roleName,
+  orgRolePermissions,
+  initialOverrides,
+  onSaved,
 }: Props) {
   // effective = role defaults + initial overrides
   const [effective, setEffective] = useState<Record<string, ModulePermissions>>(() =>
@@ -49,7 +57,12 @@ export function MemberPermissionsDialog({
 
   function toggle(moduleKey: string, field: keyof ModulePermissions, value: boolean) {
     setEffective((prev) => {
-      const cur = prev[moduleKey] ?? { visible: true, canCreate: false, canEdit: false, canDelete: false };
+      const cur = prev[moduleKey] ?? {
+        visible: true,
+        canCreate: false,
+        canEdit: false,
+        canDelete: false,
+      };
       const next = { ...cur, [field]: value };
       // If hiding module, disable all actions
       if (field === "visible" && !value) {
@@ -75,7 +88,7 @@ export function MemberPermissionsDialog({
         if (perm) overrides[mod.key] = perm;
       }
 
-      const res = await fetch(`/api/team/${membershipId}/permissions`, {
+      const res = await workspaceFetch(`/api/team/${membershipId}/permissions`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ overrides }),
@@ -95,7 +108,7 @@ export function MemberPermissionsDialog({
   async function handleClearOverrides() {
     setSaving(true);
     try {
-      const res = await fetch(`/api/team/${membershipId}/permissions`, {
+      const res = await workspaceFetch(`/api/team/${membershipId}/permissions`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ overrides: null }),
@@ -123,7 +136,7 @@ export function MemberPermissionsDialog({
           </DialogTitle>
           <DialogDescription className="flex items-center gap-2">
             <span
-              className={`inline-flex rounded-pill px-2 py-0.5 text-xs font-medium capitalize ${ROLE_BADGE[roleKey] ?? "bg-secondary text-foreground"}`}
+              className={`rounded-pill inline-flex px-2 py-0.5 text-xs font-medium capitalize ${ROLE_BADGE[roleKey] ?? "bg-secondary text-foreground"}`}
             >
               {roleName}
             </span>
@@ -131,33 +144,60 @@ export function MemberPermissionsDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="mt-2 overflow-hidden rounded-card border border-border">
+        <div className="rounded-card border-border mt-2 overflow-hidden border">
           <table className="w-full text-sm">
             <thead>
-              <tr className="border-b border-border bg-secondary/30">
-                <th className="px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">Module</th>
-                <th className="px-4 py-2.5 text-center text-xs font-semibold uppercase tracking-wide text-muted-foreground">Visible</th>
-                <th className="px-4 py-2.5 text-center text-xs font-semibold uppercase tracking-wide text-muted-foreground">Create</th>
-                <th className="px-4 py-2.5 text-center text-xs font-semibold uppercase tracking-wide text-muted-foreground">Edit</th>
-                <th className="px-4 py-2.5 text-center text-xs font-semibold uppercase tracking-wide text-muted-foreground">Delete</th>
+              <tr className="border-border bg-secondary/30 border-b">
+                <th className="text-muted-foreground px-4 py-2.5 text-left text-xs font-semibold tracking-wide uppercase">
+                  Module
+                </th>
+                <th className="text-muted-foreground px-4 py-2.5 text-center text-xs font-semibold tracking-wide uppercase">
+                  Visible
+                </th>
+                <th className="text-muted-foreground px-4 py-2.5 text-center text-xs font-semibold tracking-wide uppercase">
+                  Create
+                </th>
+                <th className="text-muted-foreground px-4 py-2.5 text-center text-xs font-semibold tracking-wide uppercase">
+                  Edit
+                </th>
+                <th className="text-muted-foreground px-4 py-2.5 text-center text-xs font-semibold tracking-wide uppercase">
+                  Delete
+                </th>
               </tr>
             </thead>
             <tbody>
               {modules.map((mod, idx) => {
-                const perm = effective[mod.key] ?? { visible: true, canCreate: false, canEdit: false, canDelete: false };
+                const perm = effective[mod.key] ?? {
+                  visible: true,
+                  canCreate: false,
+                  canEdit: false,
+                  canDelete: false,
+                };
                 const hidden = !perm.visible;
                 return (
                   <tr key={mod.key} className={idx % 2 === 0 ? "" : "bg-secondary/10"}>
-                    <td className="px-4 py-2.5 font-medium text-foreground">{mod.label}</td>
+                    <td className="text-foreground px-4 py-2.5 font-medium">{mod.label}</td>
                     <td className="px-4 py-2.5 text-center">
-                      <Switch checked={perm.visible} onCheckedChange={(v) => toggle(mod.key, "visible", v)} />
+                      <Switch
+                        checked={perm.visible}
+                        onCheckedChange={(v) => toggle(mod.key, "visible", v)}
+                      />
                     </td>
-                    <ActionCell enabled={mod.hasCreate && !hidden} checked={perm.canCreate}
-                      onChange={(v) => toggle(mod.key, "canCreate", v)} />
-                    <ActionCell enabled={mod.hasEdit && !hidden} checked={perm.canEdit}
-                      onChange={(v) => toggle(mod.key, "canEdit", v)} />
-                    <ActionCell enabled={mod.hasDelete && !hidden} checked={perm.canDelete}
-                      onChange={(v) => toggle(mod.key, "canDelete", v)} />
+                    <ActionCell
+                      enabled={mod.hasCreate && !hidden}
+                      checked={perm.canCreate}
+                      onChange={(v) => toggle(mod.key, "canCreate", v)}
+                    />
+                    <ActionCell
+                      enabled={mod.hasEdit && !hidden}
+                      checked={perm.canEdit}
+                      onChange={(v) => toggle(mod.key, "canEdit", v)}
+                    />
+                    <ActionCell
+                      enabled={mod.hasDelete && !hidden}
+                      checked={perm.canDelete}
+                      onChange={(v) => toggle(mod.key, "canDelete", v)}
+                    />
                   </tr>
                 );
               })}
@@ -166,11 +206,24 @@ export function MemberPermissionsDialog({
         </div>
 
         <div className="flex items-center justify-between pt-2">
-          <Button variant="ghost" size="sm" onClick={handleClearOverrides} disabled={saving} className="gap-1.5 text-muted-foreground cursor-pointer">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={handleClearOverrides}
+            disabled={saving}
+            className="text-muted-foreground cursor-pointer gap-1.5"
+          >
             <RotateCcw size={13} /> Reset to role defaults
           </Button>
           <div className="flex gap-2">
-            <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving} className="cursor-pointer">Cancel</Button>
+            <Button
+              variant="outline"
+              onClick={() => onOpenChange(false)}
+              disabled={saving}
+              className="cursor-pointer"
+            >
+              Cancel
+            </Button>
             <Button onClick={handleSave} disabled={saving} className="cursor-pointer">
               {saving ? "Saving..." : "Save Permissions"}
             </Button>
@@ -181,8 +234,16 @@ export function MemberPermissionsDialog({
   );
 }
 
-function ActionCell({ enabled, checked, onChange }: { enabled: boolean; checked: boolean; onChange: (v: boolean) => void }) {
-  if (!enabled) return <td className="px-4 py-2.5 text-center text-muted-foreground/40">-</td>;
+function ActionCell({
+  enabled,
+  checked,
+  onChange,
+}: {
+  enabled: boolean;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+}) {
+  if (!enabled) return <td className="text-muted-foreground/40 px-4 py-2.5 text-center">-</td>;
   return (
     <td className="px-4 py-2.5 text-center">
       <Switch checked={checked} onCheckedChange={onChange} />

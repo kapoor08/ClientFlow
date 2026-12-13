@@ -1,5 +1,7 @@
 "use client";
 
+import { workspaceFetch } from "@/core/infrastructure/workspace-fetch";
+
 import { useEffect, useState } from "react";
 import { Loader2, ArrowRight } from "lucide-react";
 import { toast } from "sonner";
@@ -78,13 +80,14 @@ export function PlanChangePreviewDialog({
 
   useEffect(() => {
     if (!open) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- Reset the asynchronous proration preview when its dialog/request identity changes.
       setPreview(null);
       setError(null);
       return;
     }
     let cancelled = false;
     setLoading(true);
-    fetch("/api/billing/preview-plan-change", {
+    workspaceFetch("/api/billing/preview-plan-change", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ planCode: toPlanCode, cycle }),
@@ -113,7 +116,7 @@ export function PlanChangePreviewDialog({
   async function applyChange() {
     setApplying(true);
     try {
-      const res = await fetch("/api/billing/change-plan", {
+      const res = await workspaceFetch("/api/billing/change-plan", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ planCode: toPlanCode, cycle }),

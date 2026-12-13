@@ -1,16 +1,14 @@
+import { dbForTenant } from "@/server/db/tenant-db";
+import { boundedPaginationOptions } from "@/schemas/pagination";
+import { MAX_COLLECTION_PAGE_SIZE } from "@/config/pagination";
 import "server-only";
 
 import { and, desc, eq, gte, ilike, lte, or, count } from "drizzle-orm";
 import { auditLogs } from "@/db/schema";
 import { user } from "@/db/auth-schema";
-import { db } from "@/server/db/client";
+
 import { getOrganizationSettingsContextForUser } from "@/server/organization-settings";
-import {
-  DEFAULT_PAGE_SIZE,
-  buildPaginationMeta,
-  paginationOffset,
-  type PaginationMeta,
-} from "@/utils/pagination";
+import { buildPaginationMeta, paginationOffset, type PaginationMeta } from "@/utils/pagination";
 
 export type ActivityEntry = {
   id: string;
@@ -38,20 +36,30 @@ export async function listActivityForUser(
   userId: string,
   options: ListActivityOptions = {},
 ): Promise<{ entries: ActivityEntry[]; pagination: PaginationMeta } | null> {
+  return listActivityPage(userId, options, MAX_COLLECTION_PAGE_SIZE);
+}
+
+/** Preserve the existing fixed CSV window without exposing a query-driven bulk limit. */
+export async function listActivityExportForUser(
+  userId: string,
+  filters: Omit<ListActivityOptions, "page" | "pageSize"> = {},
+) {
+  return listActivityPage(userId, { ...filters, page: 1, pageSize: 5000 }, 5000);
+}
+
+async function listActivityPage(
+  userId: string,
+  options: ListActivityOptions,
+  maxPageSize: number,
+): Promise<{ entries: ActivityEntry[]; pagination: PaginationMeta } | null> {
   const context = await getOrganizationSettingsContextForUser(userId);
   if (!context) return null;
 
   // Only owner and admin can view activity logs
   if (context.roleKey !== "owner" && context.roleKey !== "admin") return null;
 
-  const {
-    query = "",
-    entityType,
-    dateFrom,
-    dateTo,
-    page = 1,
-    pageSize = 10,
-  } = options;
+  options = boundedPaginationOptions(options, 10, maxPageSize);
+  const { query = "", entityType, dateFrom, dateTo, page = 1, pageSize = 10 } = options;
 
   const trimmed = query.trim();
 
@@ -72,14 +80,15 @@ export async function listActivityForUser(
 
   const whereClause = and(...conditions);
 
+  const tenantDb = dbForTenant(context.organizationId);
   const [totalResult, rows] = await Promise.all([
-    db
+    tenantDb
       .select({ total: count(auditLogs.id) })
       .from(auditLogs)
       .leftJoin(user, eq(auditLogs.actorUserId, user.id))
       .where(whereClause),
 
-    db
+    tenantDb
       .select({
         id: auditLogs.id,
         actorName: user.name,
@@ -97,7 +106,7 @@ export async function listActivityForUser(
       .where(whereClause)
       .orderBy(desc(auditLogs.createdAt))
       .limit(pageSize)
-      .offset(paginationOffset(page, pageSize)),
+      .offset(paginationOffset(page, pageSize, maxPageSize)),
   ]);
 
   return {
@@ -105,6 +114,6 @@ export async function listActivityForUser(
       ...r,
       metadata: r.metadata as Record<string, unknown> | null,
     })),
-    pagination: buildPaginationMeta(totalResult[0]?.total ?? 0, page, pageSize),
+    pagination: buildPaginationMeta(totalResult[0]?.total ?? 0, page, pageSize, maxPageSize),
   };
 }

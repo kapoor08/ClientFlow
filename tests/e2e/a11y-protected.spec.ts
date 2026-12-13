@@ -3,7 +3,7 @@ import AxeBuilder from "@axe-core/playwright";
 
 /**
  * Page-level accessibility scans for authenticated app routes. Uses the
- * shared `.auth-state.json` from global setup.
+ * per-run authenticated state from the guarded global setup.
  *
  * Same exclusions as the public scan - see a11y-public.spec.ts for rationale.
  */

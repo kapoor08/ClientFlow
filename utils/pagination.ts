@@ -1,14 +1,9 @@
-export const DEFAULT_PAGE_SIZE = 10;
-export const MAX_PAGE_SIZE = 100;
+export { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from "@/config/pagination";
+import { MAX_COLLECTION_PAGE_SIZE, MAX_PAGINATION_OFFSET } from "@/config/pagination";
+import { pagePaginationSchema } from "@/schemas/pagination";
 
-export type PaginationMeta = {
-  page: number;
-  pageSize: number;
-  total: number;
-  pageCount: number;
-  hasNextPage: boolean;
-  hasPreviousPage: boolean;
-};
+import type { PaginationMeta } from "@/shared/contracts/pagination";
+export type { PaginationMeta } from "@/shared/contracts/pagination";
 
 export type PaginatedResult<T> = {
   data: T[];
@@ -19,21 +14,34 @@ export function buildPaginationMeta(
   total: number,
   page: number,
   pageSize: number,
+  maxPageSize = MAX_COLLECTION_PAGE_SIZE,
 ): PaginationMeta {
-  const safePageSize = Math.min(Math.max(1, pageSize), MAX_PAGE_SIZE);
-  const pageCount = Math.max(1, Math.ceil(total / safePageSize));
-  const safePage = Math.min(Math.max(1, page), pageCount);
+  const { page: safePage, pageSize: safePageSize } = pagePaginationSchema(10, maxPageSize).parse({
+    page,
+    pageSize,
+  });
+  const count = Number(total);
+  if (!Number.isSafeInteger(count) || count < 0) throw new Error("Invalid pagination total.");
+  const pageCount = Math.min(
+    Math.max(1, Math.ceil(count / safePageSize)),
+    Math.floor(MAX_PAGINATION_OFFSET / safePageSize) + 1,
+  );
 
   return {
     page: safePage,
     pageSize: safePageSize,
-    total,
+    total: count,
     pageCount,
     hasNextPage: safePage < pageCount,
     hasPreviousPage: safePage > 1,
   };
 }
 
-export function paginationOffset(page: number, pageSize: number): number {
-  return (Math.max(1, page) - 1) * Math.min(pageSize, MAX_PAGE_SIZE);
+export function paginationOffset(
+  page: number,
+  pageSize: number,
+  maxPageSize = MAX_COLLECTION_PAGE_SIZE,
+): number {
+  const valid = pagePaginationSchema(10, maxPageSize).parse({ page, pageSize });
+  return (valid.page - 1) * valid.pageSize;
 }

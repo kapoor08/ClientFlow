@@ -29,6 +29,7 @@ function DesktopLoginInner() {
   useEffect(() => {
     const nonce = params.get("nonce");
     if (!nonce || !NONCE_PATTERN.test(nonce)) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- Display a rejected external desktop nonce before initiating OAuth.
       setError("Invalid desktop sign-in request. Please retry from the desktop app.");
       return;
     }

@@ -1,3 +1,4 @@
+import { readModuleForPage } from "@/server/auth/page-access";
 import { redirect } from "next/navigation";
 import { FileText, ExternalLink } from "lucide-react";
 import { EmptyState } from "@/components/shared";
@@ -8,13 +9,13 @@ import { formatDate } from "@/utils/date";
 import { formatBytes, getSimpleFileIcon } from "@/utils/file";
 
 export default async function ClientPortalFilesPage() {
-  const session = await getServerSession();
+  const session = await getServerSession({ feature: "client-portal" });
   if (!session?.user) redirect("/auth/sign-in");
 
   const ctx = await getOrganizationSettingsContextForUser(session.user.id);
   if (!ctx || ctx.roleKey !== "client") redirect("/dashboard");
 
-  const files = await getPortalFilesForUser(session.user.id);
+  const files = await readModuleForPage(() => getPortalFilesForUser(session.user.id));
   if (!files) redirect("/dashboard");
 
   const grouped = files.reduce<Record<string, typeof files>>((acc, file) => {
@@ -27,10 +28,8 @@ export default async function ClientPortalFilesPage() {
   return (
     <div>
       <div className="mb-6">
-        <h1 className="font-display text-2xl font-semibold text-foreground">
-          Files
-        </h1>
-        <p className="mt-1 text-sm text-muted-foreground">
+        <h1 className="font-display text-foreground text-2xl font-semibold">Files</h1>
+        <p className="text-muted-foreground mt-1 text-sm">
           {files.length} file{files.length !== 1 ? "s" : ""} across all projects
         </p>
       </div>
@@ -45,26 +44,26 @@ export default async function ClientPortalFilesPage() {
         <div className="space-y-6">
           {Object.entries(grouped).map(([projectName, projectFiles]) => (
             <div key={projectName}>
-              <h2 className="mb-3 text-sm font-semibold text-muted-foreground uppercase tracking-wide">
+              <h2 className="text-muted-foreground mb-3 text-sm font-semibold tracking-wide uppercase">
                 {projectName}
               </h2>
-              <div className="overflow-hidden rounded-card border border-border bg-card shadow-cf-1">
-                <div className="divide-y divide-border">
+              <div className="rounded-card border-border bg-card shadow-cf-1 overflow-hidden border">
+                <div className="divide-border divide-y">
                   {projectFiles.map((file) => {
                     const Icon = getSimpleFileIcon(file.mimeType, file.fileName);
                     return (
                       <div
                         key={file.id}
-                        className="flex items-center gap-4 px-5 py-3.5 hover:bg-secondary/30 transition-colors"
+                        className="hover:bg-secondary/30 flex items-center gap-4 px-5 py-3.5 transition-colors"
                       >
-                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-secondary">
+                        <div className="bg-secondary flex h-9 w-9 shrink-0 items-center justify-center rounded-lg">
                           <Icon size={16} className="text-muted-foreground" />
                         </div>
                         <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-medium text-foreground">
+                          <p className="text-foreground truncate text-sm font-medium">
                             {file.fileName}
                           </p>
-                          <p className="text-xs text-muted-foreground">
+                          <p className="text-muted-foreground text-xs">
                             {formatBytes(file.sizeBytes)}
                             {file.sizeBytes ? " · " : ""}
                             {formatDate(file.createdAt)}
@@ -74,7 +73,7 @@ export default async function ClientPortalFilesPage() {
                           href={file.storageUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="shrink-0 flex items-center gap-1 text-xs text-primary hover:underline"
+                          className="text-primary flex shrink-0 items-center gap-1 text-xs hover:underline"
                         >
                           <ExternalLink size={13} />
                           Open

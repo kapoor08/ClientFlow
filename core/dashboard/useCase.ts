@@ -10,7 +10,7 @@ export const dashboardKeys = {
 export function useDashboard(): UseQueryResult<DashboardContext> {
   return useQuery({
     queryKey: dashboardKeys.context(),
-    queryFn: fetchDashboardContext,
+    queryFn: ({ signal }) => fetchDashboardContext({ signal }),
     staleTime: 30 * 1000,
   });
 }

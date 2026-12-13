@@ -82,8 +82,12 @@ function TablePagination({ pagination }: { pagination: PaginationMeta }) {
     setParams({ page: page <= 1 ? null : page });
   }
 
-  const rangeStart = (pagination.page - 1) * pagination.pageSize + 1;
-  const rangeEnd = Math.min(pagination.page * pagination.pageSize, pagination.total);
+  const rangeStart =
+    pagination.page > pagination.pageCount || pagination.total === 0
+      ? 0
+      : (pagination.page - 1) * pagination.pageSize + 1;
+  const rangeEnd =
+    rangeStart === 0 ? 0 : Math.min(pagination.page * pagination.pageSize, pagination.total);
   const pages = buildPageNumbers(pagination.page, pagination.pageCount);
 
   const pageSizeSelect = (
@@ -118,12 +122,12 @@ function TablePagination({ pagination }: { pagination: PaginationMeta }) {
       <p className="text-muted-foreground text-xs">
         {pagination.total === 0
           ? "No results"
-          : pagination.pageCount <= 1
+          : pagination.pageCount <= 1 && !pagination.hasPreviousPage
             ? `${pagination.total} ${pagination.total === 1 ? "result" : "results"}`
             : `Showing ${rangeStart}–${rangeEnd} of ${pagination.total} results`}
       </p>
 
-      {pagination.pageCount > 1 ? (
+      {pagination.pageCount > 1 || pagination.hasPreviousPage ? (
         <Pagination className="mx-0 w-fit">
           <PaginationContent>
             <PaginationItem>{pageSizeSelect}</PaginationItem>
@@ -347,6 +351,7 @@ export function DataTable<T>({
   // Reset accumulated items when server data changes (filter/search/initial)
   useEffect(() => {
     generationRef.current += 1;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Reset the infinite-scroll accumulator and cancel its old generation when the server page changes.
     setAccumulatedItems(data);
     setNextPage(2);
     setHasMore(pagination?.hasNextPage ?? false);

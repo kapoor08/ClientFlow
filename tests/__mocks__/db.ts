@@ -1,7 +1,5 @@
 // Mock for @/server/db/client - prevents actual DB connections during unit tests
-// vi is a global injected by vitest; this file only runs in test context
-/* eslint-disable @typescript-eslint/no-explicit-any */
-declare const vi: any;
+import { vi } from "vitest";
 
 export const db = {
   select: vi.fn().mockReturnThis(),

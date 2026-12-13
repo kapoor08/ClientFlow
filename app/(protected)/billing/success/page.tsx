@@ -12,7 +12,7 @@ export const metadata: Metadata = {
 };
 
 export default async function BillingSuccessPage() {
-  const session = await getServerSession();
+  const session = await getServerSession({ action: "billing" });
   if (!session?.user) redirect("/auth/sign-in");
 
   const ctx = await getOrganizationSettingsContextForUser(session.user.id);
@@ -27,32 +27,29 @@ export default async function BillingSuccessPage() {
       <SubscriptionActivator />
       <div className="w-full max-w-md text-center">
         <div className="mb-6 flex justify-center">
-          <div className="flex h-20 w-20 items-center justify-center rounded-full bg-success/10">
-            <CheckCircle2 className="h-10 w-10 text-success" />
+          <div className="bg-success/10 flex h-20 w-20 items-center justify-center rounded-full">
+            <CheckCircle2 className="text-success h-10 w-10" />
           </div>
         </div>
 
-        <h1 className="font-display text-2xl font-bold text-foreground">
-          Plan upgraded!
-        </h1>
-        <p className="mt-2 text-muted-foreground">
-          Your subscription is now active. All features on your plan are
-          unlocked and ready to use.
+        <h1 className="font-display text-foreground text-2xl font-bold">Plan upgraded!</h1>
+        <p className="text-muted-foreground mt-2">
+          Your subscription is now active. All features on your plan are unlocked and ready to use.
         </p>
 
-        <div className="mt-8 rounded-xl border border-border bg-card p-5 text-left space-y-3">
-          <p className="text-sm font-medium text-foreground">What happens next?</p>
-          <ul className="space-y-2 text-sm text-muted-foreground">
+        <div className="border-border bg-card mt-8 space-y-3 rounded-xl border p-5 text-left">
+          <p className="text-foreground text-sm font-medium">What happens next?</p>
+          <ul className="text-muted-foreground space-y-2 text-sm">
             <li className="flex items-start gap-2">
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" />
+              <CheckCircle2 className="text-success mt-0.5 h-4 w-4 shrink-0" />
               Your plan is activated immediately
             </li>
             <li className="flex items-start gap-2">
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" />
-              A receipt will be sent to your email
+              <CheckCircle2 className="text-success mt-0.5 h-4 w-4 shrink-0" />A receipt will be
+              sent to your email
             </li>
             <li className="flex items-start gap-2">
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" />
+              <CheckCircle2 className="text-success mt-0.5 h-4 w-4 shrink-0" />
               You can manage your billing anytime from the Billing page
             </li>
           </ul>

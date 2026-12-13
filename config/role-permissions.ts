@@ -34,56 +34,149 @@ export type ModuleDef = {
 
 /** Modules visible in the admin sidebar for manager/member roles */
 export const WORKSPACE_MODULES: ModuleDef[] = [
-  { key: "clients",       label: "Clients",       href: "/clients",       hasCreate: true,  hasEdit: true,  hasDelete: true },
-  { key: "projects",      label: "Projects",      href: "/projects",      hasCreate: true,  hasEdit: true,  hasDelete: true },
-  { key: "tasks",         label: "Tasks",         href: "/tasks",         hasCreate: true,  hasEdit: true,  hasDelete: true },
-  { key: "files",         label: "Files",         href: "/files",         hasCreate: true,  hasEdit: false, hasDelete: true },
-  { key: "activity-logs", label: "Activity Logs", href: "/activity-logs", hasCreate: false, hasEdit: false, hasDelete: false },
-  { key: "notifications", label: "Notifications", href: "/notifications", hasCreate: false, hasEdit: false, hasDelete: false },
-  { key: "invitations",   label: "Invitations",   href: "/invitations",   hasCreate: true,  hasEdit: false, hasDelete: false },
-  { key: "analytics",     label: "Analytics",     href: "/analytics",     hasCreate: false, hasEdit: false, hasDelete: false },
+  {
+    key: "clients",
+    label: "Clients",
+    href: "/clients",
+    hasCreate: true,
+    hasEdit: true,
+    hasDelete: true,
+  },
+  {
+    key: "projects",
+    label: "Projects",
+    href: "/projects",
+    hasCreate: true,
+    hasEdit: true,
+    hasDelete: true,
+  },
+  { key: "tasks", label: "Tasks", href: "/tasks", hasCreate: true, hasEdit: true, hasDelete: true },
+  {
+    key: "time-tracking",
+    label: "Time Tracking",
+    href: "/time-tracking",
+    hasCreate: true,
+    hasEdit: false,
+    hasDelete: true,
+  },
+  {
+    key: "files",
+    label: "Files",
+    href: "/files",
+    hasCreate: true,
+    hasEdit: false,
+    hasDelete: true,
+  },
+  {
+    key: "activity-logs",
+    label: "Activity Logs",
+    href: "/activity-logs",
+    hasCreate: false,
+    hasEdit: false,
+    hasDelete: false,
+  },
+  {
+    key: "notifications",
+    label: "Notifications",
+    href: "/notifications",
+    hasCreate: false,
+    hasEdit: false,
+    hasDelete: false,
+  },
+  {
+    key: "invitations",
+    label: "Invitations",
+    href: "/invitations",
+    hasCreate: true,
+    hasEdit: false,
+    hasDelete: false,
+  },
+  {
+    key: "analytics",
+    label: "Analytics",
+    href: "/analytics",
+    hasCreate: false,
+    hasEdit: false,
+    hasDelete: false,
+  },
 ];
 
 /** Modules visible in the client portal sidebar */
 export const PORTAL_MODULES: ModuleDef[] = [
-  { key: "portal-projects", label: "Projects", href: "/client-portal/projects", hasCreate: false, hasEdit: false, hasDelete: false },
-  { key: "portal-tasks",    label: "Tasks",    href: "/client-portal/tasks",    hasCreate: false, hasEdit: false, hasDelete: false },
-  { key: "portal-files",    label: "Files",    href: "/client-portal/files",    hasCreate: false, hasEdit: false, hasDelete: false },
-  { key: "portal-invoices", label: "Invoices", href: "/client-portal/invoices", hasCreate: false, hasEdit: false, hasDelete: false },
+  {
+    key: "portal-projects",
+    label: "Projects",
+    href: "/client-portal/projects",
+    hasCreate: false,
+    hasEdit: false,
+    hasDelete: false,
+  },
+  {
+    key: "portal-tasks",
+    label: "Tasks",
+    href: "/client-portal/tasks",
+    hasCreate: false,
+    hasEdit: false,
+    hasDelete: false,
+  },
+  {
+    key: "portal-files",
+    label: "Files",
+    href: "/client-portal/files",
+    hasCreate: false,
+    hasEdit: false,
+    hasDelete: false,
+  },
+  {
+    key: "portal-invoices",
+    label: "Invoices",
+    href: "/client-portal/invoices",
+    hasCreate: false,
+    hasEdit: false,
+    hasDelete: false,
+  },
 ];
 
 /** Hrefs that owner/admin always see - not configurable for other roles */
 export const ADMIN_ONLY_HREFS = new Set([
-  "/settings", "/teams", "/billing", "/invoices", "/activity-logs", "/org-security", "/developer",
+  "/settings",
+  "/teams",
+  "/billing",
+  "/invoices",
+  "/activity-logs",
+  "/org-security",
+  "/developer",
 ]);
 
 // ─── Defaults ─────────────────────────────────────────────────────────────────
 
 export const DEFAULT_ROLE_PERMISSIONS: RolePermissionsConfig = {
   manager: {
-    clients:        { visible: true,  canCreate: true,  canEdit: true,  canDelete: false },
-    projects:       { visible: true,  canCreate: true,  canEdit: true,  canDelete: false },
-    tasks:          { visible: true,  canCreate: true,  canEdit: true,  canDelete: true  },
-    files:          { visible: true,  canCreate: true,  canEdit: false, canDelete: false },
-    "activity-logs":{ visible: true,  canCreate: false, canEdit: false, canDelete: false },
-    notifications:  { visible: true,  canCreate: false, canEdit: false, canDelete: false },
-    invitations:    { visible: true,  canCreate: true,  canEdit: false, canDelete: false },
-    analytics:      { visible: true,  canCreate: false, canEdit: false, canDelete: false },
+    "time-tracking": { visible: true, canCreate: true, canEdit: false, canDelete: true },
+    clients: { visible: true, canCreate: true, canEdit: true, canDelete: false },
+    projects: { visible: true, canCreate: true, canEdit: true, canDelete: false },
+    tasks: { visible: true, canCreate: true, canEdit: true, canDelete: true },
+    files: { visible: true, canCreate: true, canEdit: false, canDelete: false },
+    "activity-logs": { visible: true, canCreate: false, canEdit: false, canDelete: false },
+    notifications: { visible: true, canCreate: false, canEdit: false, canDelete: false },
+    invitations: { visible: true, canCreate: true, canEdit: false, canDelete: false },
+    analytics: { visible: true, canCreate: false, canEdit: false, canDelete: false },
   },
   member: {
-    clients:        { visible: true,  canCreate: false, canEdit: false, canDelete: false },
-    projects:       { visible: true,  canCreate: false, canEdit: false, canDelete: false },
-    tasks:          { visible: true,  canCreate: true,  canEdit: true,  canDelete: false },
-    files:          { visible: true,  canCreate: true,  canEdit: false, canDelete: false },
-    "activity-logs":{ visible: false, canCreate: false, canEdit: false, canDelete: false },
-    notifications:  { visible: true,  canCreate: false, canEdit: false, canDelete: false },
-    invitations:    { visible: false, canCreate: false, canEdit: false, canDelete: false },
-    analytics:      { visible: false, canCreate: false, canEdit: false, canDelete: false },
+    "time-tracking": { visible: true, canCreate: true, canEdit: false, canDelete: true },
+    clients: { visible: true, canCreate: false, canEdit: false, canDelete: false },
+    projects: { visible: true, canCreate: false, canEdit: false, canDelete: false },
+    tasks: { visible: true, canCreate: true, canEdit: true, canDelete: false },
+    files: { visible: true, canCreate: true, canEdit: false, canDelete: false },
+    "activity-logs": { visible: false, canCreate: false, canEdit: false, canDelete: false },
+    notifications: { visible: true, canCreate: false, canEdit: false, canDelete: false },
+    invitations: { visible: false, canCreate: false, canEdit: false, canDelete: false },
+    analytics: { visible: false, canCreate: false, canEdit: false, canDelete: false },
   },
   client: {
-    "portal-projects": { visible: true,  canCreate: false, canEdit: false, canDelete: false },
-    "portal-tasks":    { visible: true,  canCreate: false, canEdit: false, canDelete: false },
-    "portal-files":    { visible: true,  canCreate: false, canEdit: false, canDelete: false },
+    "portal-projects": { visible: true, canCreate: false, canEdit: false, canDelete: false },
+    "portal-tasks": { visible: true, canCreate: false, canEdit: false, canDelete: false },
+    "portal-files": { visible: true, canCreate: false, canEdit: false, canDelete: false },
     "portal-invoices": { visible: false, canCreate: false, canEdit: false, canDelete: false },
   },
 };
@@ -97,8 +190,8 @@ export function resolveRolePermissions(
   if (!saved) return DEFAULT_ROLE_PERMISSIONS;
   return {
     manager: { ...DEFAULT_ROLE_PERMISSIONS.manager, ...saved.manager },
-    member:  { ...DEFAULT_ROLE_PERMISSIONS.member,  ...saved.member  },
-    client:  { ...DEFAULT_ROLE_PERMISSIONS.client,  ...saved.client  },
+    member: { ...DEFAULT_ROLE_PERMISSIONS.member, ...saved.member },
+    client: { ...DEFAULT_ROLE_PERMISSIONS.client, ...saved.client },
   };
 }
 
@@ -130,7 +223,12 @@ export function getVisiblePortalHrefs(
   const resolved = resolveRolePermissions(config ?? null);
   const visible = new Set<string>();
   for (const mod of PORTAL_MODULES) {
-    const base = resolved.client[mod.key] ?? { visible: true, canCreate: false, canEdit: false, canDelete: false };
+    const base = resolved.client[mod.key] ?? {
+      visible: true,
+      canCreate: false,
+      canEdit: false,
+      canDelete: false,
+    };
     const effective = { ...base, ...(memberOverrides?.[mod.key] ?? {}) };
     if (effective.visible !== false) {
       visible.add(mod.href);
@@ -156,7 +254,12 @@ export function resolveMemberEffectivePermissions(
 
   const result: Record<string, ModulePermissions> = { ...base };
   for (const [moduleKey, override] of Object.entries(memberOverrides)) {
-    const existing = result[moduleKey] ?? { visible: true, canCreate: false, canEdit: false, canDelete: false };
+    const existing = result[moduleKey] ?? {
+      visible: true,
+      canCreate: false,
+      canEdit: false,
+      canDelete: false,
+    };
     result[moduleKey] = { ...existing, ...override };
   }
   return result;

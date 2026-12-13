@@ -1,0 +1,51 @@
+name: Verify macOS desktop artifacts
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - codex/cf-078-native-verification-*
+  pull_request:
+    paths:
+      - desktop/**
+      - shared/desktop-artifacts.json
+      - scripts/verify-macos-artifact.mjs
+      - package.json
+      - package-lock.json
+      - .github/workflows/desktop-macos-artifacts.yml
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: DMG ${{ matrix.arch }}
+    runs-on: macos-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24.17.0
+          cache: npm
+      - name: Use the validated npm lockfile resolver
+        run: npm install --global npm@11.13.0
+      - run: npm ci
+      - run: npm run desktop:build
+      - name: Build architecture-specific DMG without publishing
+        run: npx electron-builder --config desktop/electron-builder.development.mjs --config.directories.output=desktop/dist-installer --mac dmg --${{ matrix.arch }} --publish never
+      - name: Verify image, filename and executable architecture
+        run: node scripts/verify-macos-artifact.mjs ${{ matrix.arch }} desktop/dist-installer
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: unsigned-validation-ClientFlow-mac-${{ matrix.arch }}
+          if-no-files-found: error
+          path: |
+            desktop/dist-installer/ClientFlow-mac-${{ matrix.arch }}.dmg
+            desktop/dist-installer/verification-mac-${{ matrix.arch }}.json

@@ -1,0 +1,39 @@
+name: Dependency security policy
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 7 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24.17.0
+          cache: npm
+      - name: Use the validated npm lockfile resolver
+        run: npm install --global npm@11.13.0
+      - name: Install locked tooling without lifecycle scripts
+        run: npm ci --ignore-scripts
+      - name: Verify immutable action references
+        run: npm run security:actions
+      - name: Prove security policy rejects known violations
+        run: npm run security:prove
+      - name: Audit all locked dependencies and enforce reviewed policy
+        run: npm run security:audit
+      - name: Publish scoped dependency policy report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dependency-security
+          path: test-results/dependency-security/
+          if-no-files-found: warn
+          retention-days: 14

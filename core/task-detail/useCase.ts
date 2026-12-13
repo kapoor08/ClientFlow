@@ -1,3 +1,4 @@
+import { useCursorQuery } from "@/core/infrastructure/use-cursor-query";
 import {
   useMutation,
   useQuery,
@@ -21,16 +22,13 @@ import {
   saveAttachment,
   deleteAttachment,
   uploadToCloudinary,
+  cancelAttachmentUpload,
 } from "./repository";
-import type {
-  TaskDetail,
-  TaskComment,
-  TaskActivity,
-  SubtaskItem,
-  TaskAttachment,
-} from "./entity";
+import type { TaskDetail, SubtaskItem, TaskAttachment } from "./entity";
 import type { HttpError } from "@/core/infrastructure";
 import { taskKeys } from "@/core/tasks/useCase";
+import { runUpload, type UploadRequestOptions } from "@/core/infrastructure/upload-request";
+import { useUploadLifetime } from "@/core/infrastructure/use-upload-lifetime";
 
 export const taskDetailKeys = {
   detail: (taskId: string) => ["task-detail", taskId] as const,
@@ -40,38 +38,30 @@ export const taskDetailKeys = {
   attachments: (taskId: string) => ["task-attachments", taskId] as const,
 };
 
-export function useTaskDetail(
-  taskId: string | null,
-): UseQueryResult<TaskDetail> {
+export function useTaskDetail(taskId: string | null): UseQueryResult<TaskDetail> {
   return useQuery({
     queryKey: taskDetailKeys.detail(taskId ?? ""),
-    queryFn: () => getTaskDetail(taskId!),
+    queryFn: ({ signal }) => getTaskDetail(taskId!, { signal }),
     enabled: !!taskId,
     staleTime: 15 * 1000,
   });
 }
 
-export function useTaskComments(
-  taskId: string | null,
-): UseQueryResult<{ comments: TaskComment[] }> {
-  return useQuery({
+export function useTaskComments(taskId: string | null) {
+  return useCursorQuery({
     queryKey: taskDetailKeys.comments(taskId ?? ""),
-    queryFn: () => listComments(taskId!),
+    queryFn: (cursor, signal) => listComments(taskId!, { cursor }, { signal }),
     enabled: !!taskId,
-    staleTime: 5 * 1000,
-    refetchInterval: 5 * 1000,
+    refreshMs: 5000,
   });
 }
 
-export function useTaskActivity(
-  taskId: string | null,
-): UseQueryResult<{ activity: TaskActivity[] }> {
-  return useQuery({
+export function useTaskActivity(taskId: string | null) {
+  return useCursorQuery({
     queryKey: taskDetailKeys.activity(taskId ?? ""),
-    queryFn: () => listActivity(taskId!),
+    queryFn: (cursor, signal) => listActivity(taskId!, { cursor }, { signal }),
     enabled: !!taskId,
-    staleTime: 5 * 1000,
-    refetchInterval: 5 * 1000,
+    refreshMs: 5000,
   });
 }
 
@@ -99,9 +89,7 @@ export function useUpdateComment(
   });
 }
 
-export function useDeleteComment(
-  taskId: string,
-): UseMutationResult<void, HttpError, string> {
+export function useDeleteComment(taskId: string): UseMutationResult<void, HttpError, string> {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (commentId: string) => deleteComment(taskId, commentId),
@@ -111,12 +99,10 @@ export function useDeleteComment(
 
 // ─── Subtask hooks ─────────────────────────────────────────────────────────────
 
-export function useSubtasks(
-  taskId: string | null,
-): UseQueryResult<{ subtasks: SubtaskItem[] }> {
+export function useSubtasks(taskId: string | null): UseQueryResult<{ subtasks: SubtaskItem[] }> {
   return useQuery({
     queryKey: taskDetailKeys.subtasks(taskId ?? ""),
-    queryFn: () => listSubtasks(taskId!),
+    queryFn: ({ signal }) => listSubtasks(taskId!, { signal }),
     enabled: !!taskId,
     staleTime: 15 * 1000,
   });
@@ -135,9 +121,7 @@ export function useCreateSubtask(
   });
 }
 
-export function useToggleSubtask(
-  taskId: string,
-): UseMutationResult<void, HttpError, string> {
+export function useToggleSubtask(taskId: string): UseMutationResult<void, HttpError, string> {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (subtaskId: string) => toggleSubtask(taskId, subtaskId),
@@ -148,9 +132,7 @@ export function useToggleSubtask(
   });
 }
 
-export function useDeleteSubtask(
-  taskId: string,
-): UseMutationResult<void, HttpError, string> {
+export function useDeleteSubtask(taskId: string): UseMutationResult<void, HttpError, string> {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (subtaskId: string) => deleteSubtask(taskId, subtaskId),
@@ -168,41 +150,59 @@ export function useTaskAttachments(
 ): UseQueryResult<{ attachments: TaskAttachment[] }> {
   return useQuery({
     queryKey: taskDetailKeys.attachments(taskId ?? ""),
-    queryFn: () => listAttachments(taskId!),
+    queryFn: ({ signal }) => listAttachments(taskId!, { signal }),
     enabled: !!taskId,
     staleTime: 15 * 1000,
   });
 }
 
-type UploadAttachmentVars = { file: File };
+type UploadAttachmentVars = { file: File } & UploadRequestOptions;
 
-export function useUploadAttachment(
-  taskId: string,
-): UseMutationResult<{ attachmentId: string }, HttpError, UploadAttachmentVars> {
+export function useUploadAttachment(taskId: string): UseMutationResult<
+  { attachmentId: string },
+  Error,
+  UploadAttachmentVars
+> & {
+  cancel: () => void;
+} {
   const qc = useQueryClient();
-  return useMutation({
-    mutationFn: async ({ file }) => {
-      const params = await getAttachmentSignedParams(taskId);
-      const { publicId, secureUrl } = await uploadToCloudinary(file, params);
-      return saveAttachment(taskId, {
-        storageKey: publicId,
-        storageUrl: secureUrl,
-        fileName: file.name,
-        mimeType: file.type || null,
-        sizeBytes: file.size || null,
-      });
-    },
+  const lifetime = useUploadLifetime(taskId);
+  const mutation = useMutation<{ attachmentId: string }, Error, UploadAttachmentVars>({
+    mutationFn: async ({ file, ...request }) =>
+      runUpload(
+        async (signal) => {
+          const params = await getAttachmentSignedParams(taskId, { signal }, file);
+          try {
+            signal.throwIfAborted();
+            await uploadToCloudinary(file, params, { signal });
+            signal.throwIfAborted();
+            return await saveAttachment(
+              taskId,
+              {
+                uploadIntentId: params.uploadIntentId,
+                fileName: file.name,
+              },
+              { signal },
+            );
+          } catch (error) {
+            // An independent request can retire an abandoned receipt after the upload signal aborts.
+            await cancelAttachmentUpload(taskId, params.uploadIntentId).catch(() => {});
+            throw error;
+          }
+        },
+        request,
+        lifetime.signal(),
+      ),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: taskDetailKeys.attachments(taskId) });
       qc.invalidateQueries({ queryKey: taskDetailKeys.activity(taskId) });
       qc.invalidateQueries({ queryKey: taskKeys.all });
     },
   });
+  return { ...mutation, cancel: lifetime.cancel };
 }
 
-export function useDeleteAttachment(
-  taskId: string,
-): UseMutationResult<void, HttpError, string> {
+export function useDeleteAttachment(taskId: string): UseMutationResult<void, HttpError, string> {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (attachmentId: string) => deleteAttachment(taskId, attachmentId),

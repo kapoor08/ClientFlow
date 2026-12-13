@@ -1,7 +1,7 @@
 "use client";
 
 import { useTransition } from "react";
-import { useForm, Controller, type Resolver, type SubmitHandler } from "react-hook-form";
+import { useWatch, useForm, Controller, type Resolver, type SubmitHandler } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
   Dialog,
@@ -55,8 +55,8 @@ export function IncidentFormDialog({ open, onOpenChange, components }: Props) {
     },
   });
 
-  const { control, handleSubmit, reset, watch, register } = form;
-  const isScheduled = watch("isScheduled");
+  const { control, handleSubmit, reset, register } = form;
+  const isScheduled = useWatch({ control, name: "isScheduled" });
 
   const onSubmit: SubmitHandler<CreateIncidentValues> = (values) => {
     startTransition(async () => {

@@ -39,6 +39,7 @@ export const ControlledLogoUpload = <T extends FieldValues>({
   // Reset preview when currentLogo changes (e.g., after save)
   useEffect(() => {
     if (currentLogo && !pendingFile) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- Reconcile the saved logo URL with the pending local upload/deletion preview.
       setPreview(currentLogo);
       setShouldDelete(false);
     }

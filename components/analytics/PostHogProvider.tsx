@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import posthog from "posthog-js";
+import { postHogEndpoints } from "@/config/posthog";
 import { CONSENT_UPDATED_EVENT, hasConsent, type ConsentChoice } from "@/lib/consent";
 
 /**
@@ -20,15 +21,18 @@ import { CONSENT_UPDATED_EVENT, hasConsent, type ConsentChoice } from "@/lib/con
  * Renders nothing.
  */
 
-const KEY = process.env.NEXT_PUBLIC_POSTHOG_KEY;
-const HOST = process.env.NEXT_PUBLIC_POSTHOG_HOST ?? "https://us.i.posthog.com";
+const KEY = process.env.NEXT_PUBLIC_POSTHOG_KEY?.trim();
+const ENDPOINTS = KEY?.trim()
+  ? postHogEndpoints(process.env.NEXT_PUBLIC_POSTHOG_HOST, process.env.NODE_ENV === "production")
+  : null;
 
 let initialized = false;
 
 function initIfNeeded() {
-  if (initialized || typeof window === "undefined" || !KEY) return;
+  if (initialized || typeof window === "undefined" || !KEY || !ENDPOINTS) return;
   posthog.init(KEY, {
-    api_host: HOST,
+    api_host: ENDPOINTS.apiHost,
+    asset_host: ENDPOINTS.assetHost,
     capture_pageview: false, // we fire $pageview manually
     capture_pageleave: true,
     persistence: "localStorage+cookie",

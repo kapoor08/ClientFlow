@@ -1,7 +1,7 @@
 "use client";
 
 import { useTransition } from "react";
-import { parseAsInteger, parseAsString, useQueryState, useQueryStates } from "nuqs";
+import { parseAsInteger, parseAsString, useQueryStates } from "nuqs";
 import { DateRangeFilter, FiltersPopover, RowActions } from "@/components/data-table";
 import type { BillingInvoiceItem } from "@/core/billing/entity";
 import { formatDate, formatPrice, getStatusStyle } from "@/core/billing/entity";
@@ -21,6 +21,10 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import type { PaginationMeta } from "@/utils/pagination";
+import {
+  billingHistoryNotice,
+  type BillingInvoiceHistory,
+} from "@/shared/contracts/billing-history";
 
 const PAGE_SIZE_OPTIONS = [10, 20, 30, 40, 50];
 
@@ -28,11 +32,7 @@ function buildPageNumbers(current: number, total: number): (number | "...")[] {
   if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
   const pages: (number | "...")[] = [1];
   if (current > 3) pages.push("...");
-  for (
-    let i = Math.max(2, current - 1);
-    i <= Math.min(total - 1, current + 1);
-    i++
-  ) {
+  for (let i = Math.max(2, current - 1); i <= Math.min(total - 1, current + 1); i++) {
     pages.push(i);
   }
   if (current < total - 2) pages.push("...");
@@ -40,7 +40,13 @@ function buildPageNumbers(current: number, total: number): (number | "...")[] {
   return pages;
 }
 
-function BillingInvoicesPagination({ pagination }: { pagination: PaginationMeta }) {
+function BillingInvoicesPagination({
+  pagination,
+  partial,
+}: {
+  pagination: PaginationMeta;
+  partial: boolean;
+}) {
   const [, startTransition] = useTransition();
   const [, setParams] = useQueryStates(
     {
@@ -52,10 +58,7 @@ function BillingInvoicesPagination({ pagination }: { pagination: PaginationMeta 
 
   const pages = buildPageNumbers(pagination.page, pagination.pageCount);
   const rangeStart = (pagination.page - 1) * pagination.pageSize + 1;
-  const rangeEnd = Math.min(
-    pagination.page * pagination.pageSize,
-    pagination.total,
-  );
+  const rangeEnd = Math.min(pagination.page * pagination.pageSize, pagination.total);
 
   function goToPage(page: number) {
     setParams({ page: page <= 1 ? null : page });
@@ -71,16 +74,12 @@ function BillingInvoicesPagination({ pagination }: { pagination: PaginationMeta 
         })
       }
     >
-      <SelectTrigger size="sm" className="h-7 bg-white text-xs cursor-pointer">
+      <SelectTrigger size="sm" className="h-7 cursor-pointer bg-white text-xs">
         <SelectValue />
       </SelectTrigger>
       <SelectContent position="popper" side="top" className="w-fit!">
         {PAGE_SIZE_OPTIONS.map((size) => (
-          <SelectItem
-            key={size}
-            value={String(size)}
-            className="text-xs cursor-pointer"
-          >
+          <SelectItem key={size} value={String(size)} className="cursor-pointer text-xs">
             {size} / page
           </SelectItem>
         ))}
@@ -90,12 +89,16 @@ function BillingInvoicesPagination({ pagination }: { pagination: PaginationMeta 
 
   return (
     <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-      <p className="text-xs text-muted-foreground">
+      <p className="text-muted-foreground text-xs">
         {pagination.total === 0
-          ? "No invoices"
-          : pagination.pageCount <= 1
-            ? `${pagination.total} ${pagination.total === 1 ? "invoice" : "invoices"}`
-            : `Showing ${rangeStart}-${rangeEnd} of ${pagination.total} invoices`}
+          ? partial
+            ? "No matches in available history"
+            : "No invoices"
+          : rangeStart > pagination.total
+            ? `No invoices on this page (${pagination.total} ${partial ? "available matches" : "invoices"})`
+            : pagination.pageCount <= 1
+              ? `${pagination.total} ${partial ? "available matches" : pagination.total === 1 ? "invoice" : "invoices"}`
+              : `Showing ${rangeStart}-${rangeEnd} of ${pagination.total} ${partial ? "available matches" : "invoices"}`}
       </p>
 
       {pagination.pageCount > 1 ? (
@@ -161,24 +164,20 @@ function InvoiceRow({ invoice }: { invoice: BillingInvoiceItem }) {
       : formatPrice(invoice.amountDueCents, invoice.currencyCode ?? "USD");
 
   const reference =
-    invoice.number ??
-    invoice.externalInvoiceId ??
-    invoice.id.slice(0, 8).toUpperCase();
+    invoice.number ?? invoice.externalInvoiceId ?? invoice.id.slice(0, 8).toUpperCase();
 
   return (
-    <tr className="border-b border-border last:border-0 hover:bg-secondary/30 transition-colors">
-      <td className="px-4 py-3 text-xs font-mono text-muted-foreground">
-        {reference}
-      </td>
-      <td className="px-4 py-3 font-medium text-foreground">{amount}</td>
+    <tr className="border-border hover:bg-secondary/30 border-b transition-colors last:border-0">
+      <td className="text-muted-foreground px-4 py-3 font-mono text-xs">{reference}</td>
+      <td className="text-foreground px-4 py-3 font-medium">{amount}</td>
       <td className="px-4 py-3">
         <span
-          className={`inline-flex rounded-pill px-2 py-0.5 text-xs font-medium capitalize ${getStatusStyle(invoice.status)}`}
+          className={`rounded-pill inline-flex px-2 py-0.5 text-xs font-medium capitalize ${getStatusStyle(invoice.status)}`}
         >
           {invoice.status}
         </span>
       </td>
-      <td className="hidden px-4 py-3 text-xs text-muted-foreground md:table-cell">
+      <td className="text-muted-foreground hidden px-4 py-3 text-xs md:table-cell">
         {formatDate(invoice.createdAt)}
       </td>
       <td className="px-4 py-3 text-right">
@@ -195,22 +194,23 @@ function InvoiceRow({ invoice }: { invoice: BillingInvoiceItem }) {
 export function InvoicesList({
   invoices,
   pagination,
+  history,
 }: {
   invoices: BillingInvoiceItem[];
   pagination: PaginationMeta;
+  history?: BillingInvoiceHistory;
 }) {
   const [, startTransition] = useTransition();
-  const [status, setStatus] = useQueryState(
-    "status",
-    parseAsString
-      .withDefault("")
-      .withOptions({ shallow: false, startTransition, clearOnDefault: true }),
+  const notice = billingHistoryNotice(history);
+  const [{ status }, setFilters] = useQueryStates(
+    { status: parseAsString.withDefault(""), page: parseAsInteger.withDefault(1) },
+    { shallow: false, startTransition, clearOnDefault: true },
   );
 
   return (
     <>
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <h2 className="font-display text-lg font-semibold text-foreground">
+        <h2 className="font-display text-foreground text-lg font-semibold">
           Subscription Billing History
         </h2>
         <div className="flex items-center gap-2">
@@ -221,7 +221,7 @@ export function InvoicesList({
                 label: "Status",
                 options: STATUS_OPTIONS,
                 value: status,
-                onChange: (val) => setStatus(val || null),
+                onChange: (val) => setFilters({ status: val || null, page: null }),
               },
             ]}
           />
@@ -229,20 +229,26 @@ export function InvoicesList({
         </div>
       </div>
 
-      <div className="overflow-hidden rounded-card border border-border bg-card shadow-cf-1">
+      {notice && (
+        <p role="status" className="text-muted-foreground mb-4 text-sm">
+          {notice}
+        </p>
+      )}
+
+      <div className="rounded-card border-border bg-card shadow-cf-1 overflow-hidden border">
         <table className="w-full text-sm">
           <thead>
-            <tr className="border-b border-border bg-secondary/50">
-              <th className="px-4 py-3 text-left text-xs font-semibold text-muted-foreground">
+            <tr className="border-border bg-secondary/50 border-b">
+              <th className="text-muted-foreground px-4 py-3 text-left text-xs font-semibold">
                 Invoice
               </th>
-              <th className="px-4 py-3 text-left text-xs font-semibold text-muted-foreground">
+              <th className="text-muted-foreground px-4 py-3 text-left text-xs font-semibold">
                 Amount
               </th>
-              <th className="px-4 py-3 text-left text-xs font-semibold text-muted-foreground">
+              <th className="text-muted-foreground px-4 py-3 text-left text-xs font-semibold">
                 Status
               </th>
-              <th className="hidden px-4 py-3 text-left text-xs font-semibold text-muted-foreground md:table-cell">
+              <th className="text-muted-foreground hidden px-4 py-3 text-left text-xs font-semibold md:table-cell">
                 Issued
               </th>
               <th className="px-4 py-3" />
@@ -251,23 +257,20 @@ export function InvoicesList({
           <tbody>
             {!invoices.length ? (
               <tr>
-                <td
-                  colSpan={5}
-                  className="px-4 py-12 text-center text-sm text-muted-foreground"
-                >
-                  No subscription invoices found for the selected period.
+                <td colSpan={5} className="text-muted-foreground px-4 py-12 text-center text-sm">
+                  {notice
+                    ? "No matching invoices were found in the available billing history."
+                    : "No subscription invoices found for the selected period."}
                 </td>
               </tr>
             ) : (
-              invoices.map((invoice) => (
-                <InvoiceRow key={invoice.id} invoice={invoice} />
-              ))
+              invoices.map((invoice) => <InvoiceRow key={invoice.id} invoice={invoice} />)
             )}
           </tbody>
         </table>
       </div>
 
-      <BillingInvoicesPagination pagination={pagination} />
+      <BillingInvoicesPagination pagination={pagination} partial={!!notice} />
     </>
   );
 }

@@ -1,13 +1,7 @@
 import { redirect } from "next/navigation";
 import { getServerSession } from "@/server/auth/session";
 import { getOrganizationSettingsContextForUser } from "@/server/organization-settings";
-import {
-  CheckCircle2,
-  FolderKanban,
-  Users,
-  CheckSquare,
-  ArrowRight,
-} from "lucide-react";
+import { CheckCircle2, FolderKanban, Users, CheckSquare, ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { finishOnboardingAction } from "@/server/actions/onboarding";
@@ -34,7 +28,7 @@ const quickLinks = [
 ];
 
 export default async function OnboardingCompletePage() {
-  const session = await getServerSession();
+  const session = await getServerSession({ action: "onboarding" });
   if (!session?.user) redirect("/auth/sign-in");
 
   const ctx = await getOrganizationSettingsContextForUser(session.user.id);
@@ -46,28 +40,34 @@ export default async function OnboardingCompletePage() {
       <div className="mb-8 flex items-center justify-center gap-2">
         {[1, 2, 3].map((step) => (
           <div key={step} className="flex items-center gap-2">
-            <div className="flex h-7 w-7 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">
+            <div className="bg-primary text-primary-foreground flex h-7 w-7 items-center justify-center rounded-full text-xs font-semibold">
               <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
-                <path d="M2 6l3 3 5-5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                <path
+                  d="M2 6l3 3 5-5"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
               </svg>
             </div>
-            {step < 3 && <div className="h-px w-8 bg-primary/40" />}
+            {step < 3 && <div className="bg-primary/40 h-px w-8" />}
           </div>
         ))}
-        <span className="ml-3 text-xs text-muted-foreground">Complete</span>
+        <span className="text-muted-foreground ml-3 text-xs">Complete</span>
       </div>
 
       {/* Hero */}
       <div className="mb-10">
         <div className="mb-5 flex justify-center">
-          <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-success/10">
+          <div className="bg-success/10 flex h-16 w-16 items-center justify-center rounded-2xl">
             <CheckCircle2 size={32} className="text-success" />
           </div>
         </div>
-        <h1 className="font-display text-3xl font-semibold text-foreground">
+        <h1 className="font-display text-foreground text-3xl font-semibold">
           You&apos;re all set, {firstName}!
         </h1>
-        <p className="mt-3 text-sm text-muted-foreground">
+        <p className="text-muted-foreground mt-3 text-sm">
           {ctx?.organizationName
             ? `${ctx.organizationName} is ready to go.`
             : "Your workspace is ready."}{" "}
@@ -81,18 +81,18 @@ export default async function OnboardingCompletePage() {
           <Link
             key={item.href}
             href={item.href}
-            className="group flex items-center gap-4 rounded-card border border-border bg-card px-5 py-4 shadow-cf-1 hover:border-primary/50 transition-colors"
+            className="group rounded-card border-border bg-card shadow-cf-1 hover:border-primary/50 flex items-center gap-4 border px-5 py-4 transition-colors"
           >
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 group-hover:bg-primary/15 transition-colors">
+            <div className="bg-primary/10 group-hover:bg-primary/15 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors">
               <item.icon size={18} className="text-primary" />
             </div>
-            <div className="flex-1 min-w-0">
-              <p className="text-sm font-semibold text-foreground">{item.label}</p>
-              <p className="text-xs text-muted-foreground">{item.description}</p>
+            <div className="min-w-0 flex-1">
+              <p className="text-foreground text-sm font-semibold">{item.label}</p>
+              <p className="text-muted-foreground text-xs">{item.description}</p>
             </div>
             <ArrowRight
               size={16}
-              className="shrink-0 text-muted-foreground/0 group-hover:text-muted-foreground transition-colors"
+              className="text-muted-foreground/0 group-hover:text-muted-foreground shrink-0 transition-colors"
             />
           </Link>
         ))}
@@ -100,6 +100,7 @@ export default async function OnboardingCompletePage() {
 
       {/* CTA */}
       <form action={finishOnboardingAction}>
+        <input type="hidden" name="_workspace" value={ctx?.organizationId ?? ""} />
         <Button size="lg" type="submit" className="w-full cursor-pointer">
           Go to Dashboard <ArrowRight size={16} />
         </Button>

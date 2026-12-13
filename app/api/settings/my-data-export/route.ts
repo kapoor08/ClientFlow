@@ -1,3 +1,4 @@
+import { withWorkspaceRequest } from "@/server/auth/workspace-scope";
 import { NextResponse } from "next/server";
 import { requireAuth, apiErrorResponse } from "@/server/api/helpers";
 import { buildPersonalDataExport } from "@/server/gdpr/personal-export";
@@ -6,23 +7,18 @@ import { getOrganizationSettingsContextForUser } from "@/server/organization-set
 import { logger } from "@/server/observability/logger";
 
 /**
- * GDPR Article 20 - Right to data portability.
- *
- * Returns a JSON document containing every row in the database tied to the
- * calling user's id or email. Security-sensitive fields (tokens, secrets,
- * hashes, push keys) are redacted. See `server/gdpr/personal-export.ts`.
- *
- * We also write an audit-log entry so we can prove the request was honored if
- * a regulator ever asks. Best-effort - a failure to audit-log does not block
- * the export.
+ * Returns the authenticated caller's allowlisted personal-data inventory,
+ * with versioned scope and explicit exclusions. This is not a complete
+ * database/provider dump or a compliance certification. See
+ * docs/PERSONAL_DATA_EXPORT.md. Audit logging is best effort.
  */
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-export async function GET(request: Request) {
+export const GET = withWorkspaceRequest(async function GET(request: Request) {
   try {
-    const { userId } = await requireAuth();
+    const { userId } = await requireAuth({ action: "data-rights" });
     const payload = await buildPersonalDataExport(userId);
 
     try {
@@ -36,7 +32,7 @@ export async function GET(request: Request) {
           entityId: userId,
           ipAddress: request.headers.get("x-real-ip") ?? undefined,
           userAgent: request.headers.get("user-agent") ?? undefined,
-          metadata: { exportVersion: 1 },
+          metadata: { exportVersion: payload.exportInfo.version },
         });
       }
     } catch (err) {
@@ -45,9 +41,7 @@ export async function GET(request: Request) {
       });
     }
 
-    const filename = `clientflow-personal-data-${userId}-${new Date()
-      .toISOString()
-      .slice(0, 10)}.json`;
+    const filename = `clientflow-personal-data-${new Date().toISOString().slice(0, 10)}.json`;
 
     return new NextResponse(JSON.stringify(payload, null, 2), {
       status: 200,
@@ -60,4 +54,4 @@ export async function GET(request: Request) {
   } catch (err) {
     return apiErrorResponse(err);
   }
-}
+});

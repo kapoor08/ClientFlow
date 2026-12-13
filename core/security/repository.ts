@@ -1,8 +1,11 @@
+import type { HttpOptions } from "@/core/infrastructure/http";
 import { http } from "@/core/infrastructure";
 import type { SessionsResponse } from "./entity";
 
-export async function listSessions(): Promise<SessionsResponse> {
-  return http<SessionsResponse>("/api/security/sessions");
+export async function listSessions(
+  request: Pick<HttpOptions, "signal"> = {},
+): Promise<SessionsResponse> {
+  return http<SessionsResponse>("/api/security/sessions", request);
 }
 
 export async function revokeSession(sessionId: string): Promise<void> {

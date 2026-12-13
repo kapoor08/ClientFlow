@@ -1,4 +1,5 @@
 "use client";
+import { reportDiagnostic } from "@/server/observability/diagnostics";
 
 import { useEffect } from "react";
 import { AlertTriangle, RotateCcw } from "lucide-react";
@@ -13,7 +14,13 @@ type Props = {
 export function RouteErrorBoundary({ error, reset, segment }: Props) {
   useEffect(() => {
     if (process.env.NODE_ENV !== "production") {
-      console.error("[RouteErrorBoundary]", segment, error);
+      reportDiagnostic(
+        "error",
+        "application.components.common.routeerrorboundary",
+        "[RouteErrorBoundary]",
+        segment,
+        error,
+      );
     }
   }, [error, segment]);
 

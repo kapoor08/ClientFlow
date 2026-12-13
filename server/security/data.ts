@@ -1,3 +1,4 @@
+import { DomainError } from "@/server/domain-errors";
 import "server-only";
 
 import { and, desc, eq, ne } from "drizzle-orm";
@@ -19,7 +20,7 @@ export async function listSessionsForCurrentUser(): Promise<{
   sessions: SessionItem[];
   currentSessionToken: string | null;
 } | null> {
-  const serverSession = await getServerSession();
+  const serverSession = await getServerSession({ action: "session-controls" });
   if (!serverSession?.user) return null;
 
   const userId = serverSession.user.id;
@@ -53,11 +54,9 @@ export async function listSessionsForCurrentUser(): Promise<{
   };
 }
 
-export async function revokeSessionForCurrentUser(
-  sessionId: string,
-): Promise<void> {
-  const serverSession = await getServerSession();
-  if (!serverSession?.user) throw new Error("Not authenticated.");
+export async function revokeSessionForCurrentUser(sessionId: string): Promise<void> {
+  const serverSession = await getServerSession({ action: "session-controls" });
+  if (!serverSession?.user) throw DomainError.unauthorized("Not authenticated.");
 
   const userId = serverSession.user.id;
   const currentToken = serverSession.session?.token;
@@ -66,38 +65,29 @@ export async function revokeSessionForCurrentUser(
   const existing = await db
     .select({ id: sessionTable.id, token: sessionTable.token })
     .from(sessionTable)
-    .where(
-      and(eq(sessionTable.id, sessionId), eq(sessionTable.userId, userId)),
-    )
+    .where(and(eq(sessionTable.id, sessionId), eq(sessionTable.userId, userId)))
     .limit(1);
 
-  if (!existing[0]) throw new Error("Session not found.");
+  if (!existing[0]) throw DomainError.notFound("Session not found.");
   if (existing[0].token === currentToken) {
-    throw new Error("Cannot revoke your current session.");
+    throw DomainError.conflict("Cannot revoke your current session.");
   }
 
-  await db
-    .delete(sessionTable)
-    .where(eq(sessionTable.id, sessionId));
+  await db.delete(sessionTable).where(eq(sessionTable.id, sessionId));
 }
 
 export async function revokeAllOtherSessionsForCurrentUser(): Promise<number> {
-  const serverSession = await getServerSession();
-  if (!serverSession?.user) throw new Error("Not authenticated.");
+  const serverSession = await getServerSession({ action: "session-controls" });
+  if (!serverSession?.user) throw DomainError.unauthorized("Not authenticated.");
 
   const userId = serverSession.user.id;
   const currentToken = serverSession.session?.token;
 
-  if (!currentToken) throw new Error("No current session token.");
+  if (!currentToken) throw DomainError.unauthorized("No current session token.");
 
   const result = await db
     .delete(sessionTable)
-    .where(
-      and(
-        eq(sessionTable.userId, userId),
-        ne(sessionTable.token, currentToken),
-      ),
-    )
+    .where(and(eq(sessionTable.userId, userId), ne(sessionTable.token, currentToken)))
     .returning({ id: sessionTable.id });
 
   return result.length;

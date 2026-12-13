@@ -1,4 +1,8 @@
 import { NextResponse } from "next/server";
+import { DEFAULT_V1_LIMIT, MAX_PAGE_SIZE, MAX_PAGINATION_OFFSET } from "@/config/pagination";
+import { PROJECT_STATUS_VALUES, PROJECT_PRIORITY_VALUES } from "@/constants/project";
+import { TASK_STATUS_VALUES, TASK_PRIORITY_VALUES } from "@/constants/task";
+import { MAX_TASK_TAGS, MAX_TASK_TAG_BYTES } from "@/config/mutation-limits";
 
 /**
  * OpenAPI 3.1 specification for the public `/api/v1` surface.
@@ -57,6 +61,11 @@ const BASE_SCHEMAS = {
       status: { type: "string" },
       priority: { type: "string", nullable: true },
       assigneeUserId: { type: "string", nullable: true },
+      assigneeUserIds: {
+        type: "array",
+        items: { type: "string" },
+        description: "Complete assignment set, designated primary first.",
+      },
       dueDate: { type: "string", format: "date-time", nullable: true },
       completedAt: { type: "string", format: "date-time", nullable: true },
       estimateMinutes: { type: "integer", nullable: true },
@@ -113,13 +122,17 @@ const BASE_SCHEMAS = {
     properties: {
       name: { type: "string", maxLength: 255 },
       clientId: { type: "string" },
-      description: { type: "string", nullable: true },
-      status: { type: "string" },
-      priority: { type: "string", nullable: true },
+      description: { type: "string", maxLength: 5000, nullable: true },
+      status: { type: "string", enum: PROJECT_STATUS_VALUES, default: "planning" },
+      priority: { type: "string", enum: PROJECT_PRIORITY_VALUES, nullable: true },
       startDate: { type: "string", format: "date-time", nullable: true },
       dueDate: { type: "string", format: "date-time", nullable: true },
-      budgetType: { type: "string", nullable: true },
-      budgetCents: { type: "integer", minimum: 0, nullable: true },
+      budgetType: {
+        type: "string",
+        enum: ["fixed", "hourly", "milestone", "retainer"],
+        nullable: true,
+      },
+      budgetCents: { type: "integer", minimum: 0, maximum: 2147483647, nullable: true },
     },
     required: ["name", "clientId"],
   },
@@ -129,12 +142,16 @@ const BASE_SCHEMAS = {
       title: { type: "string", maxLength: 500 },
       projectId: { type: "string" },
       description: { type: "string", nullable: true },
-      status: { type: "string" },
-      priority: { type: "string", nullable: true },
+      status: { type: "string", enum: TASK_STATUS_VALUES, default: "todo" },
+      priority: { type: "string", enum: TASK_PRIORITY_VALUES, nullable: true },
       assigneeUserId: { type: "string", nullable: true },
       dueDate: { type: "string", format: "date-time", nullable: true },
-      estimateMinutes: { type: "integer", minimum: 0, nullable: true },
-      tags: { type: "array", items: { type: "string" } },
+      estimateMinutes: { type: "integer", minimum: 0, maximum: 2147483647, nullable: true },
+      tags: {
+        type: "array",
+        maxItems: MAX_TASK_TAGS,
+        items: { type: "string", description: `At most ${MAX_TASK_TAG_BYTES} UTF-8 bytes.` },
+      },
     },
     required: ["title", "projectId"],
   },
@@ -156,12 +173,14 @@ const PAGINATION_PARAMS = [
   {
     name: "limit",
     in: "query",
-    schema: { type: "integer", minimum: 1, maximum: 200, default: 50 },
+    description: "One unsigned decimal integer; duplicate or malformed values return 422.",
+    schema: { type: "integer", minimum: 1, maximum: MAX_PAGE_SIZE, default: DEFAULT_V1_LIMIT },
   },
   {
     name: "offset",
     in: "query",
-    schema: { type: "integer", minimum: 0, default: 0 },
+    description: "One unsigned decimal integer; filter the collection to read beyond this window.",
+    schema: { type: "integer", minimum: 0, maximum: MAX_PAGINATION_OFFSET, default: 0 },
   },
 ];
 
@@ -174,6 +193,12 @@ function listOperation(opts: {
     summary: opts.summary,
     parameters: [...PAGINATION_PARAMS, ...(opts.extraParams ?? [])],
     responses: {
+      "422": {
+        description: "Invalid, duplicate or out-of-bounds pagination parameters.",
+        content: {
+          "application/json": { schema: { $ref: "#/components/schemas/Error" } },
+        },
+      },
       "200": {
         description: "OK",
         content: {

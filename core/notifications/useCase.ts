@@ -1,3 +1,5 @@
+import { workspaceUrl } from "@/core/infrastructure/workspace-fetch";
+import { registerTransitionCleanup } from "@/core/infrastructure/query-transition";
 import {
   useQuery,
   useMutation,
@@ -19,10 +21,7 @@ import {
   subscribeToPush,
   unsubscribeFromPush,
 } from "./repository";
-import type {
-  NotificationListResponse,
-  NotificationPreferencesResponse,
-} from "./entity";
+import type { NotificationListResponse, NotificationPreferencesResponse } from "./entity";
 import type { NotificationEventKey } from "@/schemas/notifications";
 
 export const notificationKeys = {
@@ -34,7 +33,7 @@ export const notificationKeys = {
 export function useNotifications(): UseQueryResult<NotificationListResponse, HttpError> {
   return useQuery({
     queryKey: notificationKeys.list(),
-    queryFn: fetchNotifications,
+    queryFn: ({ signal }) => fetchNotifications({ signal }),
     refetchInterval: 30_000, // fallback poll every 30s (SSE handles real-time)
     refetchIntervalInBackground: false,
   });
@@ -53,14 +52,44 @@ export function useNotificationStream(): void {
     // In development, the 30s polling interval in useNotifications is sufficient.
     if (process.env.NODE_ENV === "development") return;
 
-    let es: EventSource;
-    let retryTimeout: ReturnType<typeof setTimeout>;
+    let active = true;
+    let es: EventSource | undefined;
+    let retryTimeout: ReturnType<typeof setTimeout> | undefined;
     let retryDelay = 3_000;
-
+    const close = () => {
+      if (!es) return;
+      es.onmessage = null;
+      es.onerror = null;
+      es.close();
+      es = undefined;
+    };
+    const dispose = registerTransitionCleanup(() => {
+      active = false;
+      clearTimeout(retryTimeout);
+      retryTimeout = undefined;
+      close();
+    });
+    const retry = () => {
+      if (!active || retryTimeout !== undefined) return;
+      retryTimeout = setTimeout(() => {
+        retryTimeout = undefined;
+        if (!active) return;
+        retryDelay = Math.min(retryDelay * 2, 60_000);
+        connect();
+      }, retryDelay);
+    };
     const connect = () => {
-      es = new EventSource("/api/notifications/stream");
-
-      es.onmessage = (e: MessageEvent) => {
+      if (!active) return;
+      let source: EventSource;
+      try {
+        source = new EventSource(workspaceUrl("/api/notifications/stream"));
+      } catch {
+        retry();
+        return;
+      }
+      es = source;
+      source.onmessage = (e: MessageEvent) => {
+        if (!active || es !== source) return;
         try {
           const data = JSON.parse(e.data as string) as { type: string };
           if (data.type === "new_notification") {
@@ -73,29 +102,20 @@ export function useNotificationStream(): void {
         }
       };
 
-      es.onerror = () => {
-        es.close();
-        retryTimeout = setTimeout(() => {
-          retryDelay = Math.min(retryDelay * 2, 60_000);
-          connect();
-        }, retryDelay);
+      source.onerror = () => {
+        if (!active || es !== source) return;
+        close();
+        retry();
       };
     };
 
     connect();
 
-    return () => {
-      clearTimeout(retryTimeout);
-      es?.close();
-    };
+    return dispose;
   }, [qc]);
 }
 
-export function useMarkRead(): UseMutationResult<
-  void,
-  HttpError,
-  { id: string; isRead: boolean }
-> {
+export function useMarkRead(): UseMutationResult<void, HttpError, { id: string; isRead: boolean }> {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ id, isRead }) => markNotificationRead(id, isRead),
@@ -133,7 +153,7 @@ export function useNotificationPreferences(): UseQueryResult<
 > {
   return useQuery({
     queryKey: notificationKeys.preferences(),
-    queryFn: fetchPreferences,
+    queryFn: ({ signal }) => fetchPreferences({ signal }),
   });
 }
 
@@ -145,8 +165,7 @@ export function useUpdatePreference(): UseMutationResult<
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ eventKey, ...patch }) => updatePreference(eventKey, patch),
-    onSuccess: () =>
-      qc.invalidateQueries({ queryKey: notificationKeys.preferences() }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: notificationKeys.preferences() }),
   });
 }
 
@@ -158,8 +177,7 @@ export function useBulkUpdatePreferences(): UseMutationResult<
   const qc = useQueryClient();
   return useMutation({
     mutationFn: bulkUpdatePreferences,
-    onSuccess: () =>
-      qc.invalidateQueries({ queryKey: notificationKeys.preferences() }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: notificationKeys.preferences() }),
   });
 }
 

@@ -1,5 +1,7 @@
+import { businessChecks } from "./business-checks";
 import {
   boolean,
+  foreignKey,
   integer,
   jsonb,
   pgTable,
@@ -39,7 +41,10 @@ export const organizations = pgTable(
     updatedAt: updatedAt(),
     deletedAt: timestamp("deleted_at"),
   },
-  (table) => [uniqueIndex("organizations_slug_unique").on(table.slug)],
+  (table) => [
+    ...businessChecks("organizations"),
+    uniqueIndex("organizations_slug_unique").on(table.slug),
+  ],
 );
 
 export const organizationSettings = pgTable(
@@ -63,7 +68,10 @@ export const organizationSettings = pgTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (table) => [uniqueIndex("organization_settings_organization_unique").on(table.organizationId)],
+  (table) => [
+    ...businessChecks("organization_settings"),
+    uniqueIndex("organization_settings_organization_unique").on(table.organizationId),
+  ],
 );
 
 export const roles = pgTable(
@@ -103,28 +111,33 @@ export const organizationMemberships = pgTable(
     updatedAt: updatedAt(),
   },
   (table) => [
+    ...businessChecks("organization_memberships"),
     uniqueIndex("organization_memberships_org_user_unique").on(table.organizationId, table.userId),
   ],
 );
 
-export const organizationInvitations = pgTable("organization_invitations", {
-  id: text("id").primaryKey(),
-  organizationId: text("organization_id")
-    .notNull()
-    .references(() => organizations.id, { onDelete: "cascade" }),
-  email: text("email").notNull(),
-  roleId: text("role_id")
-    .notNull()
-    .references(() => roles.id),
-  tokenHash: text("token_hash").notNull(),
-  invitedByUserId: text("invited_by_user_id").references(() => user.id),
-  status: text("status").notNull(),
-  expiresAt: timestamp("expires_at").notNull(),
-  acceptedAt: timestamp("accepted_at"),
-  revokedAt: timestamp("revoked_at"),
-  createdAt: createdAt(),
-  updatedAt: updatedAt(),
-});
+export const organizationInvitations = pgTable(
+  "organization_invitations",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    email: text("email").notNull(),
+    roleId: text("role_id")
+      .notNull()
+      .references(() => roles.id),
+    tokenHash: text("token_hash").notNull(),
+    invitedByUserId: text("invited_by_user_id").references(() => user.id),
+    status: text("status").notNull(),
+    expiresAt: timestamp("expires_at").notNull(),
+    acceptedAt: timestamp("accepted_at"),
+    revokedAt: timestamp("revoked_at"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  () => businessChecks("organization_invitations"),
+);
 
 export const permissions = pgTable(
   "permissions",
@@ -171,7 +184,10 @@ export const outboundWebhooks = pgTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (table) => [index("outbound_webhooks_organization_idx").on(table.organizationId)],
+  (table) => [
+    index("outbound_webhooks_organization_idx").on(table.organizationId),
+    uniqueIndex("outbound_webhooks_id_org_unique").on(table.id, table.organizationId),
+  ],
 );
 
 /**
@@ -206,6 +222,12 @@ export const outboundWebhookDeliveries = pgTable(
     createdAt: createdAt(),
   },
   (table) => [
+    ...businessChecks("outbound_webhook_deliveries"),
+    foreignKey({
+      name: "webhook_deliveries_webhook_org_fk",
+      columns: [table.webhookId, table.organizationId],
+      foreignColumns: [outboundWebhooks.id, outboundWebhooks.organizationId],
+    }),
     index("outbound_webhook_deliveries_webhook_idx").on(table.webhookId),
     index("outbound_webhook_deliveries_organization_idx").on(table.organizationId),
     index("outbound_webhook_deliveries_status_idx").on(table.status),

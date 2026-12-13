@@ -1,7 +1,10 @@
+import { paginationForPage } from "@/schemas/pagination";
+import { readModuleForPage } from "@/server/auth/page-access";
 import { ListPageLayout } from "@/components/layout/templates/ListPageLayout";
 import { AtLimitNewButton } from "@/components/common/AtLimitNewButton";
 import { getServerSession } from "@/server/auth/session";
 import { listClientsForUser } from "@/server/clients";
+import { toClientListResponse } from "@/server/clients/transport";
 import { getClientCapStatus } from "@/server/subscription/plan-enforcement";
 import { ClientsTable } from "@/components/tables/ClientsTable";
 import { clientsSearchParamsCache } from "@/core/clients/searchParams";
@@ -11,28 +14,40 @@ type ClientsPageProps = {
 };
 
 const ClientsPage = async ({ searchParams }: ClientsPageProps) => {
-  const session = await getServerSession();
+  const session = await getServerSession({ feature: "clients" });
 
-  const { q, page, pageSize, sort, order, status, dateFrom, dateTo } =
-    clientsSearchParamsCache.parse(await searchParams);
-
-  const result = await listClientsForUser(session!.user.id, {
-    query: q,
-    page,
-    pageSize,
+  const {
+    q,
+    page: requestedPage,
+    pageSize: requestedPageSize,
     sort,
-    // When no column is actively sorted fall back to desc (newest first).
-    // When a column is sorted use the explicit order from the URL.
-    order: sort ? (order === "asc" ? "asc" : "desc") : "desc",
-    status: status || undefined,
-    dateFrom: dateFrom ? new Date(dateFrom) : undefined,
-    dateTo: dateTo ? new Date(dateTo) : undefined,
-  });
+    order,
+    status,
+    dateFrom,
+    dateTo,
+  } = clientsSearchParamsCache.parse(await searchParams);
+  const { page, pageSize } = paginationForPage(requestedPage, requestedPageSize);
 
-  const canWrite = result.access?.canWrite ?? false;
+  const result = await readModuleForPage(() =>
+    listClientsForUser(session!.user.id, {
+      query: q,
+      page,
+      pageSize,
+      sort,
+      // When no column is actively sorted fall back to desc (newest first).
+      // When a column is sorted use the explicit order from the URL.
+      order: sort ? (order === "asc" ? "asc" : "desc") : "desc",
+      status: status || undefined,
+      dateFrom: dateFrom ? new Date(dateFrom) : undefined,
+      dateTo: dateTo ? new Date(dateTo) : undefined,
+    }),
+  );
+
+  const canCreate = result.access?.canCreate ?? false;
+  const response = toClientListResponse(result);
   const orgName = result.access?.organizationName;
   const orgId = result.access?.organizationId;
-  const capStatus = canWrite && orgId ? await getClientCapStatus(orgId) : null;
+  const capStatus = canCreate && orgId ? await getClientCapStatus(orgId) : null;
 
   return (
     <ListPageLayout
@@ -43,7 +58,7 @@ const ClientsPage = async ({ searchParams }: ClientsPageProps) => {
           : "No active organization found for this account."
       }
       action={
-        canWrite && capStatus ? (
+        canCreate && capStatus ? (
           <AtLimitNewButton href="/clients/new" label="Add Client" capStatus={capStatus} />
         ) : undefined
       }
@@ -55,7 +70,13 @@ const ClientsPage = async ({ searchParams }: ClientsPageProps) => {
           </p>
         </div>
       ) : (
-        <ClientsTable clients={result.clients} pagination={result.pagination} canWrite={canWrite} />
+        <ClientsTable
+          clients={response.clients}
+          pagination={response.pagination}
+          canCreate={canCreate}
+          canEdit={result.access.canEdit}
+          canDelete={result.access.canDelete}
+        />
       )}
     </ListPageLayout>
   );

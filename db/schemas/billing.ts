@@ -1,15 +1,23 @@
+import { businessChecks } from "./business-checks";
 import {
+  check,
   boolean,
+  bigint,
+  foreignKey,
   index,
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import { organizations } from "./access";
+import { clients } from "./work";
 import { createdAt, updatedAt } from "./helpers";
+import type { InvoiceTaxBreakdown } from "@/lib/billing/manual-invoice-tax";
 
 export const plans = pgTable(
   "plans",
@@ -36,7 +44,7 @@ export const plans = pgTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (table) => [uniqueIndex("plans_code_unique").on(table.code)],
+  (table) => [...businessChecks("plans"), uniqueIndex("plans_code_unique").on(table.code)],
 );
 
 export const planFeatureLimits = pgTable(
@@ -52,6 +60,7 @@ export const planFeatureLimits = pgTable(
     updatedAt: updatedAt(),
   },
   (table) => [
+    ...businessChecks("plan_feature_limits"),
     uniqueIndex("plan_feature_limits_plan_feature_unique").on(table.planId, table.featureKey),
   ],
 );
@@ -82,6 +91,8 @@ export const subscriptions = pgTable(
     updatedAt: updatedAt(),
   },
   (table) => [
+    ...businessChecks("subscriptions"),
+    uniqueIndex("subscriptions_id_org_unique").on(table.id, table.organizationId),
     index("subscriptions_organization_idx").on(table.organizationId),
     index("subscriptions_stripe_subscription_idx").on(table.stripeSubscriptionId),
   ],
@@ -102,6 +113,11 @@ export const organizationCurrentSubscriptions = pgTable(
   },
   (table) => [
     uniqueIndex("organization_current_subscriptions_org_unique").on(table.organizationId),
+    foreignKey({
+      name: "current_subscriptions_subscription_org_fk",
+      columns: [table.subscriptionId, table.organizationId],
+      foreignColumns: [subscriptions.id, subscriptions.organizationId],
+    }),
   ],
 );
 
@@ -153,38 +169,102 @@ export const invoices = pgTable(
      * `lib/billing/india-gst.ts`. `subtotalCents` is the tax-exclusive base.
      */
     subtotalCents: integer("subtotal_cents"),
-    taxBreakdown: jsonb("tax_breakdown").$type<{
-      regime: "intra_state" | "inter_state" | "exempt";
-      cgstCents: number;
-      sgstCents: number;
-      igstCents: number;
-      totalTaxCents: number;
-    }>(),
+    taxBreakdown: jsonb("tax_breakdown").$type<InvoiceTaxBreakdown>(),
     gstinAtInvoice: text("gstin_at_invoice"),
     hsnSacCode: text("hsn_sac_code"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (table) => [
+    ...businessChecks("invoices"),
     index("invoices_organization_idx").on(table.organizationId),
     index("invoices_subscription_idx").on(table.subscriptionId),
-    index("invoices_external_invoice_idx").on(table.externalInvoiceId),
+    foreignKey({
+      name: "invoices_subscription_org_fk",
+      columns: [table.subscriptionId, table.organizationId],
+      foreignColumns: [subscriptions.id, subscriptions.organizationId],
+    }),
+    // Stripe invoice IDs are global in the configured Stripe account. NULL
+    // manual invoice identities remain independent under PostgreSQL uniqueness.
+    uniqueIndex("invoices_external_invoice_unique").on(table.externalInvoiceId),
+    uniqueIndex("invoices_manual_org_number_unique")
+      .on(table.organizationId, sql`btrim(${table.number})`)
+      .where(sql`${table.isManual} = true`),
     index("invoices_dunning_idx").on(table.status, table.dunningStage),
+    index("invoices_client_org_idx").on(table.clientId, table.organizationId),
+    foreignKey({
+      name: "invoices_client_org_fk",
+      columns: [table.clientId, table.organizationId],
+      foreignColumns: [clients.id, clients.organizationId],
+    }),
   ],
 );
 
-export const usageCounters = pgTable("usage_counters", {
-  id: text("id").primaryKey(),
-  organizationId: text("organization_id")
-    .notNull()
-    .references(() => organizations.id, { onDelete: "cascade" }),
-  featureKey: text("feature_key").notNull(),
-  periodStart: timestamp("period_start").notNull(),
-  periodEnd: timestamp("period_end").notNull(),
-  usedValue: integer("used_value").default(0).notNull(),
-  createdAt: createdAt(),
-  updatedAt: updatedAt(),
-});
+export const manualInvoiceCounters = pgTable(
+  "manual_invoice_counters",
+  {
+    organizationId: text("organization_id")
+      .primaryKey()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    lastValue: bigint("last_value", { mode: "bigint" })
+      .notNull()
+      .default(sql`0`),
+    updatedAt: updatedAt(),
+  },
+  (table) => [check("manual_invoice_counters_nonnegative", sql`${table.lastValue} >= 0`)],
+);
+
+/** Number tombstones deliberately have no invoice FK: deleting a draft must
+ * never free its identifier. The namespace ends only with its organization.
+ */
+export const manualInvoiceNumbers = pgTable(
+  "manual_invoice_numbers",
+  {
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    number: text("number").notNull(),
+    invoiceId: text("invoice_id").notNull(),
+    issuedAt: timestamp("issued_at"),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.organizationId, table.number] }),
+    uniqueIndex("manual_invoice_numbers_invoice_unique").on(table.invoiceId),
+  ],
+);
+
+export const usageCounters = pgTable(
+  "usage_counters",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    featureKey: text("feature_key").notNull(),
+    periodStart: timestamp("period_start").notNull(),
+    periodEnd: timestamp("period_end").notNull(),
+    usedValue: integer("used_value").default(0).notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    uniqueIndex("usage_counters_org_feature_month_unique").on(
+      table.organizationId,
+      table.featureKey,
+      table.periodStart,
+    ),
+    check(
+      "usage_counters_month_start_check",
+      sql`${table.periodStart} = date_trunc('month', ${table.periodStart})`,
+    ),
+    check(
+      "usage_counters_month_end_check",
+      sql`${table.periodEnd} = ${table.periodStart} + interval '1 month'`,
+    ),
+    check("usage_counters_nonnegative_check", sql`${table.usedValue} >= 0`),
+  ],
+);
 
 export const billingWebhookEvents = pgTable(
   "billing_webhook_events",
@@ -198,14 +278,46 @@ export const billingWebhookEvents = pgTable(
     receivedAt: timestamp("received_at").defaultNow().notNull(),
     processedAt: timestamp("processed_at"),
     processingError: text("processing_error"),
+    processingState: text("processing_state").notNull().default("pending"),
+    claimToken: text("claim_token"),
+    leaseExpiresAt: timestamp("lease_expires_at"),
+    attempts: integer("attempts").notNull().default(0),
   },
   (table) => [
-    // Idempotency key. Stripe (and any other future provider) delivers the
-    // same eventId on retries; we rely on this constraint to atomically claim
-    // the row via INSERT ... ON CONFLICT DO NOTHING in the webhook handler.
+    // Receipt uniqueness; execution ownership additionally requires a fenced lease.
     uniqueIndex("billing_webhook_events_provider_event_unique").on(table.provider, table.eventId),
   ],
 );
+
+/** Durable billing effects. Ambiguous dispatches require review, never blind resend. */
+export const billingEventEffects = pgTable(
+  "billing_event_effects",
+  {
+    id: text("id").primaryKey(),
+    eventRowId: text("event_row_id")
+      .notNull()
+      .references(() => billingWebhookEvents.id, { onDelete: "cascade" }),
+    payload: jsonb("payload").notNull(),
+    state: text("state").notNull().default("pending"),
+    claimToken: text("claim_token"),
+    leaseExpiresAt: timestamp("lease_expires_at"),
+    dispatchedAt: timestamp("dispatched_at"),
+    lastError: text("last_error"),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    index("billing_event_effects_state_idx").on(table.state, table.createdAt),
+    index("billing_event_effects_event_idx").on(table.eventRowId),
+  ],
+);
+
+/** Resource ownership and event watermark survive individual receipt retention. */
+export const billingResourceClaims = pgTable("billing_resource_claims", {
+  resourceKey: text("resource_key").primaryKey(),
+  claimToken: text("claim_token"),
+  leaseExpiresAt: timestamp("lease_expires_at"),
+  lastEventCreated: bigint("last_event_created", { mode: "number" }),
+});
 
 export const apiIdempotencyKeys = pgTable(
   "api_idempotency_keys",

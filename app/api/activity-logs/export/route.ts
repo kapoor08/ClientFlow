@@ -1,5 +1,6 @@
+import { withWorkspaceRequest } from "@/server/auth/workspace-scope";
 import { NextRequest, NextResponse } from "next/server";
-import { listActivityForUser } from "@/server/activity";
+import { listActivityExportForUser } from "@/server/activity";
 import { requireAuth, apiErrorResponse } from "@/server/api/helpers";
 
 function escapeCsv(value: unknown): string {
@@ -14,9 +15,9 @@ function rowToCsv(cols: unknown[]): string {
   return cols.map(escapeCsv).join(",");
 }
 
-export async function GET(request: NextRequest) {
+export const GET = withWorkspaceRequest(async function GET(request: NextRequest) {
   try {
-    const { userId } = await requireAuth();
+    const { userId } = await requireAuth({ feature: "activity-logs" });
     const { searchParams } = request.nextUrl;
 
     const query = searchParams.get("q") ?? undefined;
@@ -24,13 +25,11 @@ export async function GET(request: NextRequest) {
     const dateFrom = searchParams.get("dateFrom") ?? undefined;
     const dateTo = searchParams.get("dateTo") ?? undefined;
 
-    const result = await listActivityForUser(userId, {
+    const result = await listActivityExportForUser(userId, {
       query,
       entityType,
       dateFrom,
       dateTo,
-      page: 1,
-      pageSize: 5000,
     });
 
     if (!result) {
@@ -75,4 +74,4 @@ export async function GET(request: NextRequest) {
   } catch (err) {
     return apiErrorResponse(err);
   }
-}
+});

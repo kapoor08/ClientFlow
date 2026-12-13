@@ -53,7 +53,7 @@ const ChangelogPage = () => (
               </div>
               <ul className="mt-3 space-y-1.5">
                 {r.items.map((item, i) => (
-                  <li key={i} className="flex items-start gap-2 text-[13px]">
+                  <li key={i} className="flex items-start gap-2 text-base">
                     <span
                       className={`mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${typeBadge[item.type]}`}
                     >

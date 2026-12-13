@@ -1,13 +1,5 @@
-import * as Sentry from "@sentry/nextjs";
-
+/** Run in both Node and Edge instances; imports remain runtime-neutral. */
 export async function register() {
-  if (process.env.NEXT_RUNTIME === "nodejs") {
-    await import("./sentry.server.config");
-  }
-
-  if (process.env.NEXT_RUNTIME === "edge") {
-    await import("./sentry.edge.config");
-  }
+  const { validateRateLimitStartup } = await import("@/server/rate-limit-startup");
+  validateRateLimitStartup();
 }
-
-export const onRequestError = Sentry.captureRequestError;

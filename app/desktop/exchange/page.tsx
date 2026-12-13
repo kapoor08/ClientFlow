@@ -37,6 +37,7 @@ function DesktopExchangeInner() {
     const nonce = params.get("nonce");
 
     if (!token || !TOKEN_PATTERN.test(token) || !nonce || !NONCE_PATTERN.test(nonce)) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- Display a rejected external desktop hand-off before initiating the token exchange.
       setError("Invalid sign-in hand-off. Please retry from the sign-in screen.");
       return;
     }

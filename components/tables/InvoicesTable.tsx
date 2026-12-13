@@ -1,18 +1,14 @@
 "use client";
 
+import { workspaceFetch } from "@/core/infrastructure/workspace-fetch";
+
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import {
-  ExternalLink,
-  CheckCircle2,
-  Send,
-  Trash2,
-  Eye,
-  Download,
-} from "lucide-react";
+import { ExternalLink, CheckCircle2, Send, Trash2, Eye, Download, Ban } from "lucide-react";
 import { toast } from "sonner";
 import { parseAsString, useQueryState } from "nuqs";
 import { formatDate } from "@/utils/date";
+import { formatInvoiceDueDate } from "@/utils/invoices";
 import {
   DataTable,
   DateRangeFilter,
@@ -34,6 +30,8 @@ import type { InvoiceListItem } from "@/core/invoices/entity";
 import {
   INVOICE_STATUS_STYLES as STATUS_STYLES,
   INVOICE_STATUS_OPTIONS as STATUS_OPTIONS,
+  manualInvoiceActions,
+  INVOICE_PAYMENT_CONFIRMATION,
 } from "@/core/invoices/entity";
 import type { PaginationMeta } from "@/utils/pagination";
 
@@ -56,16 +54,14 @@ function InvoiceActionsCell({
   busyId,
 }: {
   invoice: InvoiceListItem;
-  onAction: (id: string, action: "mark_paid" | "mark_sent" | "delete") => void;
+  onAction: (id: string, action: "mark_paid" | "mark_sent" | "delete" | "void") => void;
   onViewDetails: (id: string) => void;
   busyId: string | null;
 }) {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const busy = busyId === invoice.id;
 
-  const canMarkSent = invoice.isManual && invoice.status === "draft";
-  const canMarkPaid = invoice.isManual && invoice.status !== "paid";
-  const canDelete = invoice.isManual && invoice.status !== "paid";
+  const { canMarkSent, canMarkPaid, canVoid, canDelete } = manualInvoiceActions(invoice);
 
   return (
     <>
@@ -107,7 +103,9 @@ function InvoiceActionsCell({
           {canMarkPaid && (
             <TipButton
               label="Mark as Paid"
-              onClick={() => onAction(invoice.id, "mark_paid")}
+              onClick={() => {
+                if (confirm(INVOICE_PAYMENT_CONFIRMATION)) onAction(invoice.id, "mark_paid");
+              }}
               disabled={busy}
               variant="success"
             >
@@ -115,6 +113,22 @@ function InvoiceActionsCell({
             </TipButton>
           )}
 
+          {canVoid && (
+            <TipButton
+              label="Void invoice"
+              onClick={() => {
+                if (
+                  confirm(
+                    "Void this invoice? Its record and number will be retained and it cannot be reopened.",
+                  )
+                )
+                  onAction(invoice.id, "void");
+              }}
+              disabled={busy}
+            >
+              <Ban size={14} />
+            </TipButton>
+          )}
           {canDelete && (
             <TipButton
               label="Delete"
@@ -133,7 +147,7 @@ function InvoiceActionsCell({
           <DialogHeader>
             <DialogTitle>Confirm delete</DialogTitle>
           </DialogHeader>
-          <p className="text-sm text-muted-foreground">
+          <p className="text-muted-foreground text-sm">
             Are you sure you want to delete invoice{" "}
             <span className="font-medium">
               {invoice.number ?? invoice.id.slice(0, 8).toUpperCase()}
@@ -171,7 +185,7 @@ function InvoiceActionsCell({
 
 function buildColumns(
   busyId: string | null,
-  onAction: (id: string, action: "mark_paid" | "mark_sent" | "delete") => void,
+  onAction: (id: string, action: "mark_paid" | "mark_sent" | "delete" | "void") => void,
   onViewDetails: (id: string) => void,
 ): ColumnDef<InvoiceListItem>[] {
   return [
@@ -193,13 +207,11 @@ function buildColumns(
       sortable: true,
       cell: (inv) => (
         <div>
-          <div className="text-sm font-medium text-foreground">
+          <div className="text-foreground text-sm font-medium">
             {inv.number ?? inv.id.slice(0, 8).toUpperCase()}
           </div>
           {inv.title && (
-            <div className="max-w-[180px] truncate text-xs text-muted-foreground">
-              {inv.title}
-            </div>
+            <div className="text-muted-foreground max-w-[180px] truncate text-xs">{inv.title}</div>
           )}
         </div>
       ),
@@ -207,9 +219,7 @@ function buildColumns(
     {
       key: "clientName",
       header: "Client",
-      cell: (inv) => (
-        <span className="text-sm text-muted-foreground">{inv.clientName ?? "-"}</span>
-      ),
+      cell: (inv) => <span className="text-muted-foreground text-sm">{inv.clientName ?? "-"}</span>,
     },
     {
       key: "amountDueCents",
@@ -217,11 +227,11 @@ function buildColumns(
       sortable: true,
       cell: (inv) => (
         <div>
-          <span className="text-sm font-medium text-foreground">
+          <span className="text-foreground text-sm font-medium">
             {formatCents(inv.amountDueCents, inv.currencyCode)}
           </span>
           {inv.status === "paid" && inv.amountPaidCents !== inv.amountDueCents && (
-            <p className="text-[10px] text-success">
+            <p className="text-success text-[10px]">
               Paid: {formatCents(inv.amountPaidCents, inv.currencyCode)}
             </p>
           )}
@@ -234,12 +244,12 @@ function buildColumns(
       cell: (inv) => (
         <div className="flex items-center gap-1.5">
           <span
-            className={`inline-flex rounded-pill px-2 py-0.5 text-xs font-medium capitalize ${STATUS_STYLES[inv.status] ?? "bg-secondary text-muted-foreground"}`}
+            className={`rounded-pill inline-flex px-2 py-0.5 text-xs font-medium capitalize ${STATUS_STYLES[inv.status] ?? "bg-secondary text-muted-foreground"}`}
           >
             {inv.status.replace("_", " ")}
           </span>
           {inv.isManual && (
-            <span className="inline-flex rounded-pill bg-primary/10 px-1.5 py-0.5 text-xs font-medium text-primary">
+            <span className="rounded-pill bg-primary/10 text-primary inline-flex px-1.5 py-0.5 text-xs font-medium">
               Manual
             </span>
           )}
@@ -252,7 +262,7 @@ function buildColumns(
       sortable: true,
       hideOnMobile: true,
       cell: (inv) => (
-        <span className="text-xs text-muted-foreground">{formatDate(inv.dueAt)}</span>
+        <span className="text-muted-foreground text-xs">{formatInvoiceDueDate(inv.dueAt)}</span>
       ),
     },
     {
@@ -261,7 +271,7 @@ function buildColumns(
       sortable: true,
       hideOnTablet: true,
       cell: (inv) => (
-        <span className="text-xs text-muted-foreground">{formatDate(inv.createdAt)}</span>
+        <span className="text-muted-foreground text-xs">{formatDate(inv.createdAt)}</span>
       ),
     },
   ];
@@ -297,21 +307,18 @@ export function InvoicesTable({ initialInvoices, pagination }: Props) {
     },
   ];
 
-  async function handleAction(
-    id: string,
-    action: "mark_paid" | "mark_sent" | "delete",
-  ) {
+  async function handleAction(id: string, action: "mark_paid" | "mark_sent" | "delete" | "void") {
     setBusyId(id);
     try {
       if (action === "delete") {
-        const res = await fetch(`/api/invoices/${id}`, { method: "DELETE" });
+        const res = await workspaceFetch(`/api/invoices/${id}`, { method: "DELETE" });
         if (!res.ok) {
           const json = await res.json();
           throw new Error(json.error ?? "Delete failed.");
         }
         toast.success("Invoice deleted.");
       } else {
-        const res = await fetch(`/api/invoices/${id}`, {
+        const res = await workspaceFetch(`/api/invoices/${id}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action }),
@@ -320,7 +327,13 @@ export function InvoicesTable({ initialInvoices, pagination }: Props) {
           const json = await res.json();
           throw new Error(json.error ?? "Action failed.");
         }
-        toast.success(action === "mark_paid" ? "Marked as paid." : "Marked as sent.");
+        toast.success(
+          action === "void"
+            ? "Invoice voided."
+            : action === "mark_paid"
+              ? "Marked as paid."
+              : "Marked as sent.",
+        );
       }
       router.refresh();
     } catch (err) {
@@ -348,10 +361,7 @@ export function InvoicesTable({ initialInvoices, pagination }: Props) {
         }
       />
 
-      <InvoiceDetailModal
-        invoiceId={detailId}
-        onClose={() => setDetailId(null)}
-      />
+      <InvoiceDetailModal invoiceId={detailId} onClose={() => setDetailId(null)} />
     </>
   );
 }

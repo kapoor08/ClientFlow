@@ -1,6 +1,12 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { workspaceFetch } from "@/core/infrastructure/workspace-fetch";
+import {
+  beginQueryTransition,
+  queryTransitionSnapshot,
+} from "@/core/infrastructure/query-transition";
+import { navigateDocument, reloadDocument } from "@/core/infrastructure/document-navigation";
+
 import { useState } from "react";
 import { Building2, ChevronDown, Check, Loader2 } from "lucide-react";
 import {
@@ -33,38 +39,36 @@ function getHomeHref(roleKey: string | null) {
   return roleKey === "client" ? "/client-portal" : "/dashboard";
 }
 
-export function OrgSwitcher({
-  orgs,
-  activeOrgId,
-}: {
-  orgs: OrgOption[];
-  activeOrgId: string;
-}) {
-  const router = useRouter();
+export function OrgSwitcher({ orgs, activeOrgId }: { orgs: OrgOption[]; activeOrgId: string }) {
   const [switching, setSwitching] = useState<string | null>(null);
 
   const activeOrg = orgs.find((o) => o.id === activeOrgId) ?? orgs[0];
 
   async function handleSwitch(org: OrgOption) {
-    if (org.id === activeOrgId || switching) return;
+    if (org.id === activeOrgId || switching || queryTransitionSnapshot().blocked) return;
     setSwitching(org.id);
+    const transition = beginQueryTransition();
     try {
-      const res = await fetch("/api/org/switch", {
+      const res = await workspaceFetch("/api/org/switch", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ organizationId: org.id }),
       });
       if (!res.ok) {
+        if (res.status === 401) {
+          reloadDocument();
+          return;
+        }
+        transition.restore();
         const data = await res.json().catch(() => ({}));
-        toast.error(
-          (data as { error?: string }).error ?? "Failed to switch organization.",
-        );
+        toast.error((data as { error?: string }).error ?? "Failed to switch organization.");
         return;
       }
-      router.push(getHomeHref(org.roleKey));
-      router.refresh();
+      navigateDocument(getHomeHref(org.roleKey));
     } catch {
       toast.error("Failed to switch organization.");
+      // The cookie might already have changed after an ambiguous network failure.
+      reloadDocument();
     } finally {
       setSwitching(null);
     }
@@ -79,21 +83,21 @@ export function OrgSwitcher({
         <Button
           variant="ghost"
           size="sm"
-          className="h-8 gap-1.5 px-2 text-sm font-medium max-w-50 cursor-pointer"
+          className="h-8 max-w-50 cursor-pointer gap-1.5 px-2 text-sm font-medium"
           disabled={!!switching}
         >
           {switching ? (
-            <Loader2 size={14} className="animate-spin text-muted-foreground" />
+            <Loader2 size={14} className="text-muted-foreground animate-spin" />
           ) : (
-            <Building2 size={14} className="shrink-0 text-muted-foreground" />
+            <Building2 size={14} className="text-muted-foreground shrink-0" />
           )}
           <span className="truncate">{activeOrg?.name}</span>
-          <ChevronDown size={12} className="shrink-0 text-muted-foreground" />
+          <ChevronDown size={12} className="text-muted-foreground shrink-0" />
         </Button>
       </DropdownMenuTrigger>
 
       <DropdownMenuContent align="start" className="w-60">
-        <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+        <DropdownMenuLabel className="text-muted-foreground text-xs font-normal">
           Your workspaces
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
@@ -103,20 +107,16 @@ export function OrgSwitcher({
             <DropdownMenuItem
               key={org.id}
               onClick={() => handleSwitch(org)}
-              className="flex cursor-pointer items-center justify-between gap-3 py-2.5 hover:bg-primary"
+              className="hover:bg-primary flex cursor-pointer items-center justify-between gap-3 py-2.5"
               disabled={isActive || !!switching}
             >
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium leading-none">
-                  {org.name}
-                </p>
-                <p className="mt-1 text-xs text-muted-foreground">
+                <p className="truncate text-sm leading-none font-medium">{org.name}</p>
+                <p className="text-muted-foreground mt-1 text-xs">
                   {ROLE_LABELS[org.roleKey ?? ""] ?? "Member"}
                 </p>
               </div>
-              {isActive && (
-                <Check size={14} className="shrink-0 text-primary" />
-              )}
+              {isActive && <Check size={14} className="text-primary shrink-0" />}
             </DropdownMenuItem>
           );
         })}

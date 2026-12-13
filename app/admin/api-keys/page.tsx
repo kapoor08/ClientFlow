@@ -1,3 +1,4 @@
+import { paginationForPage } from "@/schemas/pagination";
 import { adminApiKeysSearchParamsCache } from "@/schemas/admin/api-keys";
 import { listAdminApiKeys } from "@/server/admin/api-keys";
 import AdminApiKeysPage from "./index";
@@ -7,8 +8,13 @@ export default async function Page({
 }: {
   searchParams: Promise<Record<string, string | string[]>>;
 }) {
-  const { q, page, pageSize, status } =
-    adminApiKeysSearchParamsCache.parse(await searchParams);
+  const {
+    q,
+    page: requestedPage,
+    pageSize: requestedPageSize,
+    status,
+  } = adminApiKeysSearchParamsCache.parse(await searchParams);
+  const { page, pageSize } = paginationForPage(requestedPage, requestedPageSize);
 
   const result = await listAdminApiKeys({
     query: q || undefined,

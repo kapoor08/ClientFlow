@@ -1,5 +1,7 @@
 "use client";
 
+import { workspaceFetch } from "@/core/infrastructure/workspace-fetch";
+
 import { useEffect, useState, useTransition } from "react";
 import { AlertTriangle, Loader2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -47,7 +49,7 @@ export function DeleteAccountSection() {
   async function refresh() {
     setLoading(true);
     try {
-      const res = await fetch("/api/settings/account-deletion");
+      const res = await workspaceFetch("/api/settings/account-deletion");
       if (!res.ok) throw new Error();
       setData((await res.json()) as StatusResponse);
     } catch {
@@ -61,7 +63,7 @@ export function DeleteAccountSection() {
     if (confirmText !== "DELETE") return;
     startTransition(async () => {
       try {
-        const res = await fetch("/api/settings/account-deletion", {
+        const res = await workspaceFetch("/api/settings/account-deletion", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ confirm: "DELETE" }),
@@ -85,7 +87,7 @@ export function DeleteAccountSection() {
   function handleCancel() {
     startTransition(async () => {
       try {
-        const res = await fetch("/api/settings/account-deletion", {
+        const res = await workspaceFetch("/api/settings/account-deletion", {
           method: "DELETE",
         });
         if (!res.ok) throw new Error();
@@ -116,8 +118,10 @@ export function DeleteAccountSection() {
           <div>
             <h3 className="text-foreground text-sm font-semibold">Delete my account</h3>
             <p className="text-muted-foreground mt-1 text-xs">
-              Permanently removes your personal data after a 30-day grace period. You can cancel any
-              time before the period ends.
+              Erases your profile and sign-in credentials after 30 days and ends all workspace
+              memberships. Shared business records, uploads and provider history may be retained.
+              Workspaces without an eligible owner are suspended. You can cancel before the
+              deadline.
             </p>
           </div>
 
@@ -149,8 +153,11 @@ export function DeleteAccountSection() {
             <AlertDialogTitle>Delete your account?</AlertDialogTitle>
             <AlertDialogDescription>
               Your account will be scheduled for deletion in 30 days. During that window you can
-              sign in and cancel. After 30 days your personal data is anonymized and cannot be
-              restored. Type <span className="text-foreground font-mono">DELETE</span> to confirm.
+              sign in and cancel. After 30 days your profile and credentials are erased and all
+              memberships are suspended. Shared records and uploads are retained; this does not
+              cancel workspace subscriptions or erase provider copies. Transfer ownership and
+              resolve billing first. Type <span className="text-foreground font-mono">DELETE</span>{" "}
+              to confirm.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <Input

@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { SubscribeButton } from "@/components/status/SubscribeButton";
+import { emergencyStatusUrl } from "@/config/emergency-status";
 
 /**
  * Status page layout.
@@ -18,6 +19,10 @@ export const metadata: Metadata = {
 };
 
 export default function StatusLayout({ children }: { children: ReactNode }) {
+  const independentUrl = emergencyStatusUrl(process.env.NEXT_PUBLIC_EMERGENCY_STATUS_URL, [
+    process.env.NEXT_PUBLIC_APP_URL || "https://client-flow.in",
+    process.env.NEXT_PUBLIC_STATUS_URL || "https://status.client-flow.in",
+  ]);
   return (
     <div className="bg-background text-foreground min-h-screen">
       <header className="border-border border-b">
@@ -45,10 +50,18 @@ export default function StatusLayout({ children }: { children: ReactNode }) {
       <main className="mx-auto max-w-4xl px-6 py-10">{children}</main>
       <footer className="border-border mt-20 border-t">
         <div className="text-muted-foreground mx-auto max-w-4xl px-6 py-6 text-xs">
-          {/* Honest-tradeoff note (see plan §H). Probes run from our own
-              infrastructure, so a regional Vercel issue may not show here. */}
-          Probes run from our application infrastructure. If you can&apos;t reach this page, the
-          platform is likely fully unavailable - escalate via your account&apos;s support channel.
+          This status page shares the application and database infrastructure. Its availability
+          alone does not establish service health.
+          {independentUrl && (
+            <>
+              {" "}
+              Bookmark{" "}
+              <a className="underline" href={independentUrl} rel="noreferrer">
+                independent emergency updates
+              </a>{" "}
+              for application or database outages.
+            </>
+          )}
         </div>
       </footer>
     </div>

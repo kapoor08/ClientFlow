@@ -14,15 +14,16 @@ export interface ElectronAPI {
   /** Marker so the web app can branch its UI when running inside Electron. */
   isDesktop: true;
 
-  /** Opens a URL in the system's default browser (not in Electron). */
-  openExternal: (url: string) => Promise<void>;
+  /** Requests a confirmed HTTP(S) browser handoff. Cancellation is a no-op;
+   * custom schemes (including mailto) and untrusted IPC senders are rejected. */
+  openExternal: (url: string) => Promise<boolean>;
 
   /**
    * Kicks off the desktop sign-in flow: opens /desktop/login in the user's
    * system browser so Google OAuth runs in a non-embedded user agent. The
-   * returned promise resolves once Electron has handed the URL to the OS;
+   * returned promise resolves after confirmation/handoff or cancellation;
    * the actual sign-in completes asynchronously and returns via the
    * clientflow:// deep link.
    */
-  startDesktopLogin: () => Promise<void>;
+  startDesktopLogin: () => Promise<boolean>;
 }

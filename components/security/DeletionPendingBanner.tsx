@@ -1,5 +1,7 @@
 "use client";
 
+import { workspaceFetch } from "@/core/infrastructure/workspace-fetch";
+
 import { useEffect, useState, useTransition } from "react";
 import { AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
@@ -20,7 +22,7 @@ export function DeletionPendingBanner() {
   const [pending, startTransition] = useTransition();
 
   useEffect(() => {
-    fetch("/api/settings/account-deletion")
+    workspaceFetch("/api/settings/account-deletion")
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => setStatus(data?.status ?? null))
       .catch(() => {});
@@ -31,7 +33,7 @@ export function DeletionPendingBanner() {
   function handleCancel() {
     startTransition(async () => {
       try {
-        const res = await fetch("/api/settings/account-deletion", {
+        const res = await workspaceFetch("/api/settings/account-deletion", {
           method: "DELETE",
         });
         if (!res.ok) throw new Error();

@@ -1,15 +1,22 @@
-import { and, asc, eq, ne } from "drizzle-orm";
+import { dbForTenant } from "@/server/db/tenant-db";
+import { reportDiagnostic } from "@/server/observability/diagnostics";
+import { DomainError } from "@/server/domain-errors";
+import { and, asc, eq, ne, isNull } from "drizzle-orm";
+import {
+  getWorkspaceScope,
+  validateWorkspaceId,
+  workspaceConflict,
+} from "@/server/auth/workspace-scope";
+import { cache } from "react";
 import { getActiveOrgIdFromCookie } from "@/server/auth/active-org";
 import { user } from "@/db/auth-schema";
-import {
-  organizationMemberships,
-  organizations,
-  organizationSettings,
-  roles,
-} from "@/db/schema";
+import { organizationMemberships, organizations, organizationSettings, roles } from "@/db/schema";
 import type { RolePermissionsConfig, MemberPermissionOverrides } from "@/config/role-permissions";
 import { db } from "@/server/db/client";
 import { writeAuditLog } from "@/server/security/audit";
+import { assertOrganizationSso } from "@/server/security/sso-policy";
+import { ssoConfigSchema } from "@/schemas/sso";
+import { parsePublicHttpsUrl } from "@/server/security/outbound-http";
 
 const ACTIVE_MEMBERSHIP_STATUS = "active";
 const MANAGE_SETTINGS_ROLE_KEYS = new Set(["owner", "admin"]);
@@ -177,9 +184,7 @@ async function getUniqueOrganizationSlug(name: string) {
   return `${baseSlug}-${Date.now().toString(36)}`;
 }
 
-export async function bootstrapWorkspaceForUser(
-  input: BootstrapWorkspaceInput,
-) {
+export async function bootstrapWorkspaceForUser(input: BootstrapWorkspaceInput) {
   const existingMembership = await db
     .select({
       id: organizationMemberships.id,
@@ -226,11 +231,12 @@ export async function bootstrapWorkspaceForUser(
   });
 }
 
-export async function getOrganizationSettingsContextForUser(
+async function loadOrganizationSettingsContextForUser(
   userId: string,
+  organizationId?: string,
 ): Promise<OrganizationSettingsContext | null> {
   const [activeOrgId, rows] = await Promise.all([
-    getActiveOrgIdFromCookie(),
+    organizationId !== undefined ? Promise.resolve(organizationId) : getActiveOrgIdFromCookie(),
     db
       .select({
         organizationId: organizations.id,
@@ -250,20 +256,17 @@ export async function getOrganizationSettingsContextForUser(
         roleKey: roles.key,
       })
       .from(organizationMemberships)
-      .innerJoin(
-        organizations,
-        eq(organizationMemberships.organizationId, organizations.id),
-      )
-      .leftJoin(
-        organizationSettings,
-        eq(organizationSettings.organizationId, organizations.id),
-      )
+      .innerJoin(organizations, eq(organizationMemberships.organizationId, organizations.id))
+      .leftJoin(organizationSettings, eq(organizationSettings.organizationId, organizations.id))
       .leftJoin(roles, eq(organizationMemberships.roleId, roles.id))
       .where(
         and(
           eq(organizationMemberships.userId, userId),
           eq(organizationMemberships.status, ACTIVE_MEMBERSHIP_STATUS),
           eq(organizations.isActive, true),
+          eq(organizations.status, "active"),
+          isNull(organizations.deletedAt),
+          organizationId !== undefined ? eq(organizations.id, organizationId) : undefined,
         ),
       )
       .orderBy(asc(organizationMemberships.createdAt)),
@@ -271,8 +274,9 @@ export async function getOrganizationSettingsContextForUser(
 
   // Prefer the cookie-selected org; fall back to oldest membership
   const row =
-    (activeOrgId ? rows.find((r) => r.organizationId === activeOrgId) : null) ??
-    rows[0];
+    organizationId !== undefined
+      ? rows.find((r) => r.organizationId === organizationId)
+      : ((activeOrgId ? rows.find((r) => r.organizationId === activeOrgId) : null) ?? rows[0]);
 
   if (!row) {
     return null;
@@ -295,9 +299,84 @@ export async function getOrganizationSettingsContextForUser(
     roleKey,
     canManageSettings: roleKey ? MANAGE_SETTINGS_ROLE_KEYS.has(roleKey) : false,
     rolePermissionsConfig: (row.rolePermissionsConfig as RolePermissionsConfig | null) ?? null,
-    memberPermissionOverrides: (row.memberPermissionOverrides as MemberPermissionOverrides | null) ?? null,
+    memberPermissionOverrides:
+      (row.memberPermissionOverrides as MemberPermissionOverrides | null) ?? null,
     onboardingCompletedAt: row.onboardingCompletedAt ?? null,
   };
+}
+
+// React memoization is scoped to a server render, never shared across users or requests.
+const getCachedOrganizationSettingsContext = cache(loadOrganizationSettingsContextForUser);
+
+/** Shared tenant-access boundary used by workspace reads, mutations and server actions. */
+export async function getOrganizationSettingsContextForUser(
+  userId: string,
+  options: { revalidate?: boolean } = {},
+) {
+  const scope = getWorkspaceScope();
+  let context: OrganizationSettingsContext | null;
+  if (scope) {
+    if (scope.userId && scope.userId !== userId)
+      throw DomainError.forbidden("Workspace actor mismatch.");
+    scope.userId = userId;
+    if (options.revalidate && scope.organization) {
+      const previous = await scope.organization;
+      if (previous)
+        scope.organization = loadOrganizationSettingsContextForUser(
+          userId,
+          previous.organizationId,
+        ).then((fresh) => {
+          if (!fresh) throw DomainError.forbidden("Workspace access is unavailable.");
+          return fresh;
+        });
+    }
+    if (!scope.organization)
+      scope.organization = (async () => {
+        const expected =
+          scope.expectedOrganizationId === null
+            ? null
+            : validateWorkspaceId(scope.expectedOrganizationId);
+        if (scope.required && expected === null)
+          throw workspaceConflict("WORKSPACE_CONTEXT_REQUIRED");
+        if (scope.kind === "request" && expected !== null) {
+          const active = await getActiveOrgIdFromCookie();
+          if (active && active !== expected && active.length <= 256 && !/[\s,]/.test(active)) {
+            // SSR may recover an invalid/revoked cookie by selecting a valid membership.
+            // A valid changed selection rejects stale forms; an invalid selector has no authority.
+            const selected = await loadOrganizationSettingsContextForUser(userId, active);
+            if (selected) throw workspaceConflict();
+          }
+        }
+        const selected = await loadOrganizationSettingsContextForUser(
+          userId,
+          expected ?? undefined,
+        );
+        if (expected !== null && !selected)
+          throw DomainError.forbidden("Workspace access is unavailable.");
+        return selected;
+      })();
+    context = await scope.organization;
+  } else
+    context = options.revalidate
+      ? await loadOrganizationSettingsContextForUser(userId)
+      : await getCachedOrganizationSettingsContext(userId);
+  if (context?.ssoConfig?.enabled === true) {
+    if (scope?.kind === "actor") {
+      assertOrganizationSso(context, userId, scope.session ?? null);
+      return context;
+    }
+    const { getServerSession } = await import("@/server/auth/session");
+    assertOrganizationSso(context, userId, await getServerSession({ action: "authentication" }));
+  }
+  return context;
+}
+
+/** Authentication/enrollment only: never use this helper for workspace data operations. */
+export async function getOrganizationContextForSsoEnrollment(userId: string) {
+  const { getServerSession } = await import("@/server/auth/session");
+  const current = await getServerSession({ action: "authentication", disableCookieCache: true });
+  if (current?.user.id !== userId) throw DomainError.forbidden("Unauthorized SSO enrollment.");
+  return loadOrganizationSettingsContextForUser(userId);
 }
 
 export type UserOrgOption = {
@@ -342,14 +421,8 @@ export async function getEmailVerificationPolicyForUserId(userId: string) {
       requireEmailVerification: organizationSettings.requireEmailVerification,
     })
     .from(organizationMemberships)
-    .innerJoin(
-      organizations,
-      eq(organizationMemberships.organizationId, organizations.id),
-    )
-    .leftJoin(
-      organizationSettings,
-      eq(organizationSettings.organizationId, organizations.id),
-    )
+    .innerJoin(organizations, eq(organizationMemberships.organizationId, organizations.id))
+    .leftJoin(organizationSettings, eq(organizationSettings.organizationId, organizations.id))
     .where(
       and(
         eq(organizationMemberships.userId, userId),
@@ -396,14 +469,8 @@ export async function getEmailVerificationPolicyForEmail(
       requireEmailVerification: organizationSettings.requireEmailVerification,
     })
     .from(organizationMemberships)
-    .innerJoin(
-      organizations,
-      eq(organizationMemberships.organizationId, organizations.id),
-    )
-    .leftJoin(
-      organizationSettings,
-      eq(organizationSettings.organizationId, organizations.id),
-    )
+    .innerJoin(organizations, eq(organizationMemberships.organizationId, organizations.id))
+    .leftJoin(organizationSettings, eq(organizationSettings.organizationId, organizations.id))
     .where(
       and(
         eq(organizationMemberships.userId, firstRow.userId),
@@ -418,9 +485,7 @@ export async function getEmailVerificationPolicyForEmail(
     createdAt: firstRow.createdAt,
     updatedAt: firstRow.updatedAt,
     emailVerified: firstRow.emailVerified,
-    requireEmailVerification: memberships.some(
-      (membership) => membership.requireEmailVerification,
-    ),
+    requireEmailVerification: memberships.some((membership) => membership.requireEmailVerification),
   };
 }
 
@@ -431,50 +496,48 @@ export async function updateOrganizationSettingsForUser(
   const context = await getOrganizationSettingsContextForUser(userId);
 
   if (!context) {
-    throw new Error("No active organization was found for this account.");
+    throw DomainError.forbidden("No active organization was found for this account.");
   }
 
   if (!context.canManageSettings) {
-    throw new Error("Only organization admins can update these settings.");
+    throw DomainError.forbidden("Only organization admins can update these settings.");
   }
 
   const name = input.name.trim();
   const slug = slugify(input.slug || input.name);
 
   if (!name) {
-    throw new Error("Organization name is required.");
+    throw DomainError.validation("Organization name is required.");
   }
 
   if (!slug) {
-    throw new Error("Enter a valid organization slug.");
+    throw DomainError.validation("Enter a valid organization slug.");
   }
 
-  const conflictingOrganization = await db
+  const conflictingOrganization = await dbForTenant(context.organizationId)
     .select({
       id: organizations.id,
     })
     .from(organizations)
-    .where(
-      and(
-        eq(organizations.slug, slug),
-        ne(organizations.id, context.organizationId),
-      ),
-    )
+    .where(and(eq(organizations.slug, slug), ne(organizations.id, context.organizationId)))
     .limit(1);
 
   if (conflictingOrganization[0]) {
-    throw new Error("That organization slug is already in use.");
+    throw DomainError.conflict("That organization slug is already in use.");
   }
 
-  await db.update(organizations).set({
-    name,
-    slug,
-    timezone: input.timezone.trim() || null,
-    currencyCode: input.currencyCode.trim().toUpperCase() || null,
-    updatedAt: new Date(),
-  }).where(eq(organizations.id, context.organizationId));
+  await dbForTenant(context.organizationId)
+    .update(organizations)
+    .set({
+      name,
+      slug,
+      timezone: input.timezone.trim() || null,
+      currencyCode: input.currencyCode.trim().toUpperCase() || null,
+      updatedAt: new Date(),
+    })
+    .where(eq(organizations.id, context.organizationId));
 
-  await db
+  await dbForTenant(context.organizationId)
     .insert(organizationSettings)
     .values({
       id: createId(),
@@ -497,7 +560,9 @@ export async function updateOrganizationSettingsForUser(
     entityType: "organization",
     entityId: context.organizationId,
     metadata: { name: input.name.trim() },
-  }).catch(console.error);
+  }).catch((error: unknown) =>
+    reportDiagnostic("error", "application.server.organization.settings", error),
+  );
 }
 
 export async function updateOrganizationBrandingForUser(
@@ -505,10 +570,10 @@ export async function updateOrganizationBrandingForUser(
   input: { logoUrl?: string | null; brandColor?: string | null },
 ): Promise<{ logoUrl: string | null; brandColor: string | null }> {
   const context = await getOrganizationSettingsContextForUser(userId);
-  if (!context) throw new Error("No active organization found.");
-  if (!context.canManageSettings) throw new Error("Only admins can update branding.");
+  if (!context) throw DomainError.forbidden("No active organization found.");
+  if (!context.canManageSettings) throw DomainError.forbidden("Only admins can update branding.");
 
-  const [saved] = await db
+  const [saved] = await dbForTenant(context.organizationId)
     .insert(organizationSettings)
     .values({
       id: createId(),
@@ -536,7 +601,9 @@ export async function updateOrganizationBrandingForUser(
     action: "organization.branding_updated",
     entityType: "organization",
     entityId: context.organizationId,
-  }).catch(console.error);
+  }).catch((error: unknown) =>
+    reportDiagnostic("error", "application.server.organization.settings", error),
+  );
 
   return {
     logoUrl: saved?.logoUrl ?? null,
@@ -549,20 +616,23 @@ export async function updateSsoConfigForUser(
   ssoConfig: Record<string, unknown> | null,
 ) {
   const context = await getOrganizationSettingsContextForUser(userId);
-  if (!context) throw new Error("No active organization found.");
-  if (!context.canManageSettings) throw new Error("Only admins can update SSO settings.");
+  if (!context) throw DomainError.forbidden("No active organization found.");
+  if (!context.canManageSettings)
+    throw DomainError.forbidden("Only admins can update SSO settings.");
+  const validatedConfig = ssoConfigSchema.nullable().parse(ssoConfig);
+  if (validatedConfig?.discoveryUrl) parsePublicHttpsUrl(validatedConfig.discoveryUrl);
 
-  await db
+  await dbForTenant(context.organizationId)
     .insert(organizationSettings)
     .values({
       id: createId(),
       organizationId: context.organizationId,
       requireEmailVerification: context.requireEmailVerification,
-      ssoConfig,
+      ssoConfig: validatedConfig,
     })
     .onConflictDoUpdate({
       target: organizationSettings.organizationId,
-      set: { ssoConfig, updatedAt: new Date() },
+      set: { ssoConfig: validatedConfig, updatedAt: new Date() },
     });
 
   writeAuditLog({
@@ -571,7 +641,9 @@ export async function updateSsoConfigForUser(
     action: "organization.sso_updated",
     entityType: "organization",
     entityId: context.organizationId,
-  }).catch(console.error);
+  }).catch((error: unknown) =>
+    reportDiagnostic("error", "application.server.organization.settings", error),
+  );
 }
 
 export async function updateSecurityPoliciesForUser(
@@ -579,10 +651,11 @@ export async function updateSecurityPoliciesForUser(
   input: { sessionTimeoutHours?: number | null; ipAllowlist?: string[] | null },
 ) {
   const context = await getOrganizationSettingsContextForUser(userId);
-  if (!context) throw new Error("No active organization found.");
-  if (!context.canManageSettings) throw new Error("Only admins can update security policies.");
+  if (!context) throw DomainError.forbidden("No active organization found.");
+  if (!context.canManageSettings)
+    throw DomainError.forbidden("Only admins can update security policies.");
 
-  await db
+  await dbForTenant(context.organizationId)
     .insert(organizationSettings)
     .values({
       id: createId(),
@@ -594,7 +667,9 @@ export async function updateSecurityPoliciesForUser(
     .onConflictDoUpdate({
       target: organizationSettings.organizationId,
       set: {
-        ...(input.sessionTimeoutHours !== undefined ? { sessionTimeoutHours: input.sessionTimeoutHours } : {}),
+        ...(input.sessionTimeoutHours !== undefined
+          ? { sessionTimeoutHours: input.sessionTimeoutHours }
+          : {}),
         ...(input.ipAllowlist !== undefined ? { ipAllowlist: input.ipAllowlist } : {}),
         updatedAt: new Date(),
       },
@@ -606,7 +681,9 @@ export async function updateSecurityPoliciesForUser(
     action: "organization.security_updated",
     entityType: "organization",
     entityId: context.organizationId,
-  }).catch(console.error);
+  }).catch((error: unknown) =>
+    reportDiagnostic("error", "application.server.organization.settings", error),
+  );
 }
 
 export async function completeOnboardingForUser(userId: string): Promise<void> {
@@ -614,7 +691,7 @@ export async function completeOnboardingForUser(userId: string): Promise<void> {
   if (!context) return;
   if (context.onboardingCompletedAt) return; // already done
 
-  await db
+  await dbForTenant(context.organizationId)
     .insert(organizationSettings)
     .values({
       id: createId(),

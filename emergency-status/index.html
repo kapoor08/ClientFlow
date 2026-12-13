@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="description" content="Independent emergency communication for ClientFlow." />
+    <title>ClientFlow emergency updates</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 2rem 1rem;
+        background: #f8fafc;
+        color: #0f172a;
+        font:
+          1rem/1.7 system-ui,
+          sans-serif;
+      }
+      main {
+        max-width: 44rem;
+        margin: auto;
+      }
+      section {
+        background: white;
+        border: 1px solid #64748b;
+        border-radius: 0.5rem;
+        padding: 1.25rem;
+        margin: 1.5rem 0;
+      }
+      h1 {
+        line-height: 1.2;
+        font-size: 2rem;
+      }
+      h2 {
+        font-size: 1.25rem;
+      }
+      a {
+        color: #1e40af;
+      }
+      :focus-visible {
+        outline: 3px solid #1e40af;
+        outline-offset: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <main data-clientflow-emergency="1">
+      <h1>ClientFlow emergency updates</h1>
+      <p>
+        This page is intended to be hosted separately from the application and its database.
+        Bookmark its independent address.
+      </p>
+      <section aria-labelledby="current-status">
+        <h2 id="current-status">Service status: not verified</h2>
+        <p>
+          This page does not confirm that ClientFlow is healthy. An unavailable or stale application
+          status page cannot establish service health.
+        </p>
+      </section>
+      <section aria-labelledby="operator-updates">
+        <h2 id="operator-updates">Operator updates</h2>
+        <p>
+          No operator update has been published in this template. During an incident, replace this
+          paragraph with a dated UTC update, affected services, current action and the next update
+          time.
+        </p>
+      </section>
+      <p>
+        Independent operators update this static page. It has no application API, database, login,
+        analytics, email subscription or JavaScript dependency.
+      </p>
+    </main>
+  </body>
+</html>

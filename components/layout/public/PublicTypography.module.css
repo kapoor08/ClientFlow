@@ -1,0 +1,32 @@
+.publicPages {
+  /* Geist is already self-hosted by the root layout through next/font/local. */
+  --cf-font-body: var(--font-geist-sans), "Segoe UI", sans-serif;
+  --cf-font-display: var(--font-geist-sans), "Segoe UI", sans-serif;
+  --cf-font-mono: var(--font-geist-mono), monospace;
+  font-family: var(--cf-font-body);
+  font-size: 16px;
+  line-height: 1.6;
+}
+
+.publicPages :where(h1, h2, h3, h4, h5, h6) {
+  font-family: var(--cf-font-display);
+}
+
+.editorial :where(h1, h2, h3, h4, h5, h6) {
+  font-weight: 600;
+  text-wrap: balance;
+}
+
+.editorial :where(h1) {
+  line-height: 1.15;
+  letter-spacing: -0.035em;
+}
+
+.editorial :where(h2, h3) {
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+}
+
+.editorial :where(p, li) {
+  line-height: 1.7;
+}

@@ -1,5 +1,10 @@
 import { Document, Page, Text, View, StyleSheet, Image } from "@react-pdf/renderer";
 import type { InvoicePDFData } from "@/server/invoices";
+import {
+  invoiceDisplayLineCents,
+  formatInvoiceDueDate,
+  invoiceTaxPresentation,
+} from "@/utils/invoices";
 
 type AppLogoSrc = { data: Buffer; format: "png" } | string;
 
@@ -198,12 +203,19 @@ export function InvoicePDFDocument({
 }) {
   const { invoice, orgName, currencyCode } = data;
   const lineItems = invoice.lineItems ?? [];
-  const subtotalCents = lineItems.reduce((sum, li) => sum + li.quantity * li.unitPriceCents, 0);
-  const taxCents = 0;
-  const totalCents = subtotalCents + taxCents;
+  // Keep legacy out-of-contract rows readable; new writes always use exact line rounding.
+  const amounts = lineItems.map(invoiceDisplayLineCents);
+  const subtotalCents =
+    invoice.subtotalCents ??
+    (lineItems.length ? amounts.reduce((sum, amount) => sum + amount, 0) : null);
+  const tax = invoiceTaxPresentation(invoice);
+  const totalCents = invoice.amountDueCents ?? subtotalCents ?? 0;
 
   return (
-    <Document title={`Invoice ${invoice.number ?? invoice.id.slice(0, 8)}`} author={orgName}>
+    <Document
+      title={`Invoice ${invoice.number ?? invoice.id.slice(0, 8)}`}
+      author={tax.sellerName ?? orgName}
+    >
       <Page size="A4" style={s.page}>
         {/* ── Brand bar (ClientFlow application logo) ─────────────────────── */}
         <View style={s.brandRow}>
@@ -234,7 +246,7 @@ export function InvoicePDFDocument({
             {invoice.dueAt && (
               <View style={s.metaRow}>
                 <Text style={s.metaLabel}>Due Date</Text>
-                <Text style={s.metaValue}>{formatDate(invoice.dueAt)}</Text>
+                <Text style={s.metaValue}>{formatInvoiceDueDate(invoice.dueAt, true)}</Text>
               </View>
             )}
             <View style={s.metaRow}>
@@ -248,7 +260,11 @@ export function InvoicePDFDocument({
         <View style={s.billBox}>
           <View style={s.billBlock}>
             <Text style={s.billHeader}>Bill From</Text>
-            <Text style={s.billName}>{orgName}</Text>
+            <Text style={s.billName}>{tax.sellerName ?? orgName}</Text>
+            {tax.sellerGstin && <Text style={s.billLine}>Seller GSTIN: {tax.sellerGstin}</Text>}
+            {tax.sellerStateCode && (
+              <Text style={s.billLine}>Seller state: {tax.sellerStateCode}</Text>
+            )}
           </View>
           <View style={s.billBlock}>
             <Text style={s.billHeader}>Bill To</Text>
@@ -262,11 +278,19 @@ export function InvoicePDFDocument({
             {!invoice.clientName && !invoice.clientContactEmail && (
               <Text style={[s.billLine, { color: C.muted }]}>-</Text>
             )}
+            {tax.buyerGstin && <Text style={s.billLine}>Buyer GSTIN: {tax.buyerGstin}</Text>}
+            {tax.recordedGstin && (
+              <Text style={s.billLine}>GSTIN at invoice: {tax.recordedGstin}</Text>
+            )}
+            {tax.buyerStateCode && (
+              <Text style={s.billLine}>Supply state: {tax.buyerStateCode}</Text>
+            )}
           </View>
         </View>
 
         {/* ── Invoice subject/title ───────────────────────────────────────── */}
         {invoice.title && <Text style={s.invoiceSubject}>{invoice.title}</Text>}
+        {tax.hsnSacCode && <Text style={s.billLine}>HSN/SAC: {tax.hsnSacCode}</Text>}
 
         {/* ── Line items table ────────────────────────────────────────────── */}
         <View style={s.tableHeader}>
@@ -287,9 +311,7 @@ export function InvoicePDFDocument({
               <Text style={[s.tdMuted, s.colRate]}>
                 {formatCents(li.unitPriceCents, currencyCode)}
               </Text>
-              <Text style={[s.tdAmount, s.colAmount]}>
-                {formatCents(li.quantity * li.unitPriceCents, currencyCode)}
-              </Text>
+              <Text style={[s.tdAmount, s.colAmount]}>{formatCents(amounts[i], currencyCode)}</Text>
             </View>
           ))
         )}
@@ -299,12 +321,17 @@ export function InvoicePDFDocument({
           <View style={s.totalsInner}>
             <View style={s.totalRow}>
               <Text style={s.totalLabel}>Subtotal</Text>
-              <Text style={s.totalValue}>{formatCents(subtotalCents, currencyCode)}</Text>
+              <Text style={s.totalValue}>
+                {subtotalCents === null ? "Unavailable" : formatCents(subtotalCents, currencyCode)}
+              </Text>
             </View>
-            <View style={s.totalRow}>
-              <Text style={s.totalLabel}>Tax (0%)</Text>
-              <Text style={s.totalValue}>{formatCents(taxCents, currencyCode)}</Text>
-            </View>
+            {tax.rows.map((row) => (
+              <View key={row.label} style={s.totalRow}>
+                <Text style={s.totalLabel}>{row.label}</Text>
+                <Text style={s.totalValue}>{formatCents(row.amount, currencyCode)}</Text>
+              </View>
+            ))}
+            {tax.note && <Text style={s.billLine}>{tax.note}</Text>}
             <View style={s.grandTotalBar}>
               <Text style={s.grandTotalLabel}>Total Due</Text>
               <Text style={s.grandTotalValue}>{formatCents(totalCents, currencyCode)}</Text>
@@ -343,7 +370,7 @@ export function InvoicePDFDocument({
         {/* ── Footer ──────────────────────────────────────────────────────── */}
         <View style={s.footer} fixed>
           <Text style={s.footerText}>
-            {`Thank you for choosing ${orgName}. Questions? Contact us and we will be happy to help.`}
+            {`Thank you for choosing ${tax.sellerName ?? orgName}. Questions? Contact us and we will be happy to help.`}
           </Text>
           <Text
             style={s.pageNumber}

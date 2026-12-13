@@ -1,5 +1,7 @@
 "use client";
 
+import { workspaceFetch } from "@/core/infrastructure/workspace-fetch";
+
 import { useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { TurnstileWidget } from "@/components/security/TurnstileWidget";
@@ -29,7 +31,7 @@ export function SubscribeForm({ compact = false }: { compact?: boolean } = {}) {
 
     startTransition(async () => {
       try {
-        const res = await fetch("/api/subscribe", {
+        const res = await workspaceFetch("/api/subscribe", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ email, turnstileToken }),

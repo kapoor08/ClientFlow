@@ -2,18 +2,14 @@
 
 import Link from "next/link";
 import Image from "next/image";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { LogOut, ChevronLeft, ChevronRight } from "lucide-react";
-import { authClient } from "@/utils/auth-client";
+import { signOutUser } from "@/core/auth/repository";
+import { toast } from "sonner";
 import { getUserInitials } from "@/core/auth";
 import { cn } from "@/utils/cn";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { ADMIN_NAV_ITEMS } from "@/constants/admin/navigation";
 
 type Props = {
@@ -23,27 +19,29 @@ type Props = {
 
 export function AdminShell({ user, children }: Props) {
   const pathname = usePathname();
-  const router = useRouter();
   const [collapsed, setCollapsed] = useState(false);
 
   async function handleSignOut() {
-    await authClient.signOut();
-    router.push("/auth/sign-in");
+    try {
+      await signOutUser();
+    } catch {
+      toast.error("Unable to sign out. Please try again.");
+    }
   }
 
   return (
-    <div className="flex min-h-screen bg-background">
+    <div className="bg-background flex min-h-screen">
       {/* Sidebar */}
       <aside
         className={cn(
-          "sticky top-0 flex h-screen flex-col border-r border-sidebar-border bg-sidebar transition-all",
+          "border-sidebar-border bg-sidebar sticky top-0 flex h-screen flex-col border-r transition-all",
           collapsed ? "w-16" : "w-60",
         )}
       >
         {/* Logo */}
         <div
           className={cn(
-            "flex h-16 items-center justify-center border-b border-sidebar-border",
+            "border-sidebar-border flex h-16 items-center justify-center border-b",
             !collapsed && "px-2",
           )}
         >
@@ -71,11 +69,9 @@ export function AdminShell({ user, children }: Props) {
 
         {/* Nav */}
         <TooltipProvider delayDuration={200}>
-          <nav className="flex-1 overflow-y-auto p-3 space-y-0.5">
+          <nav className="flex-1 space-y-0.5 overflow-y-auto p-3">
             {ADMIN_NAV_ITEMS.map(({ label, href, icon: Icon, exact }) => {
-              const active = exact
-                ? pathname === href
-                : pathname.startsWith(href);
+              const active = exact ? pathname === href : pathname.startsWith(href);
               const link = (
                 <Link
                   href={href}
@@ -107,27 +103,27 @@ export function AdminShell({ user, children }: Props) {
         {/* Collapse toggle */}
         <button
           onClick={() => setCollapsed(!collapsed)}
-          className="flex h-10 items-center justify-center border-t border-sidebar-border text-muted-foreground hover:bg-sidebar-accent/50 cursor-pointer"
+          className="border-sidebar-border text-muted-foreground hover:bg-sidebar-accent/50 flex h-10 cursor-pointer items-center justify-center border-t"
         >
           {collapsed ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
         </button>
       </aside>
 
       {/* Main */}
-      <div className="flex flex-1 flex-col min-w-0">
+      <div className="flex min-w-0 flex-1 flex-col">
         {/* Top header */}
-        <header className="sticky top-0 z-40 flex h-16 items-center justify-end border-b border-border bg-card/80 px-6 backdrop-blur-lg">
-          <div className="flex items-center gap-3 rounded-lg px-2 py-1 text-sm font-medium text-foreground">
-            <div className="flex h-7 w-7 items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-foreground">
+        <header className="border-border bg-card/80 sticky top-0 z-40 flex h-16 items-center justify-end border-b px-6 backdrop-blur-lg">
+          <div className="text-foreground flex items-center gap-3 rounded-lg px-2 py-1 text-sm font-medium">
+            <div className="bg-primary text-primary-foreground flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold">
               {getUserInitials(user.name, user.email)}
             </div>
             <div className="hidden text-left sm:block">
               <p className="leading-none">{user.name}</p>
-              <p className="mt-1 text-xs text-muted-foreground">{user.email}</p>
+              <p className="text-muted-foreground mt-1 text-xs">{user.email}</p>
             </div>
             <button
               onClick={() => void handleSignOut()}
-              className="ml-1 flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors cursor-pointer"
+              className="text-muted-foreground hover:bg-secondary hover:text-foreground ml-1 flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs transition-colors"
             >
               <LogOut size={14} />
               Sign out

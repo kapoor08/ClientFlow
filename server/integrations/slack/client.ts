@@ -1,4 +1,5 @@
 import "server-only";
+import { safeOutboundRequest } from "@/server/security/outbound-http";
 
 /**
  * Thin wrapper over the handful of Slack Web API calls we use. Anything more
@@ -80,7 +81,7 @@ export async function postToIncomingWebhook(input: {
   webhookUrl: string;
   payload: Record<string, unknown>;
 }): Promise<{ ok: boolean; status: number; body: string }> {
-  const res = await fetch(input.webhookUrl, {
+  const res = await safeOutboundRequest(input.webhookUrl, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input.payload),

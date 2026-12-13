@@ -1,29 +1,16 @@
 import "server-only";
-
-import { eq } from "drizzle-orm";
-import { db } from "@/server/db/client";
-import { clients, projects, tasks, taskBoardColumns } from "@/db/schema";
-import { writeAuditLog } from "@/server/security/audit";
-import { dispatchWebhookEvent } from "@/server/webhooks/dispatch";
-import { ApiError } from "@/server/api/helpers";
+import { commandDate } from "@/schemas/creation-commands";
+import { issueCommandActor } from "@/server/commands/actor";
 import {
-  enforceClientCap,
-  enforceProjectCap,
-  enforceTaskCreationLimit,
-} from "@/server/subscription/plan-enforcement";
-
-/**
- * Mutating helpers for the public `/api/v1` surface. Unlike the
- * `*ForUser` helpers in `server/{clients,projects,tasks}.ts`, these accept
- * an organizationId directly (the v1 caller is an API key, not a user) and
- * record audit-log + webhook side effects with `actorUserId: null`.
- *
- * Plan-limit enforcement IS applied here. PlanLimitError carries structured
- * meta ({featureKey, limit, current, upgradeUrl}) and apiErrorResponse maps
- * it to a 402 with that payload, which is actionable for integrations.
- */
-
-// ─── Clients ──────────────────────────────────────────────────────────────────
+  createClientCommand,
+  createProjectCommand,
+  createTaskCommand,
+  type CommandCommit,
+} from "@/server/commands/create";
+import { ApiError } from "@/server/api/helpers";
+import { DomainError } from "@/server/domain-errors";
+import { TaskReferenceError } from "@/server/tasks/errors";
+import type { IdempotencyExecution } from "@/server/api/v1-with-idempotency";
 
 export type CreateClientV1Input = {
   name: string;
@@ -34,46 +21,6 @@ export type CreateClientV1Input = {
   status?: "active" | "inactive" | "archived";
   notes?: string | null;
 };
-
-export async function createClientV1(organizationId: string, input: CreateClientV1Input) {
-  if (!input.name?.trim()) {
-    throw new ApiError("`name` is required.", 422);
-  }
-  await enforceClientCap(organizationId);
-  const status = input.status ?? "active";
-  const clientId = crypto.randomUUID();
-
-  await db.insert(clients).values({
-    id: clientId,
-    organizationId,
-    name: input.name.trim(),
-    company: input.company ?? null,
-    contactName: input.contactName ?? null,
-    contactEmail: input.contactEmail ?? null,
-    contactPhone: input.contactPhone ?? null,
-    status,
-    notes: input.notes ?? null,
-  });
-
-  writeAuditLog({
-    organizationId,
-    actorUserId: null,
-    action: "client.created",
-    entityType: "client",
-    entityId: clientId,
-    metadata: { name: input.name, source: "api_v1" },
-  }).catch(console.error);
-
-  dispatchWebhookEvent(organizationId, "client.created", {
-    clientId,
-    name: input.name,
-    status,
-  }).catch(console.error);
-
-  return { clientId };
-}
-
-// ─── Projects ─────────────────────────────────────────────────────────────────
 
 export type CreateProjectV1Input = {
   name: string;
@@ -87,56 +34,6 @@ export type CreateProjectV1Input = {
   budgetCents?: number | null;
 };
 
-export async function createProjectV1(organizationId: string, input: CreateProjectV1Input) {
-  if (!input.name?.trim()) throw new ApiError("`name` is required.", 422);
-  if (!input.clientId) throw new ApiError("`clientId` is required.", 422);
-
-  await enforceProjectCap(organizationId);
-
-  // Verify the referenced client belongs to this org before inserting -
-  // the FK would raise but with a less helpful message.
-  const [clientRow] = await db
-    .select({ id: clients.id })
-    .from(clients)
-    .where(eq(clients.id, input.clientId))
-    .limit(1);
-  if (!clientRow) throw new ApiError("Client not found.", 404);
-
-  const projectId = crypto.randomUUID();
-  await db.insert(projects).values({
-    id: projectId,
-    organizationId,
-    clientId: input.clientId,
-    name: input.name.trim(),
-    description: input.description ?? null,
-    status: input.status ?? "active",
-    priority: input.priority ?? null,
-    startDate: input.startDate ? new Date(input.startDate) : null,
-    dueDate: input.dueDate ? new Date(input.dueDate) : null,
-    budgetType: input.budgetType ?? null,
-    budgetCents: input.budgetCents ?? null,
-  });
-
-  writeAuditLog({
-    organizationId,
-    actorUserId: null,
-    action: "project.created",
-    entityType: "project",
-    entityId: projectId,
-    metadata: { name: input.name, source: "api_v1" },
-  }).catch(console.error);
-
-  dispatchWebhookEvent(organizationId, "project.created", {
-    projectId,
-    name: input.name,
-    clientId: input.clientId,
-  }).catch(console.error);
-
-  return { projectId };
-}
-
-// ─── Tasks ────────────────────────────────────────────────────────────────────
-
 export type CreateTaskV1Input = {
   title: string;
   projectId: string;
@@ -149,58 +46,88 @@ export type CreateTaskV1Input = {
   tags?: string[];
 };
 
-export async function createTaskV1(organizationId: string, input: CreateTaskV1Input) {
-  if (!input.title?.trim()) throw new ApiError("`title` is required.", 422);
-  if (!input.projectId) throw new ApiError("`projectId` is required.", 422);
-
-  await enforceTaskCreationLimit(organizationId);
-
-  const [projectRow] = await db
-    .select({ id: projects.id })
-    .from(projects)
-    .where(eq(projects.id, input.projectId))
-    .limit(1);
-  if (!projectRow) throw new ApiError("Project not found.", 404);
-
-  // Tasks need a column - default to the org's first column.
-  const [defaultColumn] = await db
-    .select({ id: taskBoardColumns.id })
-    .from(taskBoardColumns)
-    .where(eq(taskBoardColumns.organizationId, organizationId))
-    .orderBy(taskBoardColumns.position)
-    .limit(1);
-
-  const taskId = crypto.randomUUID();
-  await db.insert(tasks).values({
-    id: taskId,
-    organizationId,
-    projectId: input.projectId,
-    columnId: defaultColumn?.id ?? null,
-    title: input.title.trim(),
-    description: input.description ?? null,
-    status: input.status ?? "todo",
-    priority: input.priority ?? null,
-    assigneeUserId: input.assigneeUserId ?? null,
-    dueDate: input.dueDate ? new Date(input.dueDate) : null,
-    estimateMinutes: input.estimateMinutes ?? null,
-    estimateSetAt: input.estimateMinutes != null ? new Date() : null,
-    tags: input.tags ?? [],
-  });
-
-  writeAuditLog({
-    organizationId,
-    actorUserId: null,
-    action: "task.created",
-    entityType: "task",
-    entityId: taskId,
-    metadata: { title: input.title, projectId: input.projectId, source: "api_v1" },
-  }).catch(console.error);
-
-  dispatchWebhookEvent(organizationId, "task.created", {
-    taskId,
-    title: input.title,
-    projectId: input.projectId,
-  }).catch(console.error);
-
-  return { taskId };
+function writer(execution?: IdempotencyExecution): CommandCommit | undefined {
+  if (!execution) return undefined;
+  return async (queries, result) => {
+    // Current v1 creation supports one mutation; never split an atomic command batch.
+    if (queries.length !== 1)
+      throw new Error("This API adapter requires a single-statement command.");
+    await execution.commit(queries[0], { status: 201, body: result });
+  };
+}
+export async function createClientV1(
+  organizationId: string,
+  input: CreateClientV1Input,
+  execution?: IdempotencyExecution,
+) {
+  const actor = issueCommandActor({ kind: "api-key", organizationId }, ["clients:create"]);
+  return createClientCommand(
+    actor,
+    {
+      name: input.name,
+      company: input.company,
+      contactName: input.contactName,
+      contactEmail: input.contactEmail,
+      contactPhone: input.contactPhone,
+      status: input.status,
+      notes: input.notes,
+    },
+    writer(execution),
+  );
+}
+export async function createProjectV1(
+  organizationId: string,
+  input: CreateProjectV1Input,
+  execution?: IdempotencyExecution,
+) {
+  const actor = issueCommandActor({ kind: "api-key", organizationId }, ["projects:create"]);
+  try {
+    return await createProjectCommand(
+      actor,
+      {
+        name: input.name,
+        clientId: input.clientId,
+        description: input.description,
+        status: input.status,
+        priority: input.priority,
+        startDate: commandDate(input.startDate),
+        dueDate: commandDate(input.dueDate),
+        budgetType: input.budgetType,
+        budgetCents: input.budgetCents,
+      },
+      writer(execution),
+    );
+  } catch (error) {
+    if (error instanceof DomainError && error.code === "NOT_FOUND")
+      throw new ApiError("Client not found.", 404);
+    throw error;
+  }
+}
+export async function createTaskV1(
+  organizationId: string,
+  input: CreateTaskV1Input,
+  execution?: IdempotencyExecution,
+) {
+  const actor = issueCommandActor({ kind: "api-key", organizationId }, ["tasks:create"]);
+  try {
+    return await createTaskCommand(
+      actor,
+      {
+        title: input.title,
+        projectId: input.projectId,
+        description: input.description,
+        status: input.status,
+        priority: input.priority,
+        assigneeUserId: input.assigneeUserId,
+        dueDate: commandDate(input.dueDate),
+        estimateMinutes: input.estimateMinutes,
+        tags: input.tags,
+      },
+      writer(execution),
+    );
+  } catch (error) {
+    if (error instanceof TaskReferenceError && error.field === "projectId")
+      throw new ApiError("Project not found.", 404);
+    throw error;
+  }
 }

@@ -1,8 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useSyncExternalStore } from "react";
+import { purgeLegacySearchHistory } from "@/core/search/history";
 import type { ReactNode } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryProvider } from "./QueryProvider";
+import { reloadDocument } from "@/core/infrastructure/document-navigation";
+import {
+  subscribeQueryTransition,
+  queryTransitionSnapshot,
+  queryTransitionServerSnapshot,
+} from "@/core/infrastructure/query-transition";
 import { NuqsAdapter } from "nuqs/adapters/next/app";
 import { Toaster } from "@/components/ui/sonner";
 
@@ -11,25 +18,30 @@ type ClientProvidersProps = {
 };
 
 export default function ClientProviders({ children }: ClientProvidersProps) {
-  const [queryClient] = useState(
-    () =>
-      new QueryClient({
-        defaultOptions: {
-          queries: {
-            retry: 1,
-            refetchOnWindowFocus: false,
-            staleTime: 1000 * 60,
-          },
-        },
-      })
+  useEffect(() => {
+    purgeLegacySearchHistory();
+  }, []);
+  const transition = useSyncExternalStore(
+    subscribeQueryTransition,
+    queryTransitionSnapshot,
+    queryTransitionServerSnapshot,
   );
 
   return (
     <NuqsAdapter>
-      <QueryClientProvider client={queryClient}>
-        {children}
-        <Toaster position="bottom-right" richColors />
-      </QueryClientProvider>
+      {transition.blocked ? (
+        <div>
+          <p role="status">Refreshing your workspace…</p>
+          <button type="button" onClick={reloadDocument}>
+            Reload page
+          </button>
+        </div>
+      ) : (
+        <QueryProvider key={transition.version}>
+          {children}
+          <Toaster position="bottom-right" richColors />
+        </QueryProvider>
+      )}
     </NuqsAdapter>
   );
 }

@@ -1,10 +1,13 @@
+import { dbForTenant } from "@/server/db/tenant-db";
+import { withWorkspaceRequest } from "@/server/auth/workspace-scope";
 import { NextRequest, NextResponse } from "next/server";
 import { createHmac } from "crypto";
 import { and, eq } from "drizzle-orm";
 import { requireAuth, apiErrorResponse } from "@/server/api/helpers";
-import { getOrganizationSettingsContextForUser } from "@/server/organization-settings";
-import { db } from "@/server/db/client";
+import { getWebhookAdminContext } from "@/server/webhooks/access";
+import { WebhookNotFoundError } from "@/server/webhooks/errors";
 import { outboundWebhooks } from "@/db/schema";
+import { safeOutboundRequest, UnsafeOutboundUrlError } from "@/server/security/outbound-http";
 
 type Params = { params: Promise<{ webhookId: string }> };
 
@@ -14,16 +17,17 @@ type Params = { params: Promise<{ webhookId: string }> };
  * Sends a signed test ping to the webhook URL and returns
  * the HTTP status code received from the destination server.
  */
-export async function POST(_req: NextRequest, { params }: Params) {
+export const POST = withWorkspaceRequest(async function POST(
+  _req: NextRequest,
+  { params }: Params,
+) {
   try {
-    const { userId } = await requireAuth();
+    const { userId } = await requireAuth({ feature: "settings" });
     const { webhookId } = await params;
 
-    const ctx = await getOrganizationSettingsContextForUser(userId);
-    if (!ctx) throw new Error("No active organization found.");
-    if (!ctx.canManageSettings) throw new Error("Only admins can test webhooks.");
+    const ctx = await getWebhookAdminContext(userId);
 
-    const [hook] = await db
+    const [hook] = await dbForTenant(ctx.organizationId)
       .select({ url: outboundWebhooks.url, secret: outboundWebhooks.secret })
       .from(outboundWebhooks)
       .where(
@@ -34,7 +38,7 @@ export async function POST(_req: NextRequest, { params }: Params) {
       )
       .limit(1);
 
-    if (!hook) throw new Error("Webhook not found.");
+    if (!hook) throw new WebhookNotFoundError();
 
     const body = JSON.stringify({
       event: "ping",
@@ -48,7 +52,7 @@ export async function POST(_req: NextRequest, { params }: Params) {
     let deliveryError: string | null = null;
 
     try {
-      const res = await fetch(hook.url, {
+      const res = await safeOutboundRequest(hook.url, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -56,11 +60,13 @@ export async function POST(_req: NextRequest, { params }: Params) {
           "X-ClientFlow-Event": "ping",
         },
         body,
-        signal: AbortSignal.timeout(10_000),
+        timeoutMs: 10_000,
+        discardBody: true,
       });
       statusCode = res.status;
     } catch (err) {
-      deliveryError = err instanceof Error ? err.message : "Request failed";
+      if (err instanceof UnsafeOutboundUrlError) throw err;
+      deliveryError = "Outbound HTTPS request failed.";
       statusCode = 0;
     }
 
@@ -69,4 +75,4 @@ export async function POST(_req: NextRequest, { params }: Params) {
   } catch (err) {
     return apiErrorResponse(err);
   }
-}
+});

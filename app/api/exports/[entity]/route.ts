@@ -1,7 +1,8 @@
+import { dbForTenant } from "@/server/db/tenant-db";
+import { withWorkspaceRequest } from "@/server/auth/workspace-scope";
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth, apiErrorResponse, ApiError } from "@/server/api/helpers";
 import { getOrganizationSettingsContextForUser } from "@/server/organization-settings";
-import { db } from "@/server/db/client";
 import { clients, projects, tasks, invoices, organizationMemberships, roles } from "@/db/schema";
 import { user } from "@/db/auth-schema";
 import { and, desc, eq, isNull } from "drizzle-orm";
@@ -17,17 +18,24 @@ function toCsv(rows: Record<string, unknown>[]): string {
       ? `"${s.replace(/"/g, '""')}"`
       : s;
   };
-  const lines = [
-    headers.join(","),
-    ...rows.map((r) => headers.map((h) => escape(r[h])).join(",")),
-  ];
+  const lines = [headers.join(","), ...rows.map((r) => headers.map((h) => escape(r[h])).join(","))];
   return lines.join("\n");
 }
 
-export async function GET(_req: NextRequest, { params }: Params) {
+export const GET = withWorkspaceRequest(async function GET(_req: NextRequest, { params }: Params) {
   try {
-    const { userId } = await requireAuth();
     const { entity } = await params;
+    const exportFeatures = {
+      clients: "clients",
+      projects: "projects",
+      tasks: "tasks",
+      invoices: "invoices",
+      team: "teams",
+    } as const;
+    if (!Object.hasOwn(exportFeatures, entity)) throw new ApiError("Unknown export entity.", 404);
+    const { userId } = await requireAuth({
+      feature: exportFeatures[entity as keyof typeof exportFeatures],
+    });
 
     const ctx = await getOrganizationSettingsContextForUser(userId);
     if (!ctx) throw new ApiError("No active organization found.", 403);
@@ -37,7 +45,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
     let filename = `${entity}.csv`;
 
     if (entity === "clients") {
-      const rows = await db
+      const rows = await dbForTenant(ctx.organizationId)
         .select({
           id: clients.id,
           name: clients.name,
@@ -54,7 +62,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
       csv = toCsv(rows.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })));
       filename = "clients.csv";
     } else if (entity === "projects") {
-      const rows = await db
+      const rows = await dbForTenant(ctx.organizationId)
         .select({
           id: projects.id,
           name: projects.name,
@@ -78,7 +86,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
       );
       filename = "projects.csv";
     } else if (entity === "tasks") {
-      const rows = await db
+      const rows = await dbForTenant(ctx.organizationId)
         .select({
           id: tasks.id,
           title: tasks.title,
@@ -100,7 +108,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
       );
       filename = "tasks.csv";
     } else if (entity === "invoices") {
-      const rows = await db
+      const rows = await dbForTenant(ctx.organizationId)
         .select({
           id: invoices.id,
           status: invoices.status,
@@ -124,7 +132,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
       );
       filename = "invoices.csv";
     } else if (entity === "team") {
-      const rows = await db
+      const rows = await dbForTenant(ctx.organizationId)
         .select({
           userId: organizationMemberships.userId,
           name: user.name,
@@ -162,4 +170,4 @@ export async function GET(_req: NextRequest, { params }: Params) {
   } catch (err) {
     return apiErrorResponse(err);
   }
-}
+});

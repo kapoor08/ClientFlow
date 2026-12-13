@@ -1,3 +1,6 @@
+import { readModuleForPage } from "@/server/auth/page-access";
+import { omitDeniedModuleRead } from "@/server/auth/module-action";
+import { getTaskModuleAccessForUser } from "@/server/auth/task-access";
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import Link from "next/link";
@@ -79,20 +82,26 @@ function StatCard({ icon, label, value, valueClassName }: StatCardProps) {
 }
 
 export async function generateMetadata({ params }: ProjectDetailPageProps): Promise<Metadata> {
-  const session = await getServerSession();
+  const session = await getServerSession({ feature: "projects" });
   const { id } = await params;
-  const { project } = await getProjectDetailForUser(session!.user.id, id);
+  const { project } = await readModuleForPage(() => getProjectDetailForUser(session!.user.id, id));
   return { title: project?.name ?? "Project" };
 }
 
 export default async function ProjectDetailPage({ params }: ProjectDetailPageProps) {
-  const session = await getServerSession();
+  const session = await getServerSession({ feature: "projects" });
   const { id } = await params;
 
-  const { access, project } = await getProjectDetailForUser(session!.user.id, id);
+  const { access, project } = await readModuleForPage(() =>
+    getProjectDetailForUser(session!.user.id, id),
+  );
 
   if (!access) redirect("/unauthorized");
   if (!project) notFound();
+  const taskAccess = await omitDeniedModuleRead(
+    () => getTaskModuleAccessForUser(session!.user.id),
+    null,
+  );
 
   const isOverdue =
     project.dueDate &&
@@ -127,16 +136,20 @@ export default async function ProjectDetailPage({ params }: ProjectDetailPagePro
           </span>
         }
         description={
-          <Link
-            href={`/clients/${project.clientId}`}
-            className="hover:text-primary flex items-center gap-1 transition-colors"
-          >
-            <Building2 size={12} />
-            {project.clientName}
-          </Link>
+          access.canReadClients ? (
+            <Link
+              href={`/clients/${project.clientId}`}
+              className="hover:text-primary flex items-center gap-1 transition-colors"
+            >
+              <Building2 size={12} />
+              {project.clientName}
+            </Link>
+          ) : (
+            <span>{project.clientName}</span>
+          )
         }
         action={
-          access.canWrite ? (
+          access.canEdit ? (
             <Link
               href={`/projects/${project.id}/edit`}
               className="border-border bg-card hover:bg-secondary inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors"
@@ -199,14 +212,16 @@ export default async function ProjectDetailPage({ params }: ProjectDetailPagePro
           )}
 
           {/* Tasks */}
-          <ProjectTasksSection
-            projectId={project.id}
-            canWrite={access.canWrite}
-            currentUserId={session!.user.id}
-          />
+          {taskAccess && (
+            <ProjectTasksSection
+              projectId={project.id}
+              access={taskAccess}
+              currentUserId={session!.user.id}
+            />
+          )}
 
           {/* Timesheet */}
-          <ProjectTimesheetSection projectId={project.id} />
+          <ProjectTimesheetSection projectId={project.id} currentUserId={session!.user.id} />
 
           {/* Files */}
           <div className="rounded-card border-border bg-card shadow-cf-1 border">
@@ -215,7 +230,7 @@ export default async function ProjectDetailPage({ params }: ProjectDetailPagePro
               <span className="text-foreground text-sm font-semibold">Files</span>
             </div>
             <div className="p-6">
-              <FileUploader projectId={project.id} canUpload={access.canWrite} />
+              <FileUploader projectId={project.id} canUpload={access.canEdit} />
             </div>
           </div>
 

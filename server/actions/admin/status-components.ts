@@ -1,4 +1,5 @@
 "use server";
+import { DomainError } from "@/server/domain-errors";
 
 import { asc, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
@@ -18,9 +19,9 @@ import { componentFormSchema, type ComponentFormValues } from "@/schemas/admin/s
  */
 
 async function requirePlatformAdmin(): Promise<void> {
-  const session = await getServerSession();
+  const session = await getServerSession({ action: "platform-admin" });
   if (!session?.user?.isPlatformAdmin) {
-    throw new Error("Forbidden");
+    throw DomainError.forbidden("Forbidden");
   }
 }
 
@@ -155,15 +156,14 @@ export async function moveComponentAction(
     const reordered = [...all];
     [reordered[idx], reordered[swapIdx]] = [reordered[swapIdx], reordered[idx]];
 
-    await db.transaction(async (tx) => {
-      const now = new Date();
-      for (let i = 0; i < reordered.length; i++) {
-        await tx
-          .update(statusComponents)
-          .set({ displayOrder: i, updatedAt: now })
-          .where(eq(statusComponents.id, reordered[i].id));
-      }
-    });
+    const now = new Date();
+    const queries = reordered.map((component, i) =>
+      db
+        .update(statusComponents)
+        .set({ displayOrder: i, updatedAt: now })
+        .where(eq(statusComponents.id, component.id)),
+    );
+    await db.batch([queries[0]!, ...queries.slice(1)]);
 
     revalidateStatusPaths();
     return {};

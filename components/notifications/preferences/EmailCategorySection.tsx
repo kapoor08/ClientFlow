@@ -1,5 +1,7 @@
 "use client";
 
+import { workspaceFetch } from "@/core/infrastructure/workspace-fetch";
+
 import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
@@ -41,7 +43,7 @@ export function EmailCategorySection() {
 
   useEffect(() => {
     let active = true;
-    fetch("/api/notifications/email-categories")
+    workspaceFetch("/api/notifications/email-categories")
       .then((r) => r.json())
       .then((data) => {
         if (active) setPrefs(data);
@@ -58,7 +60,7 @@ export function EmailCategorySection() {
     setPrefs({ ...prefs, [key]: value });
     setPendingKey(key);
     try {
-      const res = await fetch("/api/notifications/email-categories", {
+      const res = await workspaceFetch("/api/notifications/email-categories", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ [key]: value }),

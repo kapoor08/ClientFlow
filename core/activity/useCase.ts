@@ -7,12 +7,10 @@ export const activityKeys = {
   list: (filters: ActivityFilters) => [...activityKeys.all, filters] as const,
 };
 
-export function useActivity(
-  filters: ActivityFilters = {},
-): UseQueryResult<ActivityResponse> {
+export function useActivity(filters: ActivityFilters = {}): UseQueryResult<ActivityResponse> {
   return useQuery({
     queryKey: activityKeys.list(filters),
-    queryFn: () => fetchActivity(filters),
+    queryFn: ({ signal }) => fetchActivity(filters, { signal }),
     staleTime: 30 * 1000,
   });
 }

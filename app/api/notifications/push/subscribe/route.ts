@@ -1,3 +1,6 @@
+import { withWorkspaceRequest } from "@/server/auth/workspace-scope";
+import { pushSubscriptionRequestSchema, pushEndpointRequestSchema } from "@/schemas/http-requests";
+import { readJsonBody } from "@/server/api/request";
 import { NextRequest, NextResponse } from "next/server";
 import {
   savePushSubscriptionForUser,
@@ -6,10 +9,10 @@ import {
 import { requireAuth, apiErrorResponse, ApiError } from "@/server/api/helpers";
 
 // POST - save a push subscription
-export async function POST(request: NextRequest) {
+export const POST = withWorkspaceRequest(async function POST(request: NextRequest) {
   try {
-    const { userId } = await requireAuth();
-    const body = await request.json();
+    const { userId } = await requireAuth({ feature: "notifications" });
+    const body = await readJsonBody(request, pushSubscriptionRequestSchema);
 
     const { endpoint, p256dh, auth } = body as {
       endpoint?: string;
@@ -26,13 +29,13 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});
 
 // DELETE - remove a push subscription
-export async function DELETE(request: NextRequest) {
+export const DELETE = withWorkspaceRequest(async function DELETE(request: NextRequest) {
   try {
-    const { userId } = await requireAuth();
-    const body = await request.json();
+    const { userId } = await requireAuth({ feature: "notifications" });
+    const body = await readJsonBody(request, pushEndpointRequestSchema);
 
     if (!body?.endpoint) throw new ApiError("endpoint is required.", 422);
 
@@ -41,4 +44,4 @@ export async function DELETE(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

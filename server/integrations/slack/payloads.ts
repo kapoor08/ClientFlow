@@ -53,7 +53,7 @@ export type TaskCardInput = {
   contextLine: string;
   /** Card title. Pass plain text - the builder bolds it. */
   title: string;
-  /** Subtitle line under the title, e.g. "Task in *Prop Firm Genie*". Supports mrkdwn. */
+  /** Subtitle line under the title, e.g. "Task in *Financial Trading Directory & Transaction Management Platform*". Supports mrkdwn. */
   subtitle?: string;
   /**
    * Compact secondary metadata line rendered as a small context element

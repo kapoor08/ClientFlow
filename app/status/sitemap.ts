@@ -4,6 +4,9 @@ import { statusIncidents } from "@/db/schema";
 import { desc } from "drizzle-orm";
 import { getStatusBaseUrl } from "@/server/status/urls";
 
+// Incidents change after deployment. Resolve them per request, never during build.
+export const dynamic = "force-dynamic";
+
 /**
  * Sitemap for the status subdomain.
  *

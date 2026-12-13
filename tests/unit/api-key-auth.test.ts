@@ -1,68 +1,76 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import crypto from "crypto";
-
-// ── SHA-256 hashing helper (isolated, matches lib/api-key-auth.ts) ─────────────
-
-function hashApiKey(raw: string): string {
-  return crypto.createHash("sha256").update(raw).digest("hex");
-}
-
-describe("API key hashing", () => {
-  it("returns a 64-char hex string", () => {
-    const hash = hashApiKey("cfk_live_test123");
-    expect(hash).toHaveLength(64);
-    expect(hash).toMatch(/^[a-f0-9]+$/);
-  });
-
-  it("is deterministic", () => {
-    const key = "cfk_live_abcdef";
-    expect(hashApiKey(key)).toBe(hashApiKey(key));
-  });
-
-  it("different keys produce different hashes", () => {
-    expect(hashApiKey("cfk_live_key1")).not.toBe(hashApiKey("cfk_live_key2"));
-  });
-
-  it("raw key cannot be recovered from hash", () => {
-    // SHA-256 is one-way; the hash must not contain the raw key
-    const raw = "cfk_live_secretkey";
-    const hash = hashApiKey(raw);
-    expect(hash).not.toContain(raw);
-  });
+// @vitest-environment node
+import { beforeEach, afterEach, describe, it, expect, vi } from "vitest";
+const fixture = vi.hoisted(() => ({ query: vi.fn() }));
+vi.mock("@/db/schema", () => import("../../db/schema"));
+vi.mock("@/db/auth-schema", () => import("../../db/auth-schema"));
+vi.mock("@/server/db/client", async () => {
+  const { drizzle } = await import("drizzle-orm/neon-http");
+  return {
+    db: drizzle({
+      client: {
+        query: fixture.query,
+      } as unknown as import("@neondatabase/serverless").NeonQueryFunction<false, false>,
+    }),
+  };
 });
-
-// ── Validation logic (mocked DB) ─────────────────────────────────────────────
-
-describe("API key validation logic", () => {
-  it("rejects expired keys", () => {
-    const now = Date.now();
-    const expiresAt: Date | null = new Date(now - 1000); // 1 second ago
-    const isExpired = expiresAt !== null && expiresAt.getTime() < now;
-    expect(isExpired).toBe(true);
+import { validateApiKey, markApiKeyUsed } from "@/server/auth/api-key-auth";
+const raw = "cf_fixture_known_key";
+// Independent SHA-256 known answer; validation itself is imported.
+const hash = "b9d77456a2aee49a2eab36b9f1f86de16fd57bb92ee1b8da6016a7368b5fdd6d";
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-07T12:00:00Z"));
+  fixture.query.mockResolvedValue({ rows: [["key-fixture", "org-fixture", null]] });
+});
+afterEach(() => vi.useRealTimers());
+describe("production API-key credential validation", () => {
+  it("binds the production SHA-256 digest and excludes revoked keys in SQL", async () => {
+    expect(await validateApiKey(raw)).toEqual({
+      keyId: "key-fixture",
+      organizationId: "org-fixture",
+    });
+    const [statement, params] = fixture.query.mock.calls[0];
+    expect(params).toContain(hash);
+    expect(params).not.toContain(raw);
+    expect(statement).toContain('"api_keys"."revoked_at" is null');
+    expect(statement).toContain('"api_keys"."key_hash" =');
+    expect(fixture.query).toHaveBeenCalledOnce();
   });
-
-  it("accepts keys with future expiry", () => {
-    const now = Date.now();
-    const expiresAt: Date | null = new Date(now + 86400_000); // tomorrow
-    const isExpired = expiresAt !== null && expiresAt.getTime() < now;
-    expect(isExpired).toBe(false);
+  it.each(["", "x".repeat(1025)])("rejects malformed credential before querying", async (value) => {
+    expect(await validateApiKey(value)).toBeNull();
+    expect(fixture.query).not.toHaveBeenCalled();
   });
-
-  it("accepts keys with no expiry (null)", () => {
-    const expiresAt: Date | null = null;
-    const isExpired = expiresAt !== null && expiresAt.getTime() < Date.now();
-    expect(isExpired).toBe(false);
+  it("rejects a missing row returned by the database", async () => {
+    fixture.query.mockResolvedValue({ rows: [] });
+    expect(await validateApiKey(raw)).toBeNull();
   });
-
-  it("rejects revoked keys", () => {
-    const revokedAt: Date | null = new Date(Date.now() - 5000);
-    const isRevoked = revokedAt !== null;
-    expect(isRevoked).toBe(true);
+  it.each(["2026-12-07T11:59:59Z", "2026-12-07T12:00:00Z", "not-a-date"])(
+    "rejects expired/exact-boundary/invalid expiry %s",
+    async (expiry) => {
+      fixture.query.mockResolvedValue({
+        rows: [["key-fixture", "org-fixture", expiry.replace(/Z$/, "")]],
+      });
+      expect(await validateApiKey(raw)).toBeNull();
+    },
+  );
+  it("accepts future expiry without performing accepted-request accounting", async () => {
+    fixture.query.mockResolvedValue({
+      rows: [["key-fixture", "org-fixture", "2026-12-08T12:00:00"]],
+    });
+    expect(await validateApiKey(raw)).toMatchObject({ keyId: "key-fixture" });
+    expect(fixture.query).toHaveBeenCalledOnce();
   });
-
-  it("accepts non-revoked keys", () => {
-    const revokedAt: Date | null = null;
-    const isRevoked = revokedAt !== null;
-    expect(isRevoked).toBe(false);
+  it("propagates database failure rather than authenticating", async () => {
+    fixture.query.mockRejectedValue(new Error("Fixture outage"));
+    await expect(validateApiKey(raw)).rejects.toThrow();
+  });
+  it("binds tenant/key and active-key predicates when recording accepted use", async () => {
+    fixture.query.mockResolvedValue({ rows: [] });
+    await markApiKeyUsed({ keyId: "key-fixture", organizationId: "org-fixture" });
+    const [statement, params] = fixture.query.mock.calls[0];
+    expect(statement).toContain('"api_keys"."revoked_at" is null');
+    expect(statement).toContain('"api_keys"."expires_at" >');
+    expect(params).toEqual(expect.arrayContaining(["key-fixture", "org-fixture"]));
   });
 });

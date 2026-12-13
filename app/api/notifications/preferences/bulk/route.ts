@@ -1,12 +1,15 @@
+import { withWorkspaceRequest } from "@/server/auth/workspace-scope";
+import { bulkNotificationPreferenceRequestSchema } from "@/schemas/http-requests";
+import { readJsonBody } from "@/server/api/request";
 import { NextRequest, NextResponse } from "next/server";
 import { bulkUpdateNotificationPreferencesForUser } from "@/server/notifications/data";
 import { requireAuth, apiErrorResponse, ApiError } from "@/server/api/helpers";
 
 // POST /api/notifications/preferences/bulk - { inAppEnabled?, emailEnabled? }
-export async function POST(request: NextRequest) {
+export const POST = withWorkspaceRequest(async function POST(request: NextRequest) {
   try {
-    const { userId } = await requireAuth();
-    const body = await request.json();
+    const { userId } = await requireAuth({ feature: "notifications" });
+    const body = await readJsonBody(request, bulkNotificationPreferenceRequestSchema);
 
     const { inAppEnabled, emailEnabled } = body as {
       inAppEnabled?: boolean;
@@ -26,4 +29,4 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

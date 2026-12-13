@@ -1,3 +1,6 @@
+import { dbForTenant } from "@/server/db/tenant-db";
+import { reportDiagnostic } from "@/server/observability/diagnostics";
+import { boundedPaginationOptions } from "@/schemas/pagination";
 import "server-only";
 
 import { and, count, desc, eq, gte, isNotNull, isNull, lte } from "drizzle-orm";
@@ -12,15 +15,14 @@ import {
   organizationMemberships,
   usageCounters,
 } from "@/db/schema";
-import { db } from "@/server/db/client";
+import { utcUsageMonth } from "@/server/subscription/usage-period";
 import { getOrganizationSettingsContextForUser } from "@/server/organization-settings";
 import { getPlanLimits } from "@/config/plan-limits";
-import { stripe } from "@/server/third-party/stripe";
-import {
-  buildPaginationMeta,
-  paginationOffset,
-  type PaginationMeta,
-} from "@/utils/pagination";
+import { loadStripeInvoiceWindow } from "@/server/billing/invoice-history";
+import { BILLING_HISTORY_MAX_BINDINGS } from "@/config/billing-history";
+import { billingHistoryFiltersSchema } from "@/schemas/billing-history";
+import type { BillingInvoiceHistory } from "@/shared/contracts/billing-history";
+import { buildPaginationMeta, paginationOffset, type PaginationMeta } from "@/utils/pagination";
 
 export type BillingInvoiceItem = {
   id: string;
@@ -65,6 +67,7 @@ export type BillingContext = {
   };
   invoices: BillingInvoiceItem[];
   invoicePagination: PaginationMeta;
+  invoiceHistory: BillingInvoiceHistory;
 };
 
 function maskId(value: string | null | undefined) {
@@ -85,184 +88,6 @@ function summarizeInvoices(invoices: BillingInvoiceItem[]) {
   }));
 }
 
-function getSubscriptionIdFromStripeInvoice(invoice: {
-  parent?: unknown;
-  subscription?: unknown;
-}): string | null {
-  const parent =
-    invoice.parent && typeof invoice.parent === "object"
-      ? (invoice.parent as Record<string, unknown>)
-      : undefined;
-  const subscriptionDetails =
-    parent?.subscription_details &&
-    typeof parent.subscription_details === "object"
-      ? (parent.subscription_details as Record<string, unknown>)
-      : undefined;
-  const subscriptionItem =
-    parent?.subscription_item &&
-    typeof parent.subscription_item === "object"
-      ? (parent.subscription_item as Record<string, unknown>)
-      : undefined;
-  const fromParentSubscriptionDetails =
-    typeof subscriptionDetails?.subscription === "string"
-      ? subscriptionDetails.subscription
-      : null;
-  const fromParentSubscriptionItem =
-    typeof subscriptionItem?.subscription === "string"
-      ? subscriptionItem.subscription
-      : null;
-  const fromLegacy =
-    typeof invoice.subscription === "string" ? invoice.subscription : null;
-
-  return (
-    fromParentSubscriptionDetails ??
-    fromParentSubscriptionItem ??
-    fromLegacy
-  );
-}
-
-async function listStripeSubscriptionInvoices(
-  subscriptionRows: {
-    stripeSubscriptionId: string | null;
-    stripeCustomerId: string | null;
-  }[],
-  options: {
-    dateFrom?: Date;
-    dateTo?: Date;
-    status?: string;
-    page: number;
-    pageSize: number;
-  },
-): Promise<{ invoices: BillingInvoiceItem[]; pagination: PaginationMeta } | null> {
-  const stripeCustomerIds = Array.from(
-    new Set(
-      subscriptionRows
-        .map((row) => row.stripeCustomerId)
-        .filter((value): value is string => Boolean(value)),
-    ),
-  );
-  const subscriptionIds = new Set(
-    subscriptionRows
-      .map((row) => row.stripeSubscriptionId)
-      .filter((value): value is string => Boolean(value)),
-  );
-
-  if (stripeCustomerIds.length === 0 || subscriptionIds.size === 0) {
-    console.log("[Billing][Invoices] Stripe lookup skipped", {
-      stripeCustomerIds: stripeCustomerIds.map(maskId),
-      subscriptionIds: Array.from(subscriptionIds).map(maskId),
-      reason: stripeCustomerIds.length === 0
-        ? "missing_stripe_customer_id"
-        : "missing_subscription_ids",
-    });
-    return null;
-  }
-
-  try {
-    const created =
-      options.dateFrom || options.dateTo
-        ? {
-            ...(options.dateFrom
-              ? { gte: Math.floor(options.dateFrom.getTime() / 1000) }
-              : {}),
-            ...(options.dateTo
-              ? { lte: Math.floor(options.dateTo.getTime() / 1000) }
-              : {}),
-          }
-        : undefined;
-
-    console.log("[Billing][Invoices] Fetching Stripe invoices", {
-      stripeCustomerIds: stripeCustomerIds.map(maskId),
-      subscriptionIds: Array.from(subscriptionIds).map(maskId),
-      dateFrom: options.dateFrom?.toISOString() ?? null,
-      dateTo: options.dateTo?.toISOString() ?? null,
-      page: options.page,
-      pageSize: options.pageSize,
-    });
-
-    const stripeInvoices: Awaited<ReturnType<typeof stripe.invoices.list>>["data"] = [];
-
-    for (const customerId of stripeCustomerIds) {
-      let startingAfter: string | undefined;
-      let hasMore = true;
-
-      while (hasMore) {
-        const page = await stripe.invoices.list({
-          customer: customerId,
-          limit: 100,
-          ...(created ? { created } : {}),
-          ...(startingAfter ? { starting_after: startingAfter } : {}),
-        });
-
-        stripeInvoices.push(...page.data);
-        hasMore = page.has_more;
-        startingAfter = page.data.at(-1)?.id;
-      }
-    }
-
-    const uniqueStripeInvoices = Array.from(
-      new Map(stripeInvoices.map((invoice) => [invoice.id, invoice])).values(),
-    );
-
-    const filteredInvoices = uniqueStripeInvoices
-      .filter((invoice) => {
-        const subscriptionId = getSubscriptionIdFromStripeInvoice(invoice);
-        if (!subscriptionId || !subscriptionIds.has(subscriptionId)) return false;
-        if (options.status && invoice.status !== options.status) return false;
-        return true;
-      })
-      .sort((a, b) => b.created - a.created)
-      .map((invoice) => ({
-        id: invoice.id,
-        number: invoice.number ?? null,
-        externalInvoiceId: invoice.id,
-        status: invoice.status ?? "unknown",
-        amountDueCents: invoice.amount_due,
-        amountPaidCents: invoice.amount_paid,
-        currencyCode: invoice.currency?.toUpperCase() ?? null,
-        invoiceUrl: invoice.hosted_invoice_url ?? null,
-        invoicePdfUrl: invoice.invoice_pdf ?? null,
-        dueAt: invoice.due_date ? new Date(invoice.due_date * 1000) : null,
-        paidAt: invoice.status_transitions?.paid_at
-          ? new Date(invoice.status_transitions.paid_at * 1000)
-          : null,
-        createdAt: new Date(invoice.created * 1000),
-      }));
-
-    const pagination = buildPaginationMeta(
-      filteredInvoices.length,
-      options.page,
-      options.pageSize,
-    );
-    const paginatedInvoices = filteredInvoices.slice(
-      paginationOffset(pagination.page, pagination.pageSize),
-      paginationOffset(pagination.page, pagination.pageSize) +
-        pagination.pageSize,
-    );
-
-    console.log("[Billing][Invoices] Stripe invoices fetched", {
-      rawCount: uniqueStripeInvoices.length,
-      filteredCount: filteredInvoices.length,
-      returnedCount: paginatedInvoices.length,
-      rawPreview: uniqueStripeInvoices.slice(0, 10).map((invoice) => ({
-        id: invoice.id,
-        number: invoice.number,
-        status: invoice.status,
-        extractedSubscriptionId: maskId(getSubscriptionIdFromStripeInvoice(invoice)),
-        customerId:
-          typeof invoice.customer === "string" ? maskId(invoice.customer) : null,
-        invoicePdfUrl: invoice.invoice_pdf ?? null,
-      })),
-      preview: summarizeInvoices(paginatedInvoices),
-    });
-
-    return { invoices: paginatedInvoices, pagination };
-  } catch (error) {
-    console.error("[Billing][Invoices] Failed to load Stripe billing invoices:", error);
-    return null;
-  }
-}
-
 export type GetBillingContextOptions = {
   dateFrom?: Date;
   dateTo?: Date;
@@ -279,41 +104,49 @@ export async function getBillingContextForUser(
   if (!context) return null;
 
   const orgId = context.organizationId;
-  const {
-    dateFrom,
-    dateTo,
-    status,
-    page = 1,
-    pageSize = 10,
-  } = options;
+  options = boundedPaginationOptions(options, 10);
+  billingHistoryFiltersSchema.parse(options);
+  const { dateFrom, dateTo, status, page = 1, pageSize = 10 } = options;
 
-  console.log("[Billing][Invoices] Loading billing context", {
-    userId: maskId(userId),
-    organizationId: maskId(orgId),
-    dateFrom: dateFrom?.toISOString() ?? null,
-    dateTo: dateTo?.toISOString() ?? null,
-    page,
-    pageSize,
-  });
+  reportDiagnostic(
+    "info",
+    "application.server.billing",
+    "[Billing][Invoices] Loading billing context",
+    {
+      userId: maskId(userId),
+      organizationId: maskId(orgId),
+      dateFrom: dateFrom?.toISOString() ?? null,
+      dateTo: dateTo?.toISOString() ?? null,
+      page,
+      pageSize,
+    },
+  );
 
-  const subscriptionRows = await db
+  const subscriptionRows = await dbForTenant(context.organizationId)
     .select({
       stripeSubscriptionId: subscriptions.stripeSubscriptionId,
       stripeCustomerId: subscriptions.stripeCustomerId,
     })
     .from(subscriptions)
-    .where(eq(subscriptions.organizationId, orgId));
+    .where(eq(subscriptions.organizationId, orgId))
+    .orderBy(desc(subscriptions.createdAt), desc(subscriptions.id))
+    .limit(BILLING_HISTORY_MAX_BINDINGS + 1);
 
-  console.log("[Billing][Invoices] Subscription rows loaded", {
-    count: subscriptionRows.length,
-    rows: subscriptionRows.map((row) => ({
-      stripeSubscriptionId: maskId(row.stripeSubscriptionId),
-      stripeCustomerId: maskId(row.stripeCustomerId),
-    })),
-  });
+  reportDiagnostic(
+    "info",
+    "application.server.billing",
+    "[Billing][Invoices] Subscription rows loaded",
+    {
+      count: subscriptionRows.length,
+      rows: subscriptionRows.map((row) => ({
+        stripeSubscriptionId: maskId(row.stripeSubscriptionId),
+        stripeCustomerId: maskId(row.stripeCustomerId),
+      })),
+    },
+  );
 
   // Fetch subscription + plan via the pointer table
-  const [subRow] = await db
+  const [subRow] = await dbForTenant(context.organizationId)
     .select({
       status: subscriptions.status,
       billingCycle: subscriptions.billingCycle,
@@ -326,20 +159,22 @@ export async function getBillingContextForUser(
       yearlyPriceCents: plans.yearlyPriceCents,
     })
     .from(organizationCurrentSubscriptions)
-    .innerJoin(
-      subscriptions,
-      eq(organizationCurrentSubscriptions.subscriptionId, subscriptions.id),
-    )
+    .innerJoin(subscriptions, eq(organizationCurrentSubscriptions.subscriptionId, subscriptions.id))
     .innerJoin(plans, eq(subscriptions.planId, plans.id))
     .where(eq(organizationCurrentSubscriptions.organizationId, orgId))
     .limit(1);
 
-  console.log("[Billing][Invoices] Current subscription loaded", {
-    hasSubscription: !!subRow,
-    planCode: subRow?.planCode ?? null,
-    status: subRow?.status ?? null,
-    billingCycle: subRow?.billingCycle ?? null,
-  });
+  reportDiagnostic(
+    "info",
+    "application.server.billing",
+    "[Billing][Invoices] Current subscription loaded",
+    {
+      hasSubscription: !!subRow,
+      planCode: subRow?.planCode ?? null,
+      status: subRow?.status ?? null,
+      billingCycle: subRow?.billingCycle ?? null,
+    },
+  );
 
   // Fetch plan feature limits if a subscription exists
   let memberLimit: number | null = null;
@@ -347,7 +182,7 @@ export async function getBillingContextForUser(
   let clientLimit: number | null = null;
 
   if (subRow?.planId) {
-    const limits = await db
+    const limits = await dbForTenant(context.organizationId)
       .select({
         featureKey: planFeatureLimits.featureKey,
         limitValue: planFeatureLimits.limitValue,
@@ -371,11 +206,6 @@ export async function getBillingContextForUser(
   if (projectLimit === null) projectLimit = planLimits.projects;
   if (clientLimit === null) clientLimit = planLimits.clients;
 
-  // Current month bounds for usage counters
-  const now = new Date();
-  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-  const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
-
   // Real usage counts + monthly quotas + invoices - run in parallel
   const [
     memberCountRows,
@@ -384,90 +214,78 @@ export async function getBillingContextForUser(
     fallbackInvoiceCountRows,
     fallbackInvoiceRows,
     monthlyUsageRows,
-  ] =
-    await Promise.all([
-      db
-        .select({ value: count(organizationMemberships.id) })
-        .from(organizationMemberships)
-        .where(
-          and(
-            eq(organizationMemberships.organizationId, orgId),
-            eq(organizationMemberships.status, "active"),
-          ),
+  ] = await Promise.all([
+    dbForTenant(context.organizationId)
+      .select({ value: count(organizationMemberships.id) })
+      .from(organizationMemberships)
+      .where(
+        and(
+          eq(organizationMemberships.organizationId, orgId),
+          eq(organizationMemberships.status, "active"),
         ),
+      ),
 
-      db
-        .select({ value: count(projects.id) })
-        .from(projects)
-        .where(
-          and(
-            eq(projects.organizationId, orgId),
-            isNull(projects.deletedAt),
-          ),
+    dbForTenant(context.organizationId)
+      .select({ value: count(projects.id) })
+      .from(projects)
+      .where(and(eq(projects.organizationId, orgId), isNull(projects.deletedAt))),
+
+    dbForTenant(context.organizationId)
+      .select({ value: count(clients.id) })
+      .from(clients)
+      .where(and(eq(clients.organizationId, orgId), isNull(clients.deletedAt))),
+
+    dbForTenant(context.organizationId)
+      .select({ value: count(invoices.id) })
+      .from(invoices)
+      .where(
+        and(
+          eq(invoices.organizationId, orgId),
+          isNotNull(invoices.subscriptionId),
+          status ? eq(invoices.status, status) : undefined,
+          dateFrom ? gte(invoices.createdAt, dateFrom) : undefined,
+          dateTo ? lte(invoices.createdAt, dateTo) : undefined,
         ),
+      ),
 
-      db
-        .select({ value: count(clients.id) })
-        .from(clients)
-        .where(
-          and(
-            eq(clients.organizationId, orgId),
-            isNull(clients.deletedAt),
-          ),
+    dbForTenant(context.organizationId)
+      .select({
+        id: invoices.id,
+        number: invoices.number,
+        externalInvoiceId: invoices.externalInvoiceId,
+        status: invoices.status,
+        amountDueCents: invoices.amountDueCents,
+        amountPaidCents: invoices.amountPaidCents,
+        currencyCode: invoices.currencyCode,
+        invoiceUrl: invoices.invoiceUrl,
+        dueAt: invoices.dueAt,
+        paidAt: invoices.paidAt,
+        createdAt: invoices.createdAt,
+      })
+      .from(invoices)
+      .where(
+        and(
+          eq(invoices.organizationId, orgId),
+          isNotNull(invoices.subscriptionId),
+          status ? eq(invoices.status, status) : undefined,
+          dateFrom ? gte(invoices.createdAt, dateFrom) : undefined,
+          dateTo ? lte(invoices.createdAt, dateTo) : undefined,
         ),
+      )
+      .orderBy(desc(invoices.createdAt), desc(invoices.id))
+      .limit(pageSize)
+      .offset(paginationOffset(page, pageSize)),
 
-      db
-        .select({ value: count(invoices.id) })
-        .from(invoices)
-        .where(
-          and(
-            eq(invoices.organizationId, orgId),
-            isNotNull(invoices.subscriptionId),
-            status ? eq(invoices.status, status) : undefined,
-            dateFrom ? gte(invoices.createdAt, dateFrom) : undefined,
-            dateTo ? lte(invoices.createdAt, dateTo) : undefined,
-          ),
+    dbForTenant(context.organizationId)
+      .select({ featureKey: usageCounters.featureKey, usedValue: usageCounters.usedValue })
+      .from(usageCounters)
+      .where(
+        and(
+          eq(usageCounters.organizationId, orgId),
+          eq(usageCounters.periodStart, utcUsageMonth()),
         ),
-
-      db
-        .select({
-          id: invoices.id,
-          number: invoices.number,
-          externalInvoiceId: invoices.externalInvoiceId,
-          status: invoices.status,
-          amountDueCents: invoices.amountDueCents,
-          amountPaidCents: invoices.amountPaidCents,
-          currencyCode: invoices.currencyCode,
-          invoiceUrl: invoices.invoiceUrl,
-          dueAt: invoices.dueAt,
-          paidAt: invoices.paidAt,
-          createdAt: invoices.createdAt,
-        })
-        .from(invoices)
-        .where(
-          and(
-            eq(invoices.organizationId, orgId),
-            isNotNull(invoices.subscriptionId),
-            status ? eq(invoices.status, status) : undefined,
-            dateFrom ? gte(invoices.createdAt, dateFrom) : undefined,
-            dateTo ? lte(invoices.createdAt, dateTo) : undefined,
-          ),
-        )
-        .orderBy(desc(invoices.createdAt))
-        .limit(pageSize)
-        .offset(paginationOffset(page, pageSize)),
-
-      db
-        .select({ featureKey: usageCounters.featureKey, usedValue: usageCounters.usedValue })
-        .from(usageCounters)
-        .where(
-          and(
-            eq(usageCounters.organizationId, orgId),
-            gte(usageCounters.periodStart, monthStart),
-            lte(usageCounters.periodStart, monthEnd),
-          ),
-        ),
-    ]);
+      ),
+  ]);
 
   const fallbackInvoices: BillingInvoiceItem[] = fallbackInvoiceRows.map((invoice) => ({
     ...invoice,
@@ -479,30 +297,40 @@ export async function getBillingContextForUser(
     pageSize,
   );
 
-  console.log("[Billing][Invoices] Fallback DB invoices loaded", {
-    count: fallbackInvoices.length,
-    total: fallbackPagination.total,
-    preview: summarizeInvoices(fallbackInvoices),
-  });
+  reportDiagnostic(
+    "info",
+    "application.server.billing",
+    "[Billing][Invoices] Fallback DB invoices loaded",
+    {
+      count: fallbackInvoices.length,
+      total: fallbackPagination.total,
+      preview: summarizeInvoices(fallbackInvoices),
+    },
+  );
 
-  const stripeInvoiceResult = await listStripeSubscriptionInvoices(subscriptionRows, {
+  const stripeInvoiceResult = await loadStripeInvoiceWindow(subscriptionRows, {
     dateFrom,
     dateTo,
     status,
     page,
     pageSize,
   });
-  const orgInvoices = stripeInvoiceResult?.invoices ?? fallbackInvoices;
-  const invoicePagination = stripeInvoiceResult?.pagination ?? fallbackPagination;
+  const orgInvoices = stripeInvoiceResult.invoices ?? fallbackInvoices;
+  const invoicePagination = stripeInvoiceResult.pagination ?? fallbackPagination;
 
-  console.log("[Billing][Invoices] Final invoice source selected", {
-    source: stripeInvoiceResult ? "stripe" : "database_fallback",
-    count: orgInvoices.length,
-    total: invoicePagination.total,
-    page: invoicePagination.page,
-    pageSize: invoicePagination.pageSize,
-    preview: summarizeInvoices(orgInvoices),
-  });
+  reportDiagnostic(
+    "info",
+    "application.server.billing",
+    "[Billing][Invoices] Final invoice source selected",
+    {
+      source: stripeInvoiceResult.history.source,
+      count: orgInvoices.length,
+      total: invoicePagination.total,
+      page: invoicePagination.page,
+      pageSize: invoicePagination.pageSize,
+      preview: summarizeInvoices(orgInvoices),
+    },
+  );
 
   return {
     subscription: subRow
@@ -536,5 +364,6 @@ export async function getBillingContextForUser(
     },
     invoices: orgInvoices,
     invoicePagination,
+    invoiceHistory: stripeInvoiceResult.history,
   };
 }

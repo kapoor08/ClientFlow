@@ -1,29 +1,32 @@
 import { defineConfig, devices } from "@playwright/test";
-
-const BASE_URL = process.env.PLAYWRIGHT_BASE_URL ?? "http://localhost:3000";
+import { e2eEnvironment } from "./tests/e2e/environment";
+const fixture = e2eEnvironment();
 
 export default defineConfig({
   testDir: "./tests/e2e",
-  fullyParallel: true,
-  forbidOnly: !!process.env.CI,
-  retries: process.env.CI ? 2 : 0,
-  workers: process.env.CI ? 1 : undefined,
-  reporter: "html",
+  outputDir: "./test-results/e2e",
+  fullyParallel: false,
+  forbidOnly: true,
+  retries: 0,
+  workers: 1,
+  reporter: "list",
+  timeout: 240000,
+  expect: { timeout: 90000 },
   globalSetup: "./tests/e2e/global-setup.ts",
   use: {
-    baseURL: BASE_URL,
-    trace: "on-first-retry",
-    screenshot: "only-on-failure",
+    baseURL: fixture.baseURL,
+    trace: "off",
+    screenshot: "off",
+    video: "off",
+    launchOptions: { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined },
   },
   projects: [
     {
-      // Public tests - no authentication required
       name: "public",
       testMatch: ["**/auth.spec.ts", "**/a11y-public.spec.ts"],
       use: { ...devices["Desktop Chrome"] },
     },
     {
-      // Authenticated tests - reuse saved session state
       name: "authenticated",
       testMatch: [
         "**/projects.spec.ts",
@@ -33,20 +36,10 @@ export default defineConfig({
         "**/settings.spec.ts",
         "**/org-security.spec.ts",
         "**/a11y-protected.spec.ts",
+        "**/setup-safety.spec.ts",
       ],
-      use: {
-        ...devices["Desktop Chrome"],
-        storageState: "tests/e2e/.auth-state.json",
-      },
+      use: { ...devices["Desktop Chrome"], storageState: fixture.statePath },
     },
   ],
-  // Start the dev server automatically when running tests locally
-  webServer: process.env.CI
-    ? undefined
-    : {
-        command: "npm run dev",
-        url: BASE_URL,
-        reuseExistingServer: true,
-        timeout: 120_000,
-      },
+  // The owning runner starts and verifies its app; never reuse a working server.
 });

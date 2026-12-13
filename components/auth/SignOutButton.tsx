@@ -1,22 +1,18 @@
 "use client";
 
 import { LogOut } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
-import { authRoutes, useSignOut } from "@/core/auth";
+import { useSignOut } from "@/core/auth";
+import { toast } from "sonner";
 
 export default function SignOutButton() {
-  const router = useRouter();
   const signOut = useSignOut();
 
   async function handleSignOut() {
     try {
       await signOut.mutateAsync();
-      router.push(authRoutes.signIn);
-      router.refresh();
     } catch {
-      router.push(authRoutes.signIn);
-      router.refresh();
+      toast.error("Unable to sign out. Please try again.");
     }
   }
 
@@ -25,7 +21,7 @@ export default function SignOutButton() {
       type="button"
       variant="ghost"
       size="sm"
-      className="gap-2 cursor-pointer"
+      className="cursor-pointer gap-2"
       onClick={handleSignOut}
       disabled={signOut.isPending}
     >

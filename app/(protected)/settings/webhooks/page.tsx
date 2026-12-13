@@ -14,6 +14,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { toast } from "sonner";
+import { createWebhookSchema } from "@/schemas/webhooks";
 import { WebhookCard, CreateWebhookDialog } from "@/components/settings";
 import { EmptyState } from "@/components/shared";
 import type { WebhookItem } from "@/core/webhooks/entity";
@@ -32,28 +33,33 @@ export default function WebhooksPage() {
   const [selectedEvents, setSelectedEvents] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
 
-  const { data, isLoading } = useWebhooks();
+  const { data, isLoading, isError, error: loadError } = useWebhooks();
   const createMutation = useCreateWebhook();
   const toggleMutation = useUpdateWebhook();
   const deleteMutation = useDeleteWebhook();
 
   function handleCreate() {
-    createMutation.mutate(
-      { name, url, events: selectedEvents },
-      {
-        onSuccess: () => {
-          setCreateOpen(false);
-          setName("");
-          setUrl("");
-          setSelectedEvents([]);
-          toast.success("Webhook created.");
-        },
-        onError: (err) => {
-          setError(err.message);
-          toast.error(err.message);
-        },
+    const result = createWebhookSchema.safeParse({ name, url, events: selectedEvents });
+    if (!result.success) {
+      const message = result.error.issues[0]?.message ?? "Invalid webhook settings.";
+      setError(message);
+      toast.error(message);
+      return;
+    }
+    setError(null);
+    createMutation.mutate(result.data, {
+      onSuccess: () => {
+        setCreateOpen(false);
+        setName("");
+        setUrl("");
+        setSelectedEvents([]);
+        toast.success("Webhook created.");
       },
-    );
+      onError: (err) => {
+        setError(err.message);
+        toast.error(err.message);
+      },
+    });
   }
 
   function handleToggle(id: string, isActive: boolean) {
@@ -86,19 +92,25 @@ export default function WebhooksPage() {
     );
   }
 
+  if (isError)
+    return (
+      <div role="alert" className="text-danger">
+        {loadError?.message ?? "Unable to load webhook settings."}
+      </div>
+    );
+
   return (
     <div>
       <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="font-display text-2xl font-semibold text-foreground">
-            Webhooks
-          </h1>
-          <p className="text-sm text-muted-foreground">
+          <h1 className="font-display text-foreground text-2xl font-semibold">Webhooks</h1>
+          <p className="text-muted-foreground text-sm">
             Send real-time event notifications to your endpoints.
           </p>
         </div>
         <Button
           size="sm"
+          disabled={isLoading}
           onClick={() => {
             setError(null);
             setCreateOpen(true);
@@ -110,7 +122,7 @@ export default function WebhooksPage() {
       </div>
 
       {error && (
-        <div className="mb-4 rounded-card border border-danger/20 bg-danger/5 px-4 py-3 text-sm text-danger">
+        <div className="rounded-card border-danger/20 bg-danger/5 text-danger mb-4 border px-4 py-3 text-sm">
           {error}
         </div>
       )}
@@ -118,11 +130,8 @@ export default function WebhooksPage() {
       <div className="space-y-3">
         {isLoading ? (
           Array.from({ length: 2 }).map((_, i) => (
-            <div
-              key={i}
-              className="rounded-card border border-border bg-card p-5 shadow-cf-1"
-            >
-              <div className="h-3 w-48 animate-pulse rounded bg-secondary" />
+            <div key={i} className="rounded-card border-border bg-card shadow-cf-1 border p-5">
+              <div className="bg-secondary h-3 w-48 animate-pulse rounded" />
             </div>
           ))
         ) : webhooks.length === 0 ? (
@@ -167,14 +176,14 @@ export default function WebhooksPage() {
           <AlertDialogHeader>
             <AlertDialogTitle>Delete webhook?</AlertDialogTitle>
             <AlertDialogDescription>
-              <strong>{deleteTarget?.name}</strong> will be permanently deleted
-              and stop receiving events.
+              <strong>{deleteTarget?.name}</strong> will be permanently deleted and stop receiving
+              events.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel className="cursor-pointer">Cancel</AlertDialogCancel>
             <AlertDialogAction
-              className="bg-danger text-white hover:bg-danger/90 cursor-pointer"
+              className="bg-danger hover:bg-danger/90 cursor-pointer text-white"
               onClick={() => deleteTarget && handleDelete(deleteTarget.id)}
             >
               Delete

@@ -1,4 +1,7 @@
+import type { ModulePermissions } from "@/config/role-permissions";
+
 export type TaskDetail = {
+  access: ModulePermissions;
   id: string;
   title: string;
   description: string | null;
@@ -63,11 +66,13 @@ export type TaskAttachment = {
 };
 
 export type SignedUploadParams = {
-  signature: string;
-  timestamp: number;
-  cloudName: string;
-  apiKey: string;
-  folder: string;
+  uploadUrl: string;
+  taskId: string;
+  maxBytes: number;
+  uploadIntentId: string;
+  publicId: string;
+  resourceType: "image" | "video" | "raw";
+  expiresAt: string;
 };
 
 export function formatActivityLabel(action: string): string {
@@ -222,10 +227,15 @@ export function formatActivityMessage(
 /** Format total minutes as a compact string (mirrors lib/tasks-shared) */
 function formatEstimateMinutes(mins: number): string {
   let rem = mins;
-  const W = 5 * 8 * 60, D = 8 * 60, H = 60;
-  const w = Math.floor(rem / W); rem %= W;
-  const d = Math.floor(rem / D); rem %= D;
-  const h = Math.floor(rem / H); rem %= H;
+  const W = 5 * 8 * 60,
+    D = 8 * 60,
+    H = 60;
+  const w = Math.floor(rem / W);
+  rem %= W;
+  const d = Math.floor(rem / D);
+  rem %= D;
+  const h = Math.floor(rem / H);
+  rem %= H;
   const m = rem;
   return [w && `${w}w`, d && `${d}d`, h && `${h}h`, m && `${m}m`].filter(Boolean).join(" ");
 }

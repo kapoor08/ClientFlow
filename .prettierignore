@@ -4,7 +4,8 @@ node_modules
 .turbo
 build
 dist
-coverage
+/coverage
+.lighthouseci
 playwright-report
 test-results
 db/migrations

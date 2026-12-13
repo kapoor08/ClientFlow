@@ -1,11 +1,17 @@
 "use client";
+import { useCursorQuery } from "@/core/infrastructure/use-cursor-query";
+import { HistoryPager } from "@/components/shared/HistoryPager";
+import type { HistoryPageInfo } from "@/schemas/history-pagination";
 
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { workspaceFetch } from "@/core/infrastructure/workspace-fetch";
+
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Trash2, Loader2, Clock, ChevronDown, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { formatDistanceToNow } from "date-fns";
 import { toast } from "sonner";
 import { minutesToEstimate } from "@/components/form";
+import { useTimeEntryAccess } from "@/core/time-entries/useAccess";
 
 export type TimeEntryRow = {
   id: string;
@@ -48,30 +54,36 @@ export function TimeEntriesList({
   currentUserId,
   defaultExpanded = false,
 }: Props) {
+  const access = useTimeEntryAccess();
   const qc = useQueryClient();
   const [expanded, setExpanded] = useState(defaultExpanded);
 
   const queryKey = getKey(taskId, projectId);
 
-  const { data, isLoading } = useQuery({
+  const history = useCursorQuery({
     queryKey,
-    queryFn: async (): Promise<{ entries: TimeEntryRow[] }> => {
+    queryFn: async (
+      cursor,
+      signal,
+    ): Promise<{ entries: TimeEntryRow[]; totalMinutes?: number; pageInfo?: HistoryPageInfo }> => {
       const qs = new URLSearchParams();
+      if (cursor) qs.set("cursor", cursor);
       if (taskId) qs.set("taskId", taskId);
       else if (projectId) qs.set("projectId", projectId);
-      const res = await fetch(`/api/time-entries?${qs.toString()}`);
+      const res = await workspaceFetch(`/api/time-entries?${qs.toString()}`, { signal });
       if (!res.ok) throw new Error("Failed to load time entries");
       return res.json();
     },
-    enabled: !!(taskId || projectId),
+    enabled: access.visible && (!taskId || access.canReadTasks) && !!(taskId || projectId),
   });
 
-  const entries = data?.entries ?? [];
-  const totalMinutes = entries.reduce((sum, e) => sum + e.minutes, 0);
+  const { data, isLoading } = history;
+  const entries = history.isError ? [] : (data?.entries ?? []);
+  const totalMinutes = data?.totalMinutes ?? entries.reduce((sum, e) => sum + e.minutes, 0);
 
   const deleteMutation = useMutation({
     mutationFn: async (id: string) => {
-      const res = await fetch(`/api/time-entries/${id}`, { method: "DELETE" });
+      const res = await workspaceFetch(`/api/time-entries/${id}`, { method: "DELETE" });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         throw new Error((body as { error?: string }).error ?? "Failed to delete entry");
@@ -86,7 +98,11 @@ export function TimeEntriesList({
     },
   });
 
-  if (entries.length === 0 && !isLoading) {
+  if (
+    !access.visible ||
+    (taskId && !access.canReadTasks) ||
+    (entries.length === 0 && !isLoading && !history.isOlder && !history.isError)
+  ) {
     return null;
   }
 
@@ -119,7 +135,8 @@ export function TimeEntriesList({
             </div>
           ) : (
             entries.map((entry) => {
-              const canDelete = entry.userId === currentUserId;
+              const canDelete =
+                access.canDelete && (entry.userId === currentUserId || access.canDeleteOthers);
               return (
                 <div
                   key={entry.id}
@@ -161,6 +178,18 @@ export function TimeEntriesList({
             })
           )}
         </div>
+      )}
+      {expanded && (
+        <HistoryPager
+          pageInfo={data?.pageInfo}
+          isOlder={history.isOlder}
+          isFetching={history.isFetching}
+          onOlder={history.older}
+          onNewer={history.newer}
+          onLatest={history.latest}
+          error={history.isError}
+          onRetry={() => void history.refetch()}
+        />
       )}
     </div>
   );

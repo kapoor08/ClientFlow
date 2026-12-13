@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo, type ReactNode } from "react";
-import { parseAsInteger, parseAsString, useQueryState, useQueryStates } from "nuqs";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { parseAsInteger, parseAsString, useQueryStates } from "nuqs";
 import { DataTable } from "./DataTable";
 import { FiltersPopover, type FilterOption } from "./FiltersPopover";
 import type { ColumnDef } from "./types";
@@ -78,7 +78,7 @@ export function LocalDataTable<T>({
     order: parseAsString.withDefault("asc"),
   });
 
-  const filterValues = useFilterValues(filters);
+  const { values: filterValues, setValue: setFilterValue } = useFilterValues(filters);
 
   const { pagedData, pagination } = useMemo(() => {
     let rows = data;
@@ -128,7 +128,7 @@ export function LocalDataTable<T>({
           label: f.label,
           options: f.options,
           value: filterValues[f.key] ?? "",
-          onChange: filterValues.setters[f.key],
+          onChange: (value: string) => setFilterValue(f.key, value),
         }))}
       />
     ) : undefined;
@@ -151,39 +151,63 @@ export function LocalDataTable<T>({
 // ─── Hooks ───────────────────────────────────────────────────────────────────
 
 /**
- * Reads each filter's URL param into a flat map plus exposes per-key setters.
- * Filter-state hooks must be called unconditionally in the same order on every
- * render, so we cap the supported count and call all hooks - the unused slots
- * just track an empty key that nothing else references.
+ * A single hook owns a dynamic parser map. Retiring keys remain registered
+ * until their URL deletion has flushed: Nuqs ignores writes to unknown keys.
+ * Only keys removed from this mounted table's configuration are retired.
  */
-const MAX_FILTERS = 6;
-
-function useFilterValues<T>(
-  filters: LocalFilterConfig<T>[] | undefined,
-): Record<string, string> & { setters: Record<string, (value: string) => void> } {
-  const list = filters ?? [];
-  if (list.length > MAX_FILTERS) {
-    throw new Error(`LocalDataTable supports at most ${MAX_FILTERS} filters`);
+function useFilterValues<T>(filters: LocalFilterConfig<T>[] | undefined) {
+  // Sorting makes parser ownership independent of dropdown display order.
+  const signature = JSON.stringify(
+    [...new Set((filters ?? []).map((filter) => filter.key))].sort(),
+  );
+  const [configuration, setConfiguration] = useState(() => ({
+    signature,
+    keys: JSON.parse(signature) as string[],
+    retiring: [] as string[],
+  }));
+  if (configuration.signature !== signature) {
+    const keys = JSON.parse(signature) as string[];
+    setConfiguration({
+      signature,
+      keys,
+      retiring: [...new Set([...configuration.keys, ...configuration.retiring])].filter(
+        (key) => !keys.includes(key),
+      ),
+    });
   }
 
-  // Slot 0..MAX_FILTERS-1: each calls its own hook (must be unconditional).
-  const slots = Array.from({ length: MAX_FILTERS }, (_, i) => {
-    const cfg = list[i];
-    const key = cfg ? cfg.key : `__lt_unused_${i}`;
-    // eslint-disable-next-line react-hooks/rules-of-hooks
-    return useQueryState(
+  const parsers = Object.fromEntries(
+    [...configuration.keys, ...configuration.retiring].map((key) => [
       key,
-      parseAsString.withDefault("").withOptions({ shallow: false, clearOnDefault: true }),
+      parseAsString.withDefault(""),
+    ]),
+  );
+  const [values, setValues] = useQueryStates(parsers, { shallow: false, clearOnDefault: true });
+
+  useEffect(() => {
+    if (!configuration.retiring.length) return;
+    let active = true;
+    void setValues(Object.fromEntries(configuration.retiring.map((key) => [key, null]))).then(
+      () => {
+        if (active) {
+          setConfiguration((current) =>
+            current === configuration ? { ...current, retiring: [] } : current,
+          );
+        }
+      },
+      // Keep failed retirements registered so a later configuration change
+      // can retry; do not leave an unhandled automatic-cleanup rejection.
+      () => undefined,
     );
-  });
+    return () => {
+      active = false;
+    };
+  }, [configuration, setValues]);
 
-  const values: Record<string, string> = {};
-  const setters: Record<string, (value: string) => void> = {};
-  list.forEach((f, i) => {
-    const [v, setV] = slots[i];
-    values[f.key] = v;
-    setters[f.key] = (value: string) => setV(value || null);
-  });
-
-  return Object.assign(values, { setters });
+  return {
+    values,
+    setValue: (key: string, value: string) => {
+      void setValues({ [key]: value || null });
+    },
+  };
 }

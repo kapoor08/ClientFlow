@@ -1,7 +1,10 @@
+import type { BillingEventPlan } from "./event-plan";
+import { stageProviderInvoice } from "./provider-invoice";
+import { DeferredBillingEvent } from "./event-ordering";
 import "server-only";
 
 import type Stripe from "stripe";
-import { and, count, eq, or } from "drizzle-orm";
+import { and, count, eq, or, sql } from "drizzle-orm";
 import { stripe, withStripeBreaker } from "@/server/third-party/stripe";
 import { db } from "@/server/db/client";
 import {
@@ -14,19 +17,14 @@ import {
   invoices,
 } from "@/db/schema";
 import { user } from "@/db/auth-schema";
-import {
-  onPaymentFailed,
-  onInvoiceAvailable,
-  onSubscriptionChanged,
-} from "@/server/email/triggers";
-import { dispatchWebhookEvent } from "@/server/webhooks/dispatch";
+
 import {
   getSubscriptionPeriod,
   getSubscriptionIdFromInvoice,
   resolveSubscriptionChangeType,
 } from "@/server/billing/webhook-helpers";
 import { logger } from "@/server/observability/logger";
-import { captureServerEvent, orgDistinctId } from "@/lib/analytics/server";
+import { orgDistinctId } from "@/lib/analytics/server";
 import { FUNNEL_EVENTS } from "@/lib/analytics/events";
 import {
   calculateGstFromGross,
@@ -64,141 +62,111 @@ async function getOrgBillingContext(orgId: string) {
   };
 }
 
-async function handleCheckoutCompleted(session: Stripe.Checkout.Session) {
-  const organizationId = session.metadata?.organizationId;
-  const planCode = session.metadata?.planCode;
-  const stripeCustomerId = typeof session.customer === "string" ? session.customer : null;
-  const stripeSubscriptionId =
-    typeof session.subscription === "string" ? session.subscription : null;
-
-  if (!organizationId || !planCode || !stripeCustomerId || !stripeSubscriptionId) {
-    logger.error("webhook.checkout_completed.missing_metadata", null, {
-      organizationId,
-      planCode,
-      hasCustomer: !!stripeCustomerId,
-      hasSubscription: !!stripeSubscriptionId,
-    });
-    return;
-  }
-
-  const [plan] = await db
-    .select({ id: plans.id })
-    .from(plans)
-    .where(eq(plans.code, planCode))
-    .limit(1);
-
-  if (!plan) {
-    logger.error("webhook.checkout_completed.plan_not_found", null, { planCode });
-    return;
-  }
-
-  const stripeSub = await withStripeBreaker("subscriptions.retrieve", () =>
-    stripe.subscriptions.retrieve(stripeSubscriptionId),
+async function handleCheckoutCompleted(session: Stripe.Checkout.Session, work: BillingEventPlan) {
+  const subscriptionId =
+    typeof session.subscription === "string" ? session.subscription : session.subscription?.id;
+  if (!subscriptionId) throw new DeferredBillingEvent();
+  const current = await withStripeBreaker("subscriptions.retrieve", () =>
+    stripe.subscriptions.retrieve(subscriptionId),
   );
-  const { periodStart, periodEnd, trialEnd } = getSubscriptionPeriod(stripeSub);
-  const subscriptionId = createId();
-
-  await db.insert(subscriptions).values({
-    id: subscriptionId,
-    organizationId,
-    planId: plan.id,
-    status: stripeSub.status,
-    billingCycle: stripeSub.items.data[0]?.plan.interval ?? "month",
-    startedAt: new Date(stripeSub.start_date * 1000),
-    currentPeriodStart: periodStart ? new Date(periodStart * 1000) : null,
-    currentPeriodEnd: periodEnd ? new Date(periodEnd * 1000) : null,
-    cancelAtPeriodEnd: stripeSub.cancel_at_period_end,
-    trialEndsAt: trialEnd ? new Date(trialEnd * 1000) : null,
-    stripeCustomerId,
-    stripeSubscriptionId,
-  });
-
-  await db
-    .insert(organizationCurrentSubscriptions)
-    .values({
-      id: createId(),
-      organizationId,
-      subscriptionId,
-    })
-    .onConflictDoUpdate({
-      target: organizationCurrentSubscriptions.organizationId,
-      set: { subscriptionId, updatedAt: new Date() },
-    });
+  if (
+    current.id !== subscriptionId ||
+    (session.metadata?.organizationId &&
+      current.metadata?.organizationId &&
+      session.metadata.organizationId !== current.metadata.organizationId)
+  )
+    throw new Error("Incompatible subscription identity.");
+  await upsertSubscriptionFromStripe(current, work);
 }
 
-async function upsertSubscriptionFromStripe(stripeSub: Stripe.Subscription) {
-  const stripeSubscriptionId = stripeSub.id;
-  const { periodStart, periodEnd, trialEnd } = getSubscriptionPeriod(stripeSub);
-  const organizationId = stripeSub.metadata?.organizationId;
-  const planCode = stripeSub.metadata?.planCode;
-
-  const [existingSub] = await db
+async function upsertSubscriptionFromStripe(
+  stripeSub: Stripe.Subscription,
+  work: BillingEventPlan,
+) {
+  const [existing] = await db
     .select({
       id: subscriptions.id,
       organizationId: subscriptions.organizationId,
       planId: subscriptions.planId,
     })
     .from(subscriptions)
-    .where(eq(subscriptions.stripeSubscriptionId, stripeSubscriptionId))
+    .where(eq(subscriptions.stripeSubscriptionId, stripeSub.id))
     .limit(1);
-
-  if (existingSub) return existingSub;
-
-  if (!organizationId || !planCode) {
-    logger.error("webhook.subscription_created.missing_metadata", null, {
-      stripeSubscriptionId,
-      organizationId,
-      planCode,
-    });
-    return null;
-  }
-
+  if (
+    existing &&
+    stripeSub.metadata?.organizationId &&
+    existing.organizationId !== stripeSub.metadata.organizationId
+  )
+    throw new Error("Incompatible subscription ownership.");
+  const organizationId = existing?.organizationId ?? stripeSub.metadata?.organizationId;
+  if (!organizationId) throw new DeferredBillingEvent();
+  const priceId = stripeSub.items.data[0]?.price?.id;
   const [plan] = await db
     .select({ id: plans.id })
     .from(plans)
-    .where(eq(plans.code, planCode))
+    .where(
+      priceId
+        ? or(eq(plans.stripeMonthlyPriceId, priceId), eq(plans.stripeYearlyPriceId, priceId))
+        : eq(plans.code, stripeSub.metadata?.planCode ?? ""),
+    )
     .limit(1);
-
-  if (!plan) {
-    logger.error("webhook.subscription_created.plan_not_found", null, { planCode });
-    return null;
-  }
-
-  const stripeCustomerId = typeof stripeSub.customer === "string" ? stripeSub.customer : null;
-  const subscriptionId = createId();
-
-  await db.insert(subscriptions).values({
-    id: subscriptionId,
+  if (!plan) throw new DeferredBillingEvent();
+  const { periodStart, periodEnd, trialEnd } = getSubscriptionPeriod(stripeSub);
+  const subscriptionId = existing?.id ?? createId();
+  const startedAt = new Date(stripeSub.start_date * 1000);
+  const values = {
     organizationId,
     planId: plan.id,
     status: stripeSub.status,
     billingCycle: stripeSub.items.data[0]?.plan.interval ?? "month",
-    startedAt: new Date(stripeSub.start_date * 1000),
+    startedAt,
     currentPeriodStart: periodStart ? new Date(periodStart * 1000) : null,
     currentPeriodEnd: periodEnd ? new Date(periodEnd * 1000) : null,
     cancelAtPeriodEnd: stripeSub.cancel_at_period_end,
+    canceledAt: stripeSub.canceled_at ? new Date(stripeSub.canceled_at * 1000) : null,
+    endedAt: stripeSub.ended_at ? new Date(stripeSub.ended_at * 1000) : null,
     trialEndsAt: trialEnd ? new Date(trialEnd * 1000) : null,
-    stripeCustomerId,
-    stripeSubscriptionId,
-  });
-
-  await db
-    .insert(organizationCurrentSubscriptions)
-    .values({
-      id: createId(),
-      organizationId,
-      subscriptionId,
-    })
-    .onConflictDoUpdate({
-      target: organizationCurrentSubscriptions.organizationId,
-      set: { subscriptionId, updatedAt: new Date() },
-    });
-
+    stripeCustomerId:
+      typeof stripeSub.customer === "string"
+        ? stripeSub.customer
+        : (stripeSub.customer?.id ?? null),
+    stripeSubscriptionId: stripeSub.id,
+  };
+  // Serialize provider updates to this organization's current link. This is a
+  // separate batch statement: after waiting, later statements get a fresh
+  // READ COMMITTED snapshot of any competing subscription and link commit.
+  work.queries.push(
+    db.execute(
+      sql`select ${organizations.id} from ${organizations} where ${organizations.id} = ${organizationId} for update`,
+    ),
+  );
+  work.queries.push(
+    existing
+      ? db
+          .update(subscriptions)
+          .set({ ...values, updatedAt: new Date() })
+          .where(eq(subscriptions.id, subscriptionId))
+      : db.insert(subscriptions).values({ id: subscriptionId, ...values }),
+  );
+  // A delayed older subscription must not replace a newer current subscription.
+  work.queries.push(
+    db
+      .insert(organizationCurrentSubscriptions)
+      .values({ id: createId(), organizationId, subscriptionId })
+      .onConflictDoUpdate({
+        target: organizationCurrentSubscriptions.organizationId,
+        set: { subscriptionId, updatedAt: new Date() },
+        // Explicit outer identifiers avoid Drizzle binding an unqualified id
+        // inside this correlated subquery instead of the existing link's value.
+        setWhere: sql`exists (select 1 from ${subscriptions} as prior where prior.id = ${sql.identifier("organization_current_subscriptions")}.${sql.identifier("subscription_id")}
+        and (prior.stripe_subscription_id is null or coalesce(prior.started_at, timestamp 'epoch') <= ${startedAt.toISOString()}::timestamp))`,
+      }),
+  );
   return { id: subscriptionId, organizationId, planId: plan.id };
 }
 
-async function handleSubscriptionCreated(stripeSub: Stripe.Subscription) {
-  const result = await upsertSubscriptionFromStripe(stripeSub);
+async function handleSubscriptionCreated(stripeSub: Stripe.Subscription, work: BillingEventPlan) {
+  const result = await upsertSubscriptionFromStripe(stripeSub, work);
   if (!result) return;
 
   try {
@@ -209,25 +177,29 @@ async function handleSubscriptionCreated(stripeSub: Stripe.Subscription) {
     if (ctx) {
       const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "";
       const planName = planRows?.[0]?.name ?? "Your plan";
-      await onSubscriptionChanged({
-        owner: ctx.owner,
-        org: ctx.org,
-        changeType: "upgraded",
-        oldPlan: "-",
-        newPlan: planName,
-        billingUrl: `${appUrl}/settings/billing`,
+      work.effects.push({
+        kind: "subscription_changed",
+        input: {
+          owner: ctx.owner,
+          org: ctx.org,
+          changeType: "upgraded",
+          oldPlan: "-",
+          newPlan: planName,
+          billingUrl: `${appUrl}/settings/billing`,
+        },
       });
     }
   } catch (err) {
     logger.error("webhook.subscription_created.welcome_email_failed", err, {
       organizationId: result.organizationId,
     });
+
+    throw err;
   }
 }
 
-async function handleSubscriptionUpdated(stripeSub: Stripe.Subscription) {
+async function handleSubscriptionUpdated(stripeSub: Stripe.Subscription, work: BillingEventPlan) {
   const stripeSubscriptionId = stripeSub.id;
-  const { periodStart, periodEnd, trialEnd } = getSubscriptionPeriod(stripeSub);
 
   const [existingSub] = await db
     .select({
@@ -241,7 +213,7 @@ async function handleSubscriptionUpdated(stripeSub: Stripe.Subscription) {
     .limit(1);
 
   if (!existingSub) {
-    await upsertSubscriptionFromStripe(stripeSub);
+    await upsertSubscriptionFromStripe(stripeSub, work);
     return;
   }
 
@@ -275,14 +247,17 @@ async function handleSubscriptionUpdated(stripeSub: Stripe.Subscription) {
             ),
           )
           .limit(1);
-        void captureServerEvent({
-          distinctId: orgDistinctId(existingSub.organizationId),
-          event: FUNNEL_EVENTS.planUpgraded,
-          properties: {
-            organizationId: existingSub.organizationId,
-            fromPlanCode: storedPlan.code,
-            toPlanCode: newPlan?.code ?? "unknown",
-            stripePriceId: newPriceId,
+        work.effects.push({
+          kind: "analytics",
+          input: {
+            distinctId: orgDistinctId(existingSub.organizationId),
+            event: FUNNEL_EVENTS.planUpgraded,
+            properties: {
+              organizationId: existingSub.organizationId,
+              fromPlanCode: storedPlan.code,
+              toPlanCode: newPlan?.code ?? "unknown",
+              stripePriceId: newPriceId,
+            },
           },
         });
       }
@@ -291,21 +266,12 @@ async function handleSubscriptionUpdated(stripeSub: Stripe.Subscription) {
         organizationId: existingSub.organizationId,
         reason: err instanceof Error ? err.message : String(err),
       });
+
+      throw err;
     }
   }
 
-  await db
-    .update(subscriptions)
-    .set({
-      status: stripeSub.status,
-      currentPeriodStart: periodStart ? new Date(periodStart * 1000) : null,
-      currentPeriodEnd: periodEnd ? new Date(periodEnd * 1000) : null,
-      cancelAtPeriodEnd: stripeSub.cancel_at_period_end,
-      canceledAt: stripeSub.canceled_at ? new Date(stripeSub.canceled_at * 1000) : null,
-      trialEndsAt: trialEnd ? new Date(trialEnd * 1000) : null,
-      updatedAt: new Date(),
-    })
-    .where(eq(subscriptions.stripeSubscriptionId, stripeSubscriptionId));
+  await upsertSubscriptionFromStripe(stripeSub, work);
 
   if (existingSub.organizationId) {
     const changeType = resolveSubscriptionChangeType(
@@ -324,13 +290,16 @@ async function handleSubscriptionUpdated(stripeSub: Stripe.Subscription) {
       ]);
       if (ctx) {
         const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "";
-        await onSubscriptionChanged({
-          owner: ctx.owner,
-          org: ctx.org,
-          changeType,
-          oldPlan: planRows?.[0]?.name ?? "Current plan",
-          newPlan: planRows?.[0]?.name ?? "Current plan",
-          billingUrl: `${appUrl}/settings/billing`,
+        work.effects.push({
+          kind: "subscription_changed",
+          input: {
+            owner: ctx.owner,
+            org: ctx.org,
+            changeType,
+            oldPlan: planRows?.[0]?.name ?? "Current plan",
+            newPlan: planRows?.[0]?.name ?? "Current plan",
+            billingUrl: `${appUrl}/settings/billing`,
+          },
         });
       }
     } catch (err) {
@@ -338,23 +307,17 @@ async function handleSubscriptionUpdated(stripeSub: Stripe.Subscription) {
         stripeSubscriptionId,
         organizationId: existingSub.organizationId,
       });
+
+      throw err;
     }
   }
 }
 
-async function handleSubscriptionDeleted(stripeSub: Stripe.Subscription) {
-  await db
-    .update(subscriptions)
-    .set({
-      status: "canceled",
-      canceledAt: new Date(),
-      endedAt: new Date(),
-      updatedAt: new Date(),
-    })
-    .where(eq(subscriptions.stripeSubscriptionId, stripeSub.id));
+async function handleSubscriptionDeleted(stripeSub: Stripe.Subscription, work: BillingEventPlan) {
+  await upsertSubscriptionFromStripe(stripeSub, work);
 }
 
-async function handleInvoicePaid(stripeInvoice: Stripe.Invoice) {
+async function handleInvoicePaid(stripeInvoice: Stripe.Invoice, work: BillingEventPlan) {
   const stripeSubscriptionId = getSubscriptionIdFromInvoice(stripeInvoice);
   if (!stripeSubscriptionId) return;
 
@@ -364,7 +327,7 @@ async function handleInvoicePaid(stripeInvoice: Stripe.Invoice) {
     .where(eq(subscriptions.stripeSubscriptionId, stripeSubscriptionId))
     .limit(1);
 
-  if (!sub) return;
+  if (!sub) throw new DeferredBillingEvent();
 
   const paidAt = stripeInvoice.status_transitions?.paid_at
     ? new Date(stripeInvoice.status_transitions.paid_at * 1000)
@@ -420,57 +383,35 @@ async function handleInvoicePaid(stripeInvoice: Stripe.Invoice) {
   }
 
   const [existing] = await db
-    .select({ id: invoices.id })
+    .select({ id: invoices.id, status: invoices.status })
     .from(invoices)
     .where(eq(invoices.externalInvoiceId, stripeInvoice.id))
     .limit(1);
 
-  if (existing) {
-    await db
-      .update(invoices)
-      .set({
-        status: "paid",
-        amountDueCents: stripeInvoice.amount_due,
-        amountPaidCents: stripeInvoice.amount_paid,
-        currencyCode: stripeInvoice.currency.toUpperCase(),
-        invoiceUrl: stripeInvoice.hosted_invoice_url ?? null,
-        paidAt,
-        dunningStage: 0,
-        lastDunningAt: null,
-        ...(gstSnapshot
-          ? {
-              subtotalCents: gstSnapshot.subtotalCents,
-              taxBreakdown: gstSnapshot.taxBreakdown,
-              gstinAtInvoice: gstSnapshot.gstinAtInvoice,
-              hsnSacCode: gstSnapshot.hsnSacCode,
-            }
-          : {}),
-        updatedAt: new Date(),
-      })
-      .where(eq(invoices.id, existing.id));
-  } else {
-    await db.insert(invoices).values({
-      id: createId(),
-      organizationId: sub.organizationId,
-      subscriptionId: sub.id,
-      externalInvoiceId: stripeInvoice.id,
-      number: stripeInvoice.number ?? stripeInvoice.id,
-      status: "paid",
-      amountDueCents: stripeInvoice.amount_due,
-      amountPaidCents: stripeInvoice.amount_paid,
-      currencyCode: stripeInvoice.currency.toUpperCase(),
-      invoiceUrl: stripeInvoice.hosted_invoice_url ?? null,
-      paidAt,
-      ...(gstSnapshot
-        ? {
-            subtotalCents: gstSnapshot.subtotalCents,
-            taxBreakdown: gstSnapshot.taxBreakdown,
-            gstinAtInvoice: gstSnapshot.gstinAtInvoice,
-            hsnSacCode: gstSnapshot.hsnSacCode,
-          }
-        : {}),
-    });
-  }
+  stageProviderInvoice(work, {
+    id: createId(),
+    organizationId: sub.organizationId,
+    subscriptionId: sub.id,
+    externalInvoiceId: stripeInvoice.id,
+    number: stripeInvoice.number ?? stripeInvoice.id,
+    status: "paid",
+    amountDueCents: stripeInvoice.amount_due,
+    amountPaidCents: stripeInvoice.amount_paid,
+    currencyCode: stripeInvoice.currency.toUpperCase(),
+    invoiceUrl: stripeInvoice.hosted_invoice_url ?? null,
+    dueAt: stripeInvoice.due_date ? new Date(stripeInvoice.due_date * 1000) : null,
+    paidAt,
+    ...(gstSnapshot
+      ? {
+          subtotalCents: gstSnapshot.subtotalCents,
+          taxBreakdown: gstSnapshot.taxBreakdown,
+          gstinAtInvoice: gstSnapshot.gstinAtInvoice,
+          hsnSacCode: gstSnapshot.hsnSacCode,
+        }
+      : {}),
+  });
+
+  if (existing && ["paid", "refunded", "partially_refunded"].includes(existing.status)) return;
 
   // Activation funnel: first paid invoice for this org.
   try {
@@ -478,14 +419,17 @@ async function handleInvoicePaid(stripeInvoice: Stripe.Invoice) {
       .select({ value: count() })
       .from(invoices)
       .where(and(eq(invoices.organizationId, sub.organizationId), eq(invoices.status, "paid")));
-    if (paidCount === 1) {
-      void captureServerEvent({
-        distinctId: orgDistinctId(sub.organizationId),
-        event: FUNNEL_EVENTS.firstInvoicePaid,
-        properties: {
-          organizationId: sub.organizationId,
-          amountPaidCents: stripeInvoice.amount_paid,
-          currency: stripeInvoice.currency,
+    if (paidCount + (existing?.status === "paid" ? 0 : 1) === 1) {
+      work.effects.push({
+        kind: "analytics",
+        input: {
+          distinctId: orgDistinctId(sub.organizationId),
+          event: FUNNEL_EVENTS.firstInvoicePaid,
+          properties: {
+            organizationId: sub.organizationId,
+            amountPaidCents: stripeInvoice.amount_paid,
+            currency: stripeInvoice.currency,
+          },
         },
       });
     }
@@ -494,19 +438,28 @@ async function handleInvoicePaid(stripeInvoice: Stripe.Invoice) {
       organizationId: sub.organizationId,
       reason: err instanceof Error ? err.message : String(err),
     });
+
+    throw err;
   }
 
   try {
-    await dispatchWebhookEvent(sub.organizationId, "invoice.paid", {
-      externalInvoiceId: stripeInvoice.id,
-      amountPaid: stripeInvoice.amount_paid,
-      currency: stripeInvoice.currency,
+    work.effects.push({
+      kind: "webhook",
+      organizationId: sub.organizationId,
+      event: "invoice.paid",
+      payload: {
+        externalInvoiceId: stripeInvoice.id,
+        amountPaid: stripeInvoice.amount_paid,
+        currency: stripeInvoice.currency,
+      },
     });
   } catch (err) {
     logger.error("webhook.invoice_paid.dispatch_failed", err, {
       organizationId: sub.organizationId,
       externalInvoiceId: stripeInvoice.id,
     });
+
+    throw err;
   }
 
   try {
@@ -516,21 +469,24 @@ async function handleInvoicePaid(stripeInvoice: Stripe.Invoice) {
         style: "currency",
         currency: stripeInvoice.currency.toUpperCase(),
       }).format(stripeInvoice.amount_paid / 100);
-      await onInvoiceAvailable({
-        owner: ctx.owner,
-        org: ctx.org,
-        invoice: {
-          number: stripeInvoice.number ?? stripeInvoice.id,
-          amountDue: amountFormatted,
-          dueDate: stripeInvoice.due_date
-            ? new Date(stripeInvoice.due_date * 1000).toLocaleDateString("en-US", {
-                year: "numeric",
-                month: "long",
-                day: "numeric",
-              })
-            : "-",
+      work.effects.push({
+        kind: "invoice_available",
+        input: {
+          owner: ctx.owner,
+          org: ctx.org,
+          invoice: {
+            number: stripeInvoice.number ?? stripeInvoice.id,
+            amountDue: amountFormatted,
+            dueDate: stripeInvoice.due_date
+              ? new Date(stripeInvoice.due_date * 1000).toLocaleDateString("en-US", {
+                  year: "numeric",
+                  month: "long",
+                  day: "numeric",
+                })
+              : "-",
+          },
+          invoiceUrl: stripeInvoice.hosted_invoice_url ?? "",
         },
-        invoiceUrl: stripeInvoice.hosted_invoice_url ?? "",
       });
     }
   } catch (err) {
@@ -538,10 +494,12 @@ async function handleInvoicePaid(stripeInvoice: Stripe.Invoice) {
       organizationId: sub.organizationId,
       externalInvoiceId: stripeInvoice.id,
     });
+
+    throw err;
   }
 }
 
-async function handleInvoicePaymentFailed(stripeInvoice: Stripe.Invoice) {
+async function handleInvoicePaymentFailed(stripeInvoice: Stripe.Invoice, work: BillingEventPlan) {
   const stripeSubscriptionId = getSubscriptionIdFromInvoice(stripeInvoice);
   if (!stripeSubscriptionId) return;
 
@@ -551,23 +509,29 @@ async function handleInvoicePaymentFailed(stripeInvoice: Stripe.Invoice) {
     .where(eq(subscriptions.stripeSubscriptionId, stripeSubscriptionId))
     .limit(1);
 
-  if (!sub) return;
+  if (!sub) throw new DeferredBillingEvent();
 
-  await db
-    .insert(invoices)
-    .values({
-      id: createId(),
-      organizationId: sub.organizationId,
-      subscriptionId: sub.id,
-      externalInvoiceId: stripeInvoice.id,
-      status: "payment_failed",
-      amountDueCents: stripeInvoice.amount_due,
-      amountPaidCents: 0,
-      currencyCode: stripeInvoice.currency.toUpperCase(),
-      invoiceUrl: stripeInvoice.hosted_invoice_url ?? null,
-      dueAt: stripeInvoice.due_date ? new Date(stripeInvoice.due_date * 1000) : null,
-    })
-    .onConflictDoNothing();
+  const [existing] = await db
+    .select({ status: invoices.status })
+    .from(invoices)
+    .where(eq(invoices.externalInvoiceId, stripeInvoice.id))
+    .limit(1);
+
+  stageProviderInvoice(work, {
+    id: createId(),
+    organizationId: sub.organizationId,
+    subscriptionId: sub.id,
+    externalInvoiceId: stripeInvoice.id,
+    number: stripeInvoice.number ?? stripeInvoice.id,
+    status: "payment_failed",
+    amountDueCents: stripeInvoice.amount_due,
+    amountPaidCents: 0,
+    currencyCode: stripeInvoice.currency.toUpperCase(),
+    invoiceUrl: stripeInvoice.hosted_invoice_url ?? null,
+    dueAt: stripeInvoice.due_date ? new Date(stripeInvoice.due_date * 1000) : null,
+  });
+
+  if (existing && ["paid", "refunded", "partially_refunded"].includes(existing.status)) return;
 
   try {
     const ctx = await getOrgBillingContext(sub.organizationId);
@@ -577,22 +541,25 @@ async function handleInvoicePaymentFailed(stripeInvoice: Stripe.Invoice) {
         currency: stripeInvoice.currency.toUpperCase(),
       }).format(stripeInvoice.amount_due / 100);
       const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "";
-      await onPaymentFailed({
-        owner: ctx.owner,
-        org: ctx.org,
-        invoice: {
-          number: stripeInvoice.number ?? stripeInvoice.id,
-          amountDue: amountFormatted,
-          dueDate: stripeInvoice.due_date
-            ? new Date(stripeInvoice.due_date * 1000).toLocaleDateString("en-US", {
-                year: "numeric",
-                month: "long",
-                day: "numeric",
-              })
-            : "-",
+      work.effects.push({
+        kind: "payment_failed",
+        input: {
+          owner: ctx.owner,
+          org: ctx.org,
+          invoice: {
+            number: stripeInvoice.number ?? stripeInvoice.id,
+            amountDue: amountFormatted,
+            dueDate: stripeInvoice.due_date
+              ? new Date(stripeInvoice.due_date * 1000).toLocaleDateString("en-US", {
+                  year: "numeric",
+                  month: "long",
+                  day: "numeric",
+                })
+              : "-",
+          },
+          failureReason: "Your card was declined.",
+          retryUrl: `${appUrl}/settings/billing`,
         },
-        failureReason: "Your card was declined.",
-        retryUrl: `${appUrl}/settings/billing`,
       });
     }
   } catch (err) {
@@ -600,10 +567,12 @@ async function handleInvoicePaymentFailed(stripeInvoice: Stripe.Invoice) {
       organizationId: sub.organizationId,
       externalInvoiceId: stripeInvoice.id,
     });
+
+    throw err;
   }
 }
 
-async function handleChargeRefunded(charge: Stripe.Charge) {
+async function handleChargeRefunded(charge: Stripe.Charge, work: BillingEventPlan) {
   // Newer Stripe SDK types narrow `charge.invoice` away from this Charge
   // type - it's still on the API payload, so we read through a typed lens.
   const invoiceField = (
@@ -625,78 +594,118 @@ async function handleChargeRefunded(charge: Stripe.Charge) {
       organizationId: invoices.organizationId,
       currencyCode: invoices.currencyCode,
       number: invoices.number,
+      isManual: invoices.isManual,
+      amountRefundedCents: invoices.amountRefundedCents,
     })
     .from(invoices)
     .where(eq(invoices.externalInvoiceId, externalInvoiceId))
     .limit(1);
 
-  if (!inv) {
+  if (!inv || inv.isManual) {
     logger.warn("webhook.charge_refunded.invoice_not_found", { externalInvoiceId });
-    return;
+    throw new DeferredBillingEvent();
   }
 
   const refundedAmount = charge.amount_refunded ?? 0;
+  if (refundedAmount <= inv.amountRefundedCents) return;
   const fullyRefunded = refundedAmount >= (charge.amount ?? 0);
   const reason = charge.refunds?.data?.[0]?.reason ?? charge.failure_message ?? null;
 
-  await db
-    .update(invoices)
-    .set({
-      status: fullyRefunded ? "refunded" : "partially_refunded",
-      amountRefundedCents: refundedAmount,
-      refundedAt: new Date(),
-      refundReason: reason,
-      updatedAt: new Date(),
-    })
-    .where(eq(invoices.id, inv.id));
+  work.queries.push(
+    db
+      .update(invoices)
+      .set({
+        status: sql`case when ${invoices.status} = 'refunded' or ${fullyRefunded} then 'refunded' else 'partially_refunded' end`,
+        amountRefundedCents: sql`greatest(${invoices.amountRefundedCents}, ${refundedAmount})`,
+        refundedAt: sql`case when ${refundedAmount} >= ${invoices.amountRefundedCents} then ${new Date()} else ${invoices.refundedAt} end`,
+        refundReason: sql`case when ${refundedAmount} >= ${invoices.amountRefundedCents} then ${reason} else ${invoices.refundReason} end`,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(invoices.id, inv.id), eq(invoices.isManual, false))),
+  );
 
   try {
-    await dispatchWebhookEvent(inv.organizationId, "invoice.refunded", {
-      externalInvoiceId,
-      invoiceNumber: inv.number ?? externalInvoiceId,
-      amountRefunded: refundedAmount,
-      currency: charge.currency,
-      fullyRefunded,
-      reason,
+    work.effects.push({
+      kind: "webhook",
+      organizationId: inv.organizationId,
+      event: "invoice.refunded",
+      payload: {
+        externalInvoiceId,
+        invoiceNumber: inv.number ?? externalInvoiceId,
+        amountRefunded: refundedAmount,
+        currency: charge.currency,
+        fullyRefunded,
+        reason,
+      },
     });
   } catch (err) {
     logger.error("webhook.charge_refunded.dispatch_failed", err, {
       organizationId: inv.organizationId,
       externalInvoiceId,
     });
+
+    throw err;
   }
 }
 
 /**
- * Single dispatcher for every Stripe event we react to. Used by both the
- * live webhook route (POST /api/billing/webhook) and the admin DLQ replay
- * endpoint - sharing this guarantees a replay runs exactly the same code
- * path as the original delivery.
- *
- * Throws on handler failure so the caller can persist `processingError`.
+ * Prepare reads and unexecuted billing writes/effects. Only the fenced event
+ * processor may commit this plan; preparation performs no billing mutations
+ * or notification dispatch. Unsupported events produce an intentional no-op.
  */
-export async function dispatchBillingEvent(event: Stripe.Event): Promise<void> {
+export async function prepareBillingEvent(event: Stripe.Event): Promise<BillingEventPlan> {
+  const work: BillingEventPlan = { queries: [], effects: [] };
+  let currentSubscription: Stripe.Subscription | undefined;
+  if (
+    [
+      "customer.subscription.created",
+      "customer.subscription.updated",
+      "customer.subscription.deleted",
+    ].includes(event.type)
+  ) {
+    const supplied = event.data.object as Stripe.Subscription;
+    const current = await withStripeBreaker("subscriptions.retrieve", () =>
+      stripe.subscriptions.retrieve(supplied.id),
+    );
+    if (current.id !== supplied.id) throw new Error("Incompatible subscription identity.");
+    if (current.status === "canceled" || current.status === "incomplete_expired") {
+      await handleSubscriptionDeleted(current, work);
+      return work;
+    }
+    if (event.type === "customer.subscription.deleted") throw new DeferredBillingEvent();
+    currentSubscription = current;
+  }
   switch (event.type) {
     case "checkout.session.completed":
-      await handleCheckoutCompleted(event.data.object as Stripe.Checkout.Session);
+      await handleCheckoutCompleted(event.data.object as Stripe.Checkout.Session, work);
       break;
     case "customer.subscription.created":
-      await handleSubscriptionCreated(event.data.object as Stripe.Subscription);
+      await handleSubscriptionCreated(
+        currentSubscription ?? (event.data.object as Stripe.Subscription),
+        work,
+      );
       break;
     case "customer.subscription.updated":
-      await handleSubscriptionUpdated(event.data.object as Stripe.Subscription);
+      await handleSubscriptionUpdated(
+        currentSubscription ?? (event.data.object as Stripe.Subscription),
+        work,
+      );
       break;
     case "customer.subscription.deleted":
-      await handleSubscriptionDeleted(event.data.object as Stripe.Subscription);
+      await handleSubscriptionDeleted(
+        currentSubscription ?? (event.data.object as Stripe.Subscription),
+        work,
+      );
       break;
     case "invoice.paid":
-      await handleInvoicePaid(event.data.object as Stripe.Invoice);
+      await handleInvoicePaid(event.data.object as Stripe.Invoice, work);
       break;
     case "invoice.payment_failed":
-      await handleInvoicePaymentFailed(event.data.object as Stripe.Invoice);
+      await handleInvoicePaymentFailed(event.data.object as Stripe.Invoice, work);
       break;
     case "charge.refunded":
-      await handleChargeRefunded(event.data.object as Stripe.Charge);
+      await handleChargeRefunded(event.data.object as Stripe.Charge, work);
       break;
   }
+  return work;
 }

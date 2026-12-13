@@ -17,7 +17,7 @@ const IntegrationsSettingsPage = async ({
 }: {
   searchParams: Promise<{ connected?: string; error?: string }>;
 }) => {
-  const session = await getServerSession();
+  const session = await getServerSession({ feature: "settings" });
   const ctx = session?.user ? await getOrganizationSettingsContextForUser(session.user.id) : null;
 
   const slack = ctx ? await getSlackIntegration(ctx.organizationId) : null;

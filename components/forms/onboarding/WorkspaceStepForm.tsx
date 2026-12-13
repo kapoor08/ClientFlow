@@ -1,5 +1,7 @@
 "use client";
 
+import { workspaceFetch } from "@/core/infrastructure/workspace-fetch";
+
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { useFieldArray, useForm } from "react-hook-form";
@@ -45,9 +47,7 @@ export function WorkspaceStepForm() {
 
   const onSubmit = (values: WorkspaceInvitesFormValues) => {
     setServerError(null);
-    const validInvites = values.invites.filter(
-      (inv) => inv.email.trim().length > 0,
-    );
+    const validInvites = values.invites.filter((inv) => inv.email.trim().length > 0);
 
     if (validInvites.length === 0) {
       router.push("/onboarding/complete");
@@ -58,7 +58,7 @@ export function WorkspaceStepForm() {
       try {
         await Promise.all(
           validInvites.map((inv) =>
-            fetch("/api/invitations", {
+            workspaceFetch("/api/invitations", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
@@ -69,8 +69,7 @@ export function WorkspaceStepForm() {
               if (!res.ok) {
                 const data = await res.json().catch(() => ({}));
                 throw new Error(
-                  (data as { error?: string }).error ??
-                    `Failed to invite ${inv.email}`,
+                  (data as { error?: string }).error ?? `Failed to invite ${inv.email}`,
                 );
               }
             }),
@@ -79,9 +78,7 @@ export function WorkspaceStepForm() {
         setSent(true);
         setTimeout(() => router.push("/onboarding/complete"), 1200);
       } catch (err) {
-        setServerError(
-          err instanceof Error ? err.message : "Failed to send invitations.",
-        );
+        setServerError(err instanceof Error ? err.message : "Failed to send invitations.");
       }
     });
   };
@@ -90,8 +87,8 @@ export function WorkspaceStepForm() {
     return (
       <div className="flex flex-col items-center gap-3 py-8 text-center">
         <CheckCircle2 size={40} className="text-success" />
-        <p className="text-sm font-medium text-foreground">Invitations sent!</p>
-        <p className="text-xs text-muted-foreground">Redirecting…</p>
+        <p className="text-foreground text-sm font-medium">Invitations sent!</p>
+        <p className="text-muted-foreground text-xs">Redirecting…</p>
       </div>
     );
   }
@@ -99,7 +96,7 @@ export function WorkspaceStepForm() {
   return (
     <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
       {serverError && (
-        <div className="rounded-card border border-danger/20 bg-danger/5 px-4 py-3 text-sm text-danger">
+        <div className="rounded-card border-danger/20 bg-danger/5 text-danger border px-4 py-3 text-sm">
           {serverError}
         </div>
       )}
@@ -114,10 +111,7 @@ export function WorkspaceStepForm() {
         )}
 
         {fields.map((field, index) => (
-          <div
-            key={field.id}
-            className="grid grid-cols-[1fr_9rem_auto] items-start gap-2"
-          >
+          <div key={field.id} className="grid grid-cols-[1fr_9rem_auto] items-start gap-2">
             <ControlledInput
               name={`invites.${index}.email`}
               control={control}
@@ -138,7 +132,7 @@ export function WorkspaceStepForm() {
                 type="button"
                 onClick={() => remove(index)}
                 disabled={isPending}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors disabled:pointer-events-none disabled:opacity-50 cursor-pointer"
+                className="text-muted-foreground hover:bg-secondary hover:text-foreground flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors disabled:pointer-events-none disabled:opacity-50"
                 aria-label={`Remove invite ${index + 1}`}
               >
                 <X size={14} />
@@ -155,7 +149,7 @@ export function WorkspaceStepForm() {
           type="button"
           onClick={() => append({ email: "", role: "member" })}
           disabled={isPending}
-          className="flex items-center gap-1.5 text-sm text-primary hover:underline disabled:pointer-events-none disabled:opacity-50 cursor-pointer"
+          className="text-primary flex cursor-pointer items-center gap-1.5 text-sm hover:underline disabled:pointer-events-none disabled:opacity-50"
         >
           <Plus size={14} />
           Add another

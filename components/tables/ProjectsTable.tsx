@@ -1,4 +1,7 @@
 "use client";
+import { bindWorkspaceAction } from "@/core/infrastructure/workspace-fetch";
+
+import { workspaceFetch } from "@/core/infrastructure/workspace-fetch";
 
 import { useCallback, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -17,14 +20,12 @@ import {
 import { TipButton, TooltipProvider } from "@/components/data-table/RowActions";
 import { toast } from "sonner";
 import { useDeleteProject } from "@/core/projects/useCase";
-import { loadMoreProjectsAction } from "@/server/actions/projects";
-import {
-  PROJECT_STATUS_OPTIONS,
-  PROJECT_PRIORITY_OPTIONS,
-} from "@/schemas/projects";
+import { loadMoreProjectsAction as unbound_loadMoreProjectsAction } from "@/server/actions/projects";
+import { PROJECT_STATUS_OPTIONS, PROJECT_PRIORITY_OPTIONS } from "@/schemas/projects";
 import type { PaginationMeta } from "@/utils/pagination";
 import type { ProjectListItem } from "@/server/projects";
 import type { ProjectStatus, ProjectPriority } from "@/schemas/projects";
+const loadMoreProjectsAction = bindWorkspaceAction(unbound_loadMoreProjectsAction);
 
 // ─── Shared helpers ───────────────────────────────────────────────────────────
 
@@ -61,7 +62,7 @@ const priorityDot: Record<ProjectPriority, string> = {
 function StatusBadge({ status }: { status: ProjectStatus }) {
   return (
     <span
-      className={`inline-flex w-fit rounded-pill px-2 py-0.5 text-xs font-medium capitalize ${statusStyles[status]}`}
+      className={`rounded-pill inline-flex w-fit px-2 py-0.5 text-xs font-medium capitalize ${statusStyles[status]}`}
     >
       {status.replaceAll("_", " ")}
     </span>
@@ -69,10 +70,10 @@ function StatusBadge({ status }: { status: ProjectStatus }) {
 }
 
 function PriorityBadge({ priority }: { priority: ProjectPriority | null }) {
-  if (!priority) return <span className="text-xs text-muted-foreground">-</span>;
+  if (!priority) return <span className="text-muted-foreground text-xs">-</span>;
   return (
     <span
-      className={`inline-flex w-fit items-center gap-1.5 rounded-pill px-2 py-0.5 text-xs font-medium capitalize ${priorityStyles[priority]}`}
+      className={`rounded-pill inline-flex w-fit items-center gap-1.5 px-2 py-0.5 text-xs font-medium capitalize ${priorityStyles[priority]}`}
     >
       <span className={`h-1.5 w-1.5 rounded-full ${priorityDot[priority]}`} />
       {priority}
@@ -83,7 +84,8 @@ function PriorityBadge({ priority }: { priority: ProjectPriority | null }) {
 // ─── Table columns ────────────────────────────────────────────────────────────
 
 function buildColumns(
-  canWrite: boolean,
+  canEdit: boolean,
+  canDelete: boolean,
   archivedOnly: boolean,
   deletingId: string | null,
   restoringId: string | null,
@@ -96,27 +98,29 @@ function buildColumns(
       header: "Actions",
       cell: (project) =>
         archivedOnly ? (
-          <TooltipProvider>
-            <div className="flex items-center gap-0.5">
-              <TipButton
-                label="Restore project"
-                onClick={() => onRestore(project.id)}
-                disabled={restoringId === project.id}
-                variant="success"
-              >
-                {restoringId === project.id ? (
-                  <Loader2 size={14} className="animate-spin" />
-                ) : (
-                  <ArchiveRestore size={14} />
-                )}
-              </TipButton>
-            </div>
-          </TooltipProvider>
+          canDelete ? (
+            <TooltipProvider>
+              <div className="flex items-center gap-0.5">
+                <TipButton
+                  label="Restore project"
+                  onClick={() => onRestore(project.id)}
+                  disabled={restoringId === project.id}
+                  variant="success"
+                >
+                  {restoringId === project.id ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : (
+                    <ArchiveRestore size={14} />
+                  )}
+                </TipButton>
+              </div>
+            </TooltipProvider>
+          ) : null
         ) : (
           <RowActions
             viewHref={`/projects/${project.id}`}
-            editHref={canWrite ? `/projects/${project.id}/edit` : undefined}
-            onDelete={canWrite ? () => onDelete(project.id) : undefined}
+            editHref={canEdit ? `/projects/${project.id}/edit` : undefined}
+            onDelete={canDelete ? () => onDelete(project.id) : undefined}
             isDeleting={deletingId === project.id}
             deleteLabel={project.name}
           />
@@ -128,12 +132,8 @@ function buildColumns(
       sortable: true,
       cell: (project) => (
         <Link href={`/projects/${project.id}`} className="flex flex-col">
-          <span className="font-medium text-foreground hover:text-primary">
-            {project.name}
-          </span>
-          <span className="text-xs text-muted-foreground md:hidden">
-            {project.clientName}
-          </span>
+          <span className="text-foreground hover:text-primary font-medium">{project.name}</span>
+          <span className="text-muted-foreground text-xs md:hidden">{project.clientName}</span>
         </Link>
       ),
     },
@@ -145,7 +145,7 @@ function buildColumns(
       cell: (project) => (
         <Link
           href={`/clients/${project.clientId}`}
-          className="text-sm text-muted-foreground hover:text-primary"
+          className="text-muted-foreground hover:text-primary text-sm"
           onClick={(e) => e.stopPropagation()}
         >
           {project.clientName}
@@ -171,9 +171,7 @@ function buildColumns(
       sortable: false,
       hideOnTablet: true,
       cell: (project) => (
-        <span className="text-xs text-muted-foreground">
-          {formatDate(project.startDate)}
-        </span>
+        <span className="text-muted-foreground text-xs">{formatDate(project.startDate)}</span>
       ),
     },
     {
@@ -182,9 +180,7 @@ function buildColumns(
       sortable: true,
       hideOnTablet: true,
       cell: (project) => (
-        <span className="text-xs text-muted-foreground">
-          {formatDate(project.dueDate)}
-        </span>
+        <span className="text-muted-foreground text-xs">{formatDate(project.dueDate)}</span>
       ),
     },
     {
@@ -193,9 +189,7 @@ function buildColumns(
       sortable: true,
       hideOnTablet: true,
       cell: (project) => (
-        <span className="text-xs text-muted-foreground">
-          {formatDate(project.updatedAt)}
-        </span>
+        <span className="text-muted-foreground text-xs">{formatDate(project.updatedAt)}</span>
       ),
     },
   ];
@@ -213,7 +207,7 @@ function ProjectGridCard({ project }: { project: ProjectListItem }) {
   return (
     <Link
       href={`/projects/${project.id}`}
-      className="group flex flex-col rounded-card border border-border bg-card shadow-cf-1 transition-all hover:border-primary/30 hover:shadow-cf-2"
+      className="group rounded-card border-border bg-card shadow-cf-1 hover:border-primary/30 hover:shadow-cf-2 flex flex-col border transition-all"
     >
       {/* Header */}
       <div className="flex items-start gap-3 p-5 pb-4">
@@ -223,12 +217,12 @@ function ProjectGridCard({ project }: { project: ProjectListItem }) {
           <FolderKanban size={15} />
         </div>
         <div className="min-w-0 flex-1">
-          <h3 className="truncate font-semibold leading-tight text-foreground transition-colors group-hover:text-primary">
+          <h3 className="text-foreground group-hover:text-primary truncate leading-tight font-semibold transition-colors">
             {project.name}
           </h3>
           <Link
             href={`/clients/${project.clientId}`}
-            className="mt-1 flex items-center gap-1 text-xs text-muted-foreground hover:text-primary"
+            className="text-muted-foreground hover:text-primary mt-1 flex items-center gap-1 text-xs"
             onClick={(e) => e.stopPropagation()}
           >
             <Building2 size={10} className="shrink-0" />
@@ -239,24 +233,24 @@ function ProjectGridCard({ project }: { project: ProjectListItem }) {
       </div>
 
       {/* Meta: priority + start date + due date */}
-      <div className="mt-auto grid grid-cols-3 divide-x divide-border/60 border-t border-border/60">
+      <div className="divide-border/60 border-border/60 mt-auto grid grid-cols-3 divide-x border-t">
         <div className="flex flex-col gap-1.5 px-4 py-3">
-          <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground/60">
+          <span className="text-muted-foreground/60 text-[10px] font-medium tracking-wide uppercase">
             Priority
           </span>
           <PriorityBadge priority={project.priority} />
         </div>
         <div className="flex flex-col gap-1.5 px-4 py-3">
-          <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground/60">
+          <span className="text-muted-foreground/60 text-[10px] font-medium tracking-wide uppercase">
             Start
           </span>
-          <div className="flex items-center gap-1 text-xs font-medium text-muted-foreground">
+          <div className="text-muted-foreground flex items-center gap-1 text-xs font-medium">
             <Calendar size={11} className="shrink-0" />
             <span>{project.startDate ? formatDate(project.startDate) : "-"}</span>
           </div>
         </div>
         <div className="flex flex-col gap-1.5 px-4 py-3">
-          <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground/60">
+          <span className="text-muted-foreground/60 text-[10px] font-medium tracking-wide uppercase">
             Due
           </span>
           <div
@@ -275,8 +269,8 @@ function ProjectGridCard({ project }: { project: ProjectListItem }) {
       </div>
 
       {/* Footer */}
-      <div className="rounded-b-card border-t border-border/60 bg-muted/20 px-5 py-2.5">
-        <span className="text-[10px] text-muted-foreground">
+      <div className="rounded-b-card border-border/60 bg-muted/20 border-t px-5 py-2.5">
+        <span className="text-muted-foreground text-[10px]">
           Updated {formatDate(project.updatedAt)}
         </span>
       </div>
@@ -289,14 +283,18 @@ function ProjectGridCard({ project }: { project: ProjectListItem }) {
 type ProjectsTableProps = {
   projects: ProjectListItem[];
   pagination: PaginationMeta;
-  canWrite: boolean;
+  canCreate: boolean;
+  canEdit: boolean;
+  canDelete: boolean;
   archivedOnly?: boolean;
 };
 
 export function ProjectsTable({
   projects,
   pagination,
-  canWrite,
+  canCreate,
+  canEdit,
+  canDelete,
   archivedOnly = false,
 }: ProjectsTableProps) {
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -351,7 +349,7 @@ export function ProjectsTable({
   const handleRestore = async (projectId: string) => {
     setRestoringId(projectId);
     try {
-      const res = await fetch(`/api/projects/${projectId}/restore`, { method: "POST" });
+      const res = await workspaceFetch(`/api/projects/${projectId}/restore`, { method: "POST" });
       if (!res.ok) {
         const json = await res.json().catch(() => ({}));
         throw new Error((json as { error?: string }).error ?? "Restore failed.");
@@ -366,7 +364,8 @@ export function ProjectsTable({
   };
 
   const columns = buildColumns(
-    canWrite,
+    canEdit,
+    canDelete,
     archivedOnly,
     deletingId,
     restoringId,
@@ -419,10 +418,10 @@ export function ProjectsTable({
       emptyTitle="No projects found."
       emptyDescription="Try a different search term or create your first project."
       emptyAction={
-        canWrite ? (
+        canCreate ? (
           <Link
             href="/projects/new"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+            className="bg-primary text-primary-foreground hover:bg-primary/90 inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-medium"
           >
             Create Project
           </Link>

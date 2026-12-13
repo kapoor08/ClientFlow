@@ -80,14 +80,14 @@ const HelpPage = () => {
           {matches ? (
             // ── Search results view ──────────────────────────────────────
             <div>
-              <p className="text-muted-foreground mb-4 text-xs font-semibold tracking-widest uppercase">
+              <p className="text-muted-foreground mb-4 text-sm font-semibold tracking-widest uppercase">
                 {matches.length} {matches.length === 1 ? "result" : "results"} for &quot;{query}
                 &quot;
               </p>
               {matches.length === 0 ? (
                 <div className="border-border bg-card rounded-xl border p-8 text-center">
-                  <p className="text-foreground text-sm">No matching articles.</p>
-                  <p className="text-muted-foreground mt-1 text-xs">
+                  <p className="text-foreground text-base">No matching articles.</p>
+                  <p className="text-muted-foreground mt-1 text-base">
                     Try a different keyword, or{" "}
                     <Link href="/contact" className="text-primary hover:underline">
                       contact support
@@ -104,8 +104,8 @@ const HelpPage = () => {
                         className="hover:bg-secondary/40 flex items-start justify-between gap-4 px-4 py-3 transition-colors"
                       >
                         <div className="min-w-0 flex-1">
-                          <p className="text-foreground text-sm font-medium">{a.title}</p>
-                          <p className="text-muted-foreground mt-1 text-xs">{a.excerpt}</p>
+                          <p className="text-foreground text-base font-medium">{a.title}</p>
+                          <p className="text-muted-foreground mt-1 text-base">{a.excerpt}</p>
                         </div>
                         <ChevronRight size={16} className="text-muted-foreground mt-1 shrink-0" />
                       </Link>
@@ -134,7 +134,7 @@ const HelpPage = () => {
                       <h2 className="font-display text-foreground text-base font-semibold">
                         {meta.title}
                       </h2>
-                      <p className="text-muted-foreground text-xs">{meta.description}</p>
+                      <p className="text-muted-foreground text-base">{meta.description}</p>
                     </div>
                     <ul className="divide-border border-border bg-card divide-y rounded-xl border">
                       {articles.map((a) => (
@@ -144,8 +144,8 @@ const HelpPage = () => {
                             className="hover:bg-secondary/40 flex items-start justify-between gap-4 px-4 py-3 transition-colors"
                           >
                             <div className="min-w-0 flex-1">
-                              <p className="text-foreground text-sm font-medium">{a.title}</p>
-                              <p className="text-muted-foreground mt-1 text-xs">{a.excerpt}</p>
+                              <p className="text-foreground text-base font-medium">{a.title}</p>
+                              <p className="text-muted-foreground mt-1 text-base">{a.excerpt}</p>
                             </div>
                             <ChevronRight
                               size={16}
@@ -168,7 +168,9 @@ const HelpPage = () => {
           <h2 className="font-display text-foreground text-lg font-bold">
             Can&apos;t find what you&apos;re looking for?
           </h2>
-          <p className="text-muted-foreground mt-1.5 text-sm">Our support team is here to help.</p>
+          <p className="text-muted-foreground mt-1.5 text-base">
+            Our support team is here to help.
+          </p>
           <div className="mt-5 flex justify-center gap-3">
             <Button size="sm" asChild>
               <Link href="/contact">Contact Support</Link>

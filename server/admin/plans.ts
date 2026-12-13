@@ -1,3 +1,4 @@
+import { DomainError } from "@/server/domain-errors";
 import "server-only";
 
 import { and, count, eq, sql } from "drizzle-orm";
@@ -126,7 +127,7 @@ export async function createPlan(code: string, input: PlanInput, adminUserId: st
 
 export async function updatePlan(planId: string, input: PlanInput, adminUserId: string) {
   const [existing] = await db.select().from(plans).where(eq(plans.id, planId)).limit(1);
-  if (!existing) throw new Error("Plan not found.");
+  if (!existing) throw DomainError.notFound("Plan not found.");
 
   const currencyCode = (input.currencyCode ?? existing.currencyCode ?? "USD").toUpperCase();
 
@@ -221,7 +222,7 @@ export async function updatePlan(planId: string, input: PlanInput, adminUserId: 
 
 export async function togglePlanActive(planId: string, isActive: boolean, adminUserId: string) {
   const [existing] = await db.select().from(plans).where(eq(plans.id, planId)).limit(1);
-  if (!existing) throw new Error("Plan not found.");
+  if (!existing) throw DomainError.notFound("Plan not found.");
 
   await db.update(plans).set({ isActive, updatedAt: new Date() }).where(eq(plans.id, planId));
 
@@ -244,7 +245,7 @@ export async function clonePlan(
   adminUserId: string,
 ) {
   const [source] = await db.select().from(plans).where(eq(plans.id, sourcePlanId)).limit(1);
-  if (!source) throw new Error("Source plan not found.");
+  if (!source) throw DomainError.notFound("Source plan not found.");
 
   const sourceLimits = await db
     .select()

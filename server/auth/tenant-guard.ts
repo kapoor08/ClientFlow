@@ -34,7 +34,7 @@ export function assertSameTenant(
   meta: { entity: string; entityId: string },
 ): void {
   if (rowOrgId === ctxOrgId) return;
-  // Always log - this is the kind of bug we want to see in Sentry the second
+  // Always log - this is the kind of bug we want to see in application logs the second
   // it happens, even if the throw is caught upstream.
   logger.error("tenant.mismatch", null, {
     entity: meta.entity,

@@ -1,0 +1,48 @@
+/** Shared task-comment vocabulary. The server sanitizer and browser React
+ * renderer enforce attributes independently; neither permits arbitrary HTML. */
+export const TASK_RICH_TEXT_TAGS = [
+  "p",
+  "br",
+  "strong",
+  "b",
+  "em",
+  "i",
+  "s",
+  "strike",
+  "del",
+  "u",
+  "code",
+  "pre",
+  "blockquote",
+  "ul",
+  "ol",
+  "li",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "hr",
+  "span",
+  "a",
+];
+export const TASK_RICH_TEXT_DROP_CONTENT = [
+  "script",
+  "style",
+  "textarea",
+  "option",
+  "noscript",
+  "iframe",
+  "object",
+  "svg",
+  "math",
+  "xmp",
+  "plaintext",
+  "title",
+  "noembed",
+  "noframes",
+  "template",
+];
+export const TASK_RICH_TEXT_LINK_SCHEMES = ["https", "http", "mailto"];
+export const TASK_RICH_TEXT_MAX_DEPTH = 40;

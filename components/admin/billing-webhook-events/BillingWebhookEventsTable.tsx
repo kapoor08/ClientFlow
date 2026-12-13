@@ -12,7 +12,7 @@ import type { BillingWebhookEventRow } from "@/server/admin/billing-webhook-even
 import type { PaginationMeta } from "@/utils/pagination";
 
 const STATUS_OPTIONS = [
-  { value: "failed", label: "Failed (replayable)" },
+  { value: "failed", label: "Needs attention" },
   { value: "processed", label: "Processed" },
   { value: "all", label: "All" },
 ];
@@ -21,17 +21,28 @@ const STATUS_COLORS: Record<string, string> = {
   processed: "bg-success/10 text-success",
   failed: "bg-destructive/10 text-destructive",
   pending: "bg-warning/10 text-warning",
+  deferred: "bg-warning/10 text-warning",
+  processing: "bg-warning/10 text-warning",
+  interrupted: "bg-warning/10 text-warning",
+  legacy_review: "bg-destructive/10 text-destructive",
+  effects_review: "bg-destructive/10 text-destructive",
 };
 
 function statusOf(row: BillingWebhookEventRow): string {
-  if (row.processingError) return "failed";
-  if (row.processedAt) return "processed";
-  return "pending";
+  if (row.uncertainEffects) return "effects_review";
+  if (row.processingState === "completed") return "processed";
+  if (
+    row.processingState === "processing" &&
+    row.leaseExpiresAt &&
+    new Date(row.leaseExpiresAt).getTime() <= Date.now()
+  )
+    return "interrupted";
+  return row.processingState;
 }
 
 function ReplayButton({ rowId, status }: { rowId: string; status: string }) {
   const [pending, setPending] = useState(false);
-  const canReplay = status !== "processed";
+  const canReplay = ["failed", "deferred", "pending", "interrupted"].includes(status);
 
   async function handleReplay() {
     setPending(true);
@@ -98,7 +109,11 @@ const columns: ColumnDef<BillingWebhookEventRow>[] = [
     hideOnTablet: true,
     cell: (e) => (
       <span className="text-muted-foreground block max-w-[320px] truncate text-xs">
-        {e.processingError ?? "-"}
+        {e.uncertainEffects
+          ? `${e.uncertainEffects} notification dispatches require review`
+          : e.pendingEffects
+            ? `${e.pendingEffects} notification dispatches pending`
+            : (e.processingError ?? "-")}
       </span>
     ),
   },

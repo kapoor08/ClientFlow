@@ -98,7 +98,7 @@ const ContactPage = () => {
                   <h3 className="font-display text-foreground text-base font-semibold">
                     Thank you!
                   </h3>
-                  <p className="text-muted-foreground mt-2 text-sm">
+                  <p className="text-muted-foreground mt-2 text-base">
                     We&apos;ll get back to you within 24 hours.
                   </p>
                 </div>
@@ -120,7 +120,7 @@ const ContactPage = () => {
                       autoComplete="name"
                       disabled={isPending}
                       className="mt-1"
-                      labelClassName="text-[13px]"
+                      labelClassName="text-sm"
                     />
                     <ControlledInput
                       name="email"
@@ -132,7 +132,7 @@ const ContactPage = () => {
                       autoComplete="email"
                       disabled={isPending}
                       className="mt-1"
-                      labelClassName="text-[13px]"
+                      labelClassName="text-sm"
                     />
                   </div>
 
@@ -145,7 +145,7 @@ const ContactPage = () => {
                     autoComplete="organization"
                     disabled={isPending}
                     className="mt-1"
-                    labelClassName="text-[13px]"
+                    labelClassName="text-sm"
                   />
 
                   <ControlledSelect
@@ -198,11 +198,11 @@ const ContactPage = () => {
                       <m.icon size={18} />
                     </div>
                     <div>
-                      <h3 className="font-display text-foreground text-[13px] font-semibold">
+                      <h3 className="font-display text-foreground text-base font-semibold">
                         {m.title}
                       </h3>
-                      <p className="text-primary text-[13px] font-medium">{m.value}</p>
-                      <p className="text-muted-foreground text-[11px]">{m.desc}</p>
+                      <p className="text-primary text-base font-medium">{m.value}</p>
+                      <p className="text-muted-foreground text-sm">{m.desc}</p>
                     </div>
                   </div>
                 ))}

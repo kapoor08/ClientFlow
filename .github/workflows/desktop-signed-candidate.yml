@@ -1,0 +1,58 @@
+name: Signed desktop release candidate
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  signed-candidate:
+    environment: desktop-release
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: mac, arch: x64, runner: macos-latest }
+          - { platform: mac, arch: arm64, runner: macos-latest }
+          - { platform: win, arch: x64, runner: windows-latest }
+    env:
+      CSC_LINK: ${{ matrix.platform == 'mac' && secrets.MAC_CERTIFICATE_BASE64 || '' }}
+      CSC_KEY_PASSWORD: ${{ matrix.platform == 'mac' && secrets.MAC_CERTIFICATE_PASSWORD || '' }}
+      APPLE_API_KEY_ID: ${{ matrix.platform == 'mac' && secrets.APPLE_API_KEY_ID || '' }}
+      APPLE_API_ISSUER: ${{ matrix.platform == 'mac' && secrets.APPLE_API_ISSUER || '' }}
+      APPLE_TEAM_ID: ${{ matrix.platform == 'mac' && secrets.APPLE_TEAM_ID || '' }}
+      WIN_CSC_LINK: ${{ matrix.platform == 'win' && secrets.WINDOWS_CERTIFICATE_BASE64 || '' }}
+      WIN_CSC_KEY_PASSWORD: ${{ matrix.platform == 'win' && secrets.WINDOWS_CERTIFICATE_PASSWORD || '' }}
+      WIN_SIGNER_THUMBPRINT: ${{ matrix.platform == 'win' && secrets.WINDOWS_SIGNER_THUMBPRINT || '' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24.17.0
+          cache: npm
+      - name: Use the validated npm lockfile resolver
+        run: npm install --global npm@11.13.0
+      - name: Prepare private notarization key
+        if: matrix.platform == 'mac'
+        env:
+          APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
+        run: node scripts/setup-desktop-signing.mjs
+      - name: Fail closed before installing/building if release configuration is missing
+        run: node scripts/package-desktop.mjs check ${{ matrix.platform }} ${{ matrix.arch }}
+      - run: npm ci
+      - name: Build signed candidate, notarize macOS, verify native trust, generate checksums
+        run: node scripts/package-desktop.mjs release ${{ matrix.platform }} ${{ matrix.arch }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: verified-candidate-${{ matrix.platform }}-${{ matrix.arch }}
+          if-no-files-found: error
+          path: |
+            desktop/dist-installer/ClientFlow-${{ matrix.platform }}-${{ matrix.arch }}.*
+            desktop/dist-installer/release-verification-${{ matrix.platform }}-${{ matrix.arch }}.json
+            desktop/dist-installer/SHA256SUMS-${{ matrix.platform }}-${{ matrix.arch }}.txt
+      - name: Remove private notarization key
+        if: always() && matrix.platform == 'mac'
+        run: node scripts/setup-desktop-signing.mjs clean

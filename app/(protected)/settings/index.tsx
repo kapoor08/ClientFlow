@@ -4,18 +4,18 @@ import { OrganizationSettingsForm } from "@/components/settings";
 import { GstinSection } from "@/components/settings/GstinSection";
 import { getServerSession } from "@/server/auth/session";
 import { getOrganizationSettingsContextForUser } from "@/server/organization-settings";
-import { db } from "@/server/db/client";
+import { dbForTenant } from "@/server/db/tenant-db";
 import { organizations } from "@/db/schema";
 
 const OrgSettingsPage = async () => {
-  const session = await getServerSession();
+  const session = await getServerSession({ feature: "settings" });
   const settingsContext = session?.user
     ? await getOrganizationSettingsContextForUser(session.user.id)
     : null;
 
   const gstRow = settingsContext
     ? ((
-        await db
+        await dbForTenant(settingsContext.organizationId)
           .select({
             gstin: organizations.gstin,
             gstStateCode: organizations.gstStateCode,

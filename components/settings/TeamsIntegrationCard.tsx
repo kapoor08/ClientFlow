@@ -1,5 +1,7 @@
 "use client";
 
+import { workspaceFetch } from "@/core/infrastructure/workspace-fetch";
+
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -62,7 +64,7 @@ export function TeamsIntegrationCard({ integration, canManage }: Props) {
       return;
     }
     startTransition(async () => {
-      const res = await fetch("/api/integrations/teams/connect", {
+      const res = await workspaceFetch("/api/integrations/teams/connect", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -84,7 +86,7 @@ export function TeamsIntegrationCard({ integration, canManage }: Props) {
 
   async function handleDisconnect() {
     startTransition(async () => {
-      const res = await fetch("/api/integrations/teams/disconnect", { method: "POST" });
+      const res = await workspaceFetch("/api/integrations/teams/disconnect", { method: "POST" });
       if (res.ok) {
         toast.success("Microsoft Teams disconnected.");
         setConfirmOpen(false);
@@ -99,7 +101,7 @@ export function TeamsIntegrationCard({ integration, canManage }: Props) {
   async function handleTest() {
     setIsTesting(true);
     try {
-      const res = await fetch("/api/integrations/teams/test", { method: "POST" });
+      const res = await workspaceFetch("/api/integrations/teams/test", { method: "POST" });
       if (res.ok) {
         toast.success("Test message sent.");
       } else {

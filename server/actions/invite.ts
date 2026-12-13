@@ -7,7 +7,7 @@ import { getWorkspaceHomeHrefForRole } from "@/server/organization-settings";
 import { setActiveOrgCookie } from "@/server/auth/active-org";
 
 export async function acceptInviteAction(token: string) {
-  const session = await getServerSession();
+  const session = await getServerSession({ action: "invitation" });
   if (!session?.user) {
     redirect(`/auth/sign-in?redirectTo=/invite/${token}`);
   }
@@ -22,7 +22,9 @@ export async function acceptInviteAction(token: string) {
   }
 
   if (acceptError || !result) {
-    redirect(`/invite/${token}?error=${encodeURIComponent(acceptError ?? "Could not accept invitation.")}`);
+    redirect(
+      `/invite/${token}?error=${encodeURIComponent(acceptError ?? "Could not accept invitation.")}`,
+    );
   }
 
   // Switch active org context to the newly joined org

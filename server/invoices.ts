@@ -1,12 +1,34 @@
+import { dbForTenant } from "@/server/db/tenant-db";
+import { reportDiagnostic } from "@/server/observability/diagnostics";
+import { boundedPaginationOptions } from "@/schemas/pagination";
+import { DomainError } from "@/server/domain-errors";
 import "server-only";
 
-import { and, asc, count, desc, eq, gte, ilike, lte, or } from "drizzle-orm";
-import { db } from "@/server/db/client";
+import { and, asc, count, desc, eq, gte, ilike, lte, or, sql } from "drizzle-orm";
 import { invoices, clients } from "@/db/schema";
 import { getOrganizationSettingsContextForUser } from "@/server/organization-settings";
+import { getInvoiceReadAccess } from "@/server/invoices/read-access";
 import type { InvoiceLineItem } from "@/db/schemas/billing";
 import { writeAuditLog } from "@/server/security/audit";
 import { assertSameTenant } from "@/server/auth/tenant-guard";
+import { validateInvoiceClient, invoiceClientJoin } from "@/server/invoices/relationships";
+import { InvoiceNotFoundError } from "@/server/invoices/errors";
+import { requestedInvoiceNumber, InvoiceNumberError } from "@/server/invoices/numbering";
+import {
+  createInvoiceSchema,
+  updateInvoiceSchema,
+  invoiceCurrencySchema,
+  calculateInvoiceTotal,
+} from "@/schemas/invoices";
+import { parseInvoiceInput } from "@/server/invoices/validation";
+import { InvoiceInputError } from "@/server/invoices/validation";
+import { InvoiceLifecycleError } from "@/server/invoices/lifecycle";
+import {
+  captureInvoiceTax,
+  recalculateInvoiceTax,
+  readInvoiceTaxSeller,
+} from "@/server/invoices/tax";
+import type { InvoiceTaxBreakdown, InvoiceTaxFields } from "@/lib/billing/manual-invoice-tax";
 import {
   DEFAULT_PAGE_SIZE,
   buildPaginationMeta,
@@ -34,20 +56,17 @@ export type InvoiceItem = {
   paidAt: Date | null;
   sentAt: Date | null;
   createdAt: Date;
+  subtotalCents?: number | null;
+  taxBreakdown?: InvoiceTaxBreakdown | null;
+  gstinAtInvoice?: string | null;
+  hsnSacCode?: string | null;
 };
 
-export type InvoiceFormValues = {
-  clientId: string;
-  title: string;
-  number?: string;
-  currencyCode?: string;
-  lineItems: InvoiceLineItem[];
-  notes?: string;
-  dueAt?: string; // ISO date string
-};
-
-function calcAmountDue(items: InvoiceLineItem[]): number {
-  return items.reduce((sum, li) => sum + li.quantity * li.unitPriceCents, 0);
+export type { InvoiceFormValues } from "@/schemas/invoices";
+export async function getInvoiceTaxSellerForUser(userId: string) {
+  const ctx = await getOrganizationSettingsContextForUser(userId);
+  if (!ctx?.canManageSettings) return null;
+  return readInvoiceTaxSeller(ctx.organizationId);
 }
 
 // ─── List ─────────────────────────────────────────────────────────────────────
@@ -56,6 +75,10 @@ const SORTABLE_INVOICE_COLUMNS = {
   number: invoices.number,
   amountDueCents: invoices.amountDueCents,
   createdAt: invoices.createdAt,
+  subtotalCents: invoices.subtotalCents,
+  taxBreakdown: invoices.taxBreakdown,
+  gstinAtInvoice: invoices.gstinAtInvoice,
+  hsnSacCode: invoices.hsnSacCode,
   dueAt: invoices.dueAt,
 } as const;
 
@@ -64,7 +87,7 @@ type InvoiceSortKey = keyof typeof SORTABLE_INVOICE_COLUMNS;
 function resolveInvoiceSort(sort: string | undefined, order: "asc" | "desc") {
   const col =
     SORTABLE_INVOICE_COLUMNS[
-      (sort as InvoiceSortKey) in SORTABLE_INVOICE_COLUMNS ? (sort as InvoiceSortKey) : "createdAt"
+      Object.hasOwn(SORTABLE_INVOICE_COLUMNS, sort ?? "") ? (sort as InvoiceSortKey) : "createdAt"
     ];
   return order === "asc" ? asc(col) : desc(col);
 }
@@ -74,6 +97,7 @@ export type ListInvoicesOptions = {
   pageSize?: number;
   query?: string;
   status?: string;
+  clientId?: string;
   sort?: string;
   order?: "asc" | "desc";
   dateFrom?: Date;
@@ -84,14 +108,16 @@ export async function listInvoicesForUser(
   userId: string,
   options: ListInvoicesOptions = {},
 ): Promise<{ invoices: InvoiceItem[]; pagination: PaginationMeta } | null> {
-  const ctx = await getOrganizationSettingsContextForUser(userId);
-  if (!ctx) return null;
+  const access = await getInvoiceReadAccess(userId);
+  if (!access) return null;
 
+  options = boundedPaginationOptions(options, DEFAULT_PAGE_SIZE);
   const {
     page = 1,
     pageSize = DEFAULT_PAGE_SIZE,
     query = "",
     status,
+    clientId,
     sort,
     order = "desc",
     dateFrom,
@@ -101,7 +127,7 @@ export async function listInvoicesForUser(
   const trimmedQuery = query.trim();
 
   const whereClause = and(
-    eq(invoices.organizationId, ctx.organizationId),
+    access.predicate,
     trimmedQuery
       ? or(
           ilike(invoices.number, `%${trimmedQuery}%`),
@@ -110,24 +136,26 @@ export async function listInvoicesForUser(
         )
       : undefined,
     status ? eq(invoices.status, status) : undefined,
+    clientId ? eq(clients.id, clientId) : undefined,
     dateFrom ? gte(invoices.createdAt, dateFrom) : undefined,
     dateTo ? lte(invoices.createdAt, dateTo) : undefined,
   );
 
-  const [{ total }] = await db
+  const tenantDb = dbForTenant(access.context.organizationId);
+  const [{ total }] = await tenantDb
     .select({ total: count() })
     .from(invoices)
-    .leftJoin(clients, eq(invoices.clientId, clients.id))
+    .leftJoin(clients, invoiceClientJoin())
     .where(whereClause);
 
-  const rows = await db
+  const rows = await tenantDb
     .select({
       id: invoices.id,
       number: invoices.number,
       title: invoices.title,
       status: invoices.status,
       isManual: invoices.isManual,
-      clientId: invoices.clientId,
+      clientId: clients.id,
       clientName: clients.name,
       lineItems: invoices.lineItems,
       notes: invoices.notes,
@@ -139,11 +167,15 @@ export async function listInvoicesForUser(
       paidAt: invoices.paidAt,
       sentAt: invoices.sentAt,
       createdAt: invoices.createdAt,
+      subtotalCents: invoices.subtotalCents,
+      taxBreakdown: invoices.taxBreakdown,
+      gstinAtInvoice: invoices.gstinAtInvoice,
+      hsnSacCode: invoices.hsnSacCode,
     })
     .from(invoices)
-    .leftJoin(clients, eq(invoices.clientId, clients.id))
+    .leftJoin(clients, invoiceClientJoin())
     .where(whereClause)
-    .orderBy(resolveInvoiceSort(sort, order as "asc" | "desc"))
+    .orderBy(resolveInvoiceSort(sort, order), asc(invoices.id))
     .limit(pageSize)
     .offset(paginationOffset(page, pageSize));
 
@@ -160,10 +192,12 @@ export async function getInvoiceForUser(
   userId: string,
   invoiceId: string,
 ): Promise<InvoiceItem | null> {
-  const ctx = await getOrganizationSettingsContextForUser(userId);
-  if (!ctx) return null;
+  const access = await getInvoiceReadAccess(userId);
+  if (!access) return null;
+  const ctx = access.context;
 
-  const [row] = await db
+  const tenantDb = dbForTenant(access.context.organizationId);
+  const [row] = await tenantDb
     .select({
       id: invoices.id,
       organizationId: invoices.organizationId,
@@ -171,7 +205,7 @@ export async function getInvoiceForUser(
       title: invoices.title,
       status: invoices.status,
       isManual: invoices.isManual,
-      clientId: invoices.clientId,
+      clientId: clients.id,
       clientName: clients.name,
       lineItems: invoices.lineItems,
       notes: invoices.notes,
@@ -183,10 +217,14 @@ export async function getInvoiceForUser(
       paidAt: invoices.paidAt,
       sentAt: invoices.sentAt,
       createdAt: invoices.createdAt,
+      subtotalCents: invoices.subtotalCents,
+      taxBreakdown: invoices.taxBreakdown,
+      gstinAtInvoice: invoices.gstinAtInvoice,
+      hsnSacCode: invoices.hsnSacCode,
     })
     .from(invoices)
-    .leftJoin(clients, eq(invoices.clientId, clients.id))
-    .where(and(eq(invoices.id, invoiceId), eq(invoices.organizationId, ctx.organizationId)))
+    .leftJoin(clients, invoiceClientJoin())
+    .where(and(eq(invoices.id, invoiceId), access.predicate))
     .limit(1);
 
   if (!row) return null;
@@ -201,53 +239,51 @@ export async function getInvoiceForUser(
   };
 }
 
-/**
- * Generates the next invoice number for the org: INV-0001, INV-0002, ...
- */
-async function nextInvoiceNumber(organizationId: string): Promise<string> {
-  const existing = await db
-    .select({ number: invoices.number })
-    .from(invoices)
-    .where(and(eq(invoices.organizationId, organizationId), eq(invoices.isManual, true)));
-
-  const used = new Set(existing.map((r) => r.number).filter(Boolean));
-  let seq = used.size + 1;
-  let candidate: string;
-  do {
-    candidate = `INV-${String(seq).padStart(4, "0")}`;
-    seq++;
-  } while (used.has(candidate));
-
-  return candidate;
-}
-
 export async function createInvoiceForUser(
   userId: string,
-  input: InvoiceFormValues,
+  value: unknown,
 ): Promise<{ invoiceId: string }> {
   const ctx = await getOrganizationSettingsContextForUser(userId);
-  if (!ctx) throw new Error("No active organization found.");
-  if (!ctx.canManageSettings) throw new Error("Only admins can create invoices.");
+  if (!ctx) throw DomainError.forbidden("No active organization found.");
+  if (!ctx.canManageSettings) throw DomainError.forbidden("Only admins can create invoices.");
+
+  const input = parseInvoiceInput(createInvoiceSchema, value);
+  const currencyCode = parseInvoiceInput(
+    invoiceCurrencySchema,
+    input.currencyCode ?? ctx.currencyCode ?? "USD",
+    "currencyCode",
+  );
+  await validateInvoiceClient(ctx.organizationId, input.clientId);
 
   const id = crypto.randomUUID();
-  const number = input.number?.trim() || (await nextInvoiceNumber(ctx.organizationId));
-  const amountDueCents = calcAmountDue(input.lineItems);
+  const number = requestedInvoiceNumber(input.number);
+  const taxFields = await captureInvoiceTax(
+    ctx.organizationId,
+    currencyCode,
+    calculateInvoiceTotal(input.lineItems),
+    input.tax ?? { mode: "none" },
+  );
 
-  await db.insert(invoices).values({
-    id,
-    organizationId: ctx.organizationId,
-    clientId: input.clientId,
-    number,
-    title: input.title.trim(),
-    isManual: true,
-    lineItems: input.lineItems,
-    notes: input.notes?.trim() || null,
-    status: "draft",
-    amountDueCents,
-    amountPaidCents: 0,
-    currencyCode: (input.currencyCode ?? ctx.currencyCode ?? "USD").toUpperCase(),
-    dueAt: input.dueAt ? new Date(input.dueAt) : null,
-  });
+  const tenantDb = dbForTenant(ctx.organizationId);
+  const [created] = await tenantDb
+    .insert(invoices)
+    .values({
+      id,
+      organizationId: ctx.organizationId,
+      clientId: input.clientId,
+      number,
+      title: input.title.trim(),
+      isManual: true,
+      lineItems: input.lineItems,
+      notes: input.notes?.trim() || null,
+      status: "draft",
+      ...taxFields,
+      amountPaidCents: 0,
+      currencyCode,
+      dueAt: input.dueAt ? new Date(input.dueAt) : null,
+    })
+    .returning({ number: invoices.number });
+  if (!created?.number) throw new Error("Invoice creation is unavailable.");
 
   writeAuditLog({
     organizationId: ctx.organizationId,
@@ -255,8 +291,8 @@ export async function createInvoiceForUser(
     action: "invoice.created",
     entityType: "invoice",
     entityId: id,
-    metadata: { number, title: input.title.trim() },
-  }).catch(console.error);
+    metadata: { number: created.number, title: input.title.trim() },
+  }).catch((error: unknown) => reportDiagnostic("error", "application.server.invoices", error));
 
   return { invoiceId: id };
 }
@@ -264,46 +300,131 @@ export async function createInvoiceForUser(
 export async function updateInvoiceForUser(
   userId: string,
   invoiceId: string,
-  input: Partial<InvoiceFormValues & { status: string }>,
+  value: unknown,
 ): Promise<void> {
   const ctx = await getOrganizationSettingsContextForUser(userId);
-  if (!ctx) throw new Error("No active organization found.");
-  if (!ctx.canManageSettings) throw new Error("Only admins can update invoices.");
+  if (!ctx) throw DomainError.forbidden("No active organization found.");
+  if (!ctx.canManageSettings) throw DomainError.forbidden("Only admins can update invoices.");
 
-  const [existing] = await db
-    .select({ id: invoices.id, isManual: invoices.isManual })
+  const tenantDb = dbForTenant(ctx.organizationId);
+  const [existing] = await tenantDb
+    .select({
+      id: invoices.id,
+      isManual: invoices.isManual,
+      currencyCode: invoices.currencyCode,
+      clientId: invoices.clientId,
+      lineItems: invoices.lineItems,
+      amountDueCents: invoices.amountDueCents,
+      subtotalCents: invoices.subtotalCents,
+      taxBreakdown: invoices.taxBreakdown,
+      gstinAtInvoice: invoices.gstinAtInvoice,
+      hsnSacCode: invoices.hsnSacCode,
+    })
     .from(invoices)
     .where(and(eq(invoices.id, invoiceId), eq(invoices.organizationId, ctx.organizationId)))
     .limit(1);
 
-  if (!existing) throw new Error("Invoice not found.");
-  if (!existing.isManual) throw new Error("Stripe invoices cannot be edited here.");
+  if (!existing) throw new InvoiceNotFoundError();
+  if (!existing.isManual) throw DomainError.conflict("Stripe invoices cannot be edited here.");
+  if (value && typeof value === "object" && Object.hasOwn(value, "number"))
+    throw new InvoiceNumberError(
+      "Invoice numbers cannot be changed.",
+      409,
+      "INVOICE_NUMBER_IMMUTABLE",
+    );
 
-  const amountDueCents = input.lineItems ? calcAmountDue(input.lineItems) : undefined;
+  const input = parseInvoiceInput(updateInvoiceSchema, value);
+  if (input.lineItems)
+    parseInvoiceInput(invoiceCurrencySchema, existing.currencyCode, "currencyCode");
+  if (input.clientId !== undefined) await validateInvoiceClient(ctx.organizationId, input.clientId);
 
-  await db
+  let taxFields: InvoiceTaxFields | undefined;
+  const savedContext = existing.taxBreakdown?.manual;
+  if (
+    input.clientId !== undefined &&
+    input.clientId !== existing.clientId &&
+    savedContext &&
+    savedContext.mode !== "none" &&
+    !input.tax
+  )
+    throw new InvoiceInputError(
+      "tax",
+      "Provide the new client's tax treatment when changing a taxed invoice's client.",
+    );
+  if (input.lineItems || input.tax) {
+    const currency = parseInvoiceInput(
+      invoiceCurrencySchema,
+      existing.currencyCode,
+      "currencyCode",
+    );
+    let subtotal: number;
+    try {
+      subtotal = calculateInvoiceTotal(input.lineItems ?? existing.lineItems);
+    } catch {
+      throw new InvoiceInputError(
+        "lineItems",
+        "Review the draft's line items before changing its tax treatment.",
+      );
+    }
+    if (input.tax)
+      taxFields = await captureInvoiceTax(ctx.organizationId, currency, subtotal, input.tax);
+    else if (savedContext) taxFields = recalculateInvoiceTax(subtotal, currency, savedContext);
+    else {
+      if (existing.taxBreakdown || existing.gstinAtInvoice || existing.hsnSacCode)
+        throw new InvoiceInputError(
+          "tax",
+          "Choose an explicit tax treatment to reconcile this legacy draft.",
+        );
+      taxFields = await captureInvoiceTax(ctx.organizationId, currency, subtotal, { mode: "none" });
+    }
+  }
+  // Compare the full financial input tuple, avoiding timestamp precision/clock assumptions.
+  const needsFinancialComparison = Boolean(taxFields || input.clientId !== undefined);
+  const financialUnchanged = needsFinancialComparison
+    ? and(
+        sql`${invoices.lineItems} IS NOT DISTINCT FROM ${existing.lineItems === null ? null : JSON.stringify(existing.lineItems)}::jsonb`,
+        sql`${invoices.taxBreakdown} IS NOT DISTINCT FROM ${existing.taxBreakdown === null ? null : JSON.stringify(existing.taxBreakdown)}::jsonb`,
+        sql`${invoices.subtotalCents} IS NOT DISTINCT FROM ${existing.subtotalCents}`,
+        sql`${invoices.amountDueCents} IS NOT DISTINCT FROM ${existing.amountDueCents}`,
+        sql`${invoices.clientId} IS NOT DISTINCT FROM ${existing.clientId}`,
+        sql`${invoices.currencyCode} IS NOT DISTINCT FROM ${existing.currencyCode}`,
+        sql`${invoices.gstinAtInvoice} IS NOT DISTINCT FROM ${existing.gstinAtInvoice}`,
+        sql`${invoices.hsnSacCode} IS NOT DISTINCT FROM ${existing.hsnSacCode}`,
+      )
+    : undefined;
+
+  const [updated] = await tenantDb
     .update(invoices)
     .set({
       ...(input.title !== undefined && { title: input.title.trim() }),
       ...(input.clientId !== undefined && { clientId: input.clientId }),
-      ...(input.lineItems !== undefined && { lineItems: input.lineItems, amountDueCents }),
+      ...(input.lineItems !== undefined && { lineItems: input.lineItems }),
+      ...taxFields,
       ...(input.notes !== undefined && { notes: input.notes?.trim() || null }),
       ...(input.dueAt !== undefined && { dueAt: input.dueAt ? new Date(input.dueAt) : null }),
-      ...(input.status !== undefined && { status: input.status }),
       updatedAt: new Date(),
     })
-    .where(eq(invoices.id, invoiceId));
-
-  // Re-fetch for audit metadata
-  const [updated] = await db
-    .select({
+    .where(
+      and(
+        eq(invoices.id, invoiceId),
+        eq(invoices.organizationId, ctx.organizationId),
+        eq(invoices.isManual, true),
+        financialUnchanged,
+      ),
+    )
+    .returning({
       number: invoices.number,
       title: invoices.title,
       amountDueCents: invoices.amountDueCents,
-    })
-    .from(invoices)
-    .where(eq(invoices.id, invoiceId))
-    .limit(1);
+    });
+  if (!updated) {
+    if (needsFinancialComparison)
+      throw new InvoiceLifecycleError(
+        "Invoice financial details changed. Refresh before retrying.",
+        "INVOICE_EDIT_CONFLICT",
+      );
+    throw new InvoiceNotFoundError();
+  }
 
   writeAuditLog({
     organizationId: ctx.organizationId,
@@ -316,92 +437,59 @@ export async function updateInvoiceForUser(
       title: updated?.title ?? undefined,
       amountCents: updated?.amountDueCents ?? undefined,
     },
-  }).catch(console.error);
+  }).catch((error: unknown) => reportDiagnostic("error", "application.server.invoices", error));
 }
 
+async function transitionManualInvoiceForUser(
+  userId: string,
+  invoiceId: string,
+  status: "sent" | "paid" | "void",
+): Promise<void> {
+  const ctx = await getOrganizationSettingsContextForUser(userId);
+  if (!ctx) throw DomainError.forbidden("No active organization found.");
+  if (!ctx.canManageSettings) throw DomainError.forbidden("Only admins can change invoice state.");
+  // One row-locked UPDATE: the database derives metadata from the current row,
+  // freezes issued content and makes repeat actions preserve original timestamps.
+  const tenantDb = dbForTenant(ctx.organizationId);
+  const [invoice] = await tenantDb
+    .update(invoices)
+    .set({ status })
+    .where(
+      and(
+        eq(invoices.id, invoiceId),
+        eq(invoices.organizationId, ctx.organizationId),
+        eq(invoices.isManual, true),
+      ),
+    )
+    .returning({
+      number: invoices.number,
+      title: invoices.title,
+      amountDueCents: invoices.amountDueCents,
+    });
+  if (!invoice) throw new InvoiceNotFoundError();
+  writeAuditLog({
+    organizationId: ctx.organizationId,
+    actorUserId: userId,
+    action:
+      status === "void" ? "invoice.voided" : status === "paid" ? "invoice.paid" : "invoice.sent",
+    entityType: "invoice",
+    entityId: invoiceId,
+    metadata: {
+      number: invoice.number ?? undefined,
+      title: invoice.title ?? undefined,
+      amountCents: invoice.amountDueCents ?? undefined,
+    },
+  }).catch((error: unknown) => reportDiagnostic("error", "application.server.invoices", error));
+}
 export async function markInvoicePaidForUser(userId: string, invoiceId: string): Promise<void> {
-  const ctx = await getOrganizationSettingsContextForUser(userId);
-  if (!ctx) throw new Error("No active organization found.");
-  if (!ctx.canManageSettings) throw new Error("Only admins can mark invoices as paid.");
-
-  const [existing] = await db
-    .select({
-      id: invoices.id,
-      number: invoices.number,
-      title: invoices.title,
-      amountDueCents: invoices.amountDueCents,
-      isManual: invoices.isManual,
-    })
-    .from(invoices)
-    .where(and(eq(invoices.id, invoiceId), eq(invoices.organizationId, ctx.organizationId)))
-    .limit(1);
-
-  if (!existing) throw new Error("Invoice not found.");
-  if (!existing.isManual) throw new Error("Stripe invoices cannot be manually marked as paid.");
-
-  await db
-    .update(invoices)
-    .set({
-      status: "paid",
-      amountPaidCents: existing.amountDueCents ?? 0,
-      paidAt: new Date(),
-      updatedAt: new Date(),
-    })
-    .where(eq(invoices.id, invoiceId));
-
-  writeAuditLog({
-    organizationId: ctx.organizationId,
-    actorUserId: userId,
-    action: "invoice.paid",
-    entityType: "invoice",
-    entityId: invoiceId,
-    metadata: {
-      number: existing.number ?? undefined,
-      title: existing.title ?? undefined,
-      amountCents: existing.amountDueCents ?? undefined,
-    },
-  }).catch(console.error);
+  await transitionManualInvoiceForUser(userId, invoiceId, "paid");
 }
-
 export async function markInvoiceSentForUser(userId: string, invoiceId: string): Promise<void> {
-  const ctx = await getOrganizationSettingsContextForUser(userId);
-  if (!ctx) throw new Error("No active organization found.");
-  if (!ctx.canManageSettings) throw new Error("Only admins can send invoices.");
-
-  const [existing] = await db
-    .select({
-      id: invoices.id,
-      number: invoices.number,
-      title: invoices.title,
-      amountDueCents: invoices.amountDueCents,
-      isManual: invoices.isManual,
-    })
-    .from(invoices)
-    .where(and(eq(invoices.id, invoiceId), eq(invoices.organizationId, ctx.organizationId)))
-    .limit(1);
-
-  if (!existing) throw new Error("Invoice not found.");
-  if (!existing.isManual) throw new Error("Only manual invoices can be sent from here.");
-
-  await db
-    .update(invoices)
-    .set({ status: "sent", sentAt: new Date(), updatedAt: new Date() })
-    .where(eq(invoices.id, invoiceId));
-
-  writeAuditLog({
-    organizationId: ctx.organizationId,
-    actorUserId: userId,
-    action: "invoice.sent",
-    entityType: "invoice",
-    entityId: invoiceId,
-    metadata: {
-      number: existing.number ?? undefined,
-      title: existing.title ?? undefined,
-      amountCents: existing.amountDueCents ?? undefined,
-    },
-  }).catch(console.error);
+  await transitionManualInvoiceForUser(userId, invoiceId, "sent");
 }
-
+export async function voidInvoiceForUser(userId: string, invoiceId: string): Promise<void> {
+  await transitionManualInvoiceForUser(userId, invoiceId, "void");
+}
 export type InvoicePDFData = {
   invoice: InvoiceItem & { clientContactEmail: string | null; clientContactPhone: string | null };
   orgName: string;
@@ -413,17 +501,19 @@ export async function getInvoicePDFDataForUser(
   userId: string,
   invoiceId: string,
 ): Promise<InvoicePDFData | null> {
-  const ctx = await getOrganizationSettingsContextForUser(userId);
-  if (!ctx) return null;
+  const access = await getInvoiceReadAccess(userId);
+  if (!access) return null;
+  const ctx = access.context;
 
-  const [row] = await db
+  const tenantDb = dbForTenant(access.context.organizationId);
+  const [row] = await tenantDb
     .select({
       id: invoices.id,
       number: invoices.number,
       title: invoices.title,
       status: invoices.status,
       isManual: invoices.isManual,
-      clientId: invoices.clientId,
+      clientId: clients.id,
       clientName: clients.name,
       clientContactEmail: clients.contactEmail,
       clientContactPhone: clients.contactPhone,
@@ -437,10 +527,14 @@ export async function getInvoicePDFDataForUser(
       paidAt: invoices.paidAt,
       sentAt: invoices.sentAt,
       createdAt: invoices.createdAt,
+      subtotalCents: invoices.subtotalCents,
+      taxBreakdown: invoices.taxBreakdown,
+      gstinAtInvoice: invoices.gstinAtInvoice,
+      hsnSacCode: invoices.hsnSacCode,
     })
     .from(invoices)
-    .leftJoin(clients, eq(invoices.clientId, clients.id))
-    .where(and(eq(invoices.id, invoiceId), eq(invoices.organizationId, ctx.organizationId)))
+    .leftJoin(clients, invoiceClientJoin())
+    .where(and(eq(invoices.id, invoiceId), access.predicate))
     .limit(1);
 
   if (!row) return null;
@@ -460,10 +554,11 @@ export async function getInvoicePDFDataForUser(
 
 export async function deleteInvoiceForUser(userId: string, invoiceId: string): Promise<void> {
   const ctx = await getOrganizationSettingsContextForUser(userId);
-  if (!ctx) throw new Error("No active organization found.");
-  if (!ctx.canManageSettings) throw new Error("Only admins can delete invoices.");
+  if (!ctx) throw DomainError.forbidden("No active organization found.");
+  if (!ctx.canManageSettings) throw DomainError.forbidden("Only admins can delete invoices.");
 
-  const [existing] = await db
+  const tenantDb = dbForTenant(ctx.organizationId);
+  const [existing] = await tenantDb
     .select({
       id: invoices.id,
       number: invoices.number,
@@ -476,11 +571,27 @@ export async function deleteInvoiceForUser(userId: string, invoiceId: string): P
     .where(and(eq(invoices.id, invoiceId), eq(invoices.organizationId, ctx.organizationId)))
     .limit(1);
 
-  if (!existing) throw new Error("Invoice not found.");
-  if (!existing.isManual) throw new Error("Stripe invoices cannot be deleted.");
-  if (existing.status === "paid") throw new Error("Paid invoices cannot be deleted.");
+  if (!existing) throw DomainError.notFound("Invoice not found.");
+  if (!existing.isManual) throw DomainError.conflict("Stripe invoices cannot be deleted.");
+  if (existing.status !== "draft")
+    throw new InvoiceNumberError(
+      "Issued invoices must be voided instead of deleted.",
+      409,
+      "INVOICE_REQUIRES_VOID",
+    );
 
-  await db.delete(invoices).where(eq(invoices.id, invoiceId));
+  const [deleted] = await tenantDb
+    .delete(invoices)
+    .where(
+      and(
+        eq(invoices.id, invoiceId),
+        eq(invoices.organizationId, ctx.organizationId),
+        eq(invoices.isManual, true),
+        eq(invoices.status, "draft"),
+      ),
+    )
+    .returning({ id: invoices.id });
+  if (!deleted) throw new InvoiceNumberError("Invoice state changed. Refresh before retrying.");
 
   writeAuditLog({
     organizationId: ctx.organizationId,
@@ -493,5 +604,5 @@ export async function deleteInvoiceForUser(userId: string, invoiceId: string): P
       title: existing.title ?? undefined,
       amountCents: existing.amountDueCents ?? undefined,
     },
-  }).catch(console.error);
+  }).catch((error: unknown) => reportDiagnostic("error", "application.server.invoices", error));
 }

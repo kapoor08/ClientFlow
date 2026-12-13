@@ -1,9 +1,11 @@
+import { readModuleForPage } from "@/server/auth/page-access";
 import { notFound, redirect } from "next/navigation";
 import { ListPageLayout } from "@/components/layout/templates/ListPageLayout";
 import { Breadcrumbs } from "@/components/common/Breadcrumbs";
 import { ClientForm } from "@/components/forms/clients";
 import { getClientForEditForUser, getClientModuleAccessForUser } from "@/server/clients";
 import { getClientNotes } from "@/server/client-notes";
+import { toClientNoteDto } from "@/server/clients/transport";
 import { getServerSession } from "@/server/auth/session";
 import { ClientNotesSection } from "@/components/clients";
 
@@ -23,16 +25,20 @@ async function ClientNotesSectionLoader({
   const notes = await getClientNotes(clientId, organizationId);
   return (
     <div className="mt-8">
-      <ClientNotesSection clientId={clientId} initialNotes={notes} canWrite={canWrite} />
+      <ClientNotesSection
+        clientId={clientId}
+        initialNotes={notes.map(toClientNoteDto)}
+        canWrite={canWrite}
+      />
     </div>
   );
 }
 
 export default async function EditClientPage({ params }: EditClientPageProps) {
-  const session = await getServerSession();
+  const session = await getServerSession({ feature: "clients" });
   const { id } = await params;
   const [result, access] = await Promise.all([
-    getClientForEditForUser(session!.user.id, id),
+    readModuleForPage(() => getClientForEditForUser(session!.user.id, id)),
     getClientModuleAccessForUser(session!.user.id),
   ]);
 
@@ -44,7 +50,7 @@ export default async function EditClientPage({ params }: EditClientPageProps) {
     notFound();
   }
 
-  if (!result.access.canWrite) {
+  if (!result.access.canEdit) {
     redirect("/unauthorized");
   }
 
@@ -75,7 +81,7 @@ export default async function EditClientPage({ params }: EditClientPageProps) {
         <ClientNotesSectionLoader
           clientId={result.client.id}
           organizationId={access!.organizationId}
-          canWrite={access!.canWrite}
+          canWrite={access!.canEdit}
         />
       </ListPageLayout>
     </div>

@@ -1,4 +1,5 @@
 "use client";
+import { bindWorkspaceAction } from "@/core/infrastructure/workspace-fetch";
 
 import { useTransition } from "react";
 import { useForm, type Resolver } from "react-hook-form";
@@ -7,8 +8,14 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { ControlledInput, ControlledTextarea, ControlledSelect } from "@/components/form";
-import { createTicketSchema, type CreateTicketValues, TICKET_CATEGORIES, TICKET_PRIORITIES } from "@/schemas/support";
-import { createTicketAction } from "@/server/actions/support";
+import {
+  createTicketSchema,
+  type CreateTicketValues,
+  TICKET_CATEGORIES,
+  TICKET_PRIORITIES,
+} from "@/schemas/support";
+import { createTicketAction as unbound_createTicketAction } from "@/server/actions/support";
+const createTicketAction = bindWorkspaceAction(unbound_createTicketAction);
 
 export function NewTicketForm() {
   const router = useRouter();
@@ -72,12 +79,7 @@ export function NewTicketForm() {
       />
 
       <div className="flex justify-end gap-3">
-        <Button
-          type="button"
-          variant="ghost"
-          onClick={() => router.back()}
-          disabled={isPending}
-        >
+        <Button type="button" variant="ghost" onClick={() => router.back()} disabled={isPending}>
           Cancel
         </Button>
         <Button type="submit" disabled={isPending}>

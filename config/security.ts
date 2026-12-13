@@ -64,7 +64,7 @@ export const dataHandling = [
   },
   {
     label: "Sub-processors",
-    desc: "Stripe, Resend, Cloudinary, Sentry, Upstash, and Cloudflare. Full list in our DPA.",
+    desc: "Stripe, Resend, Cloudinary, Upstash, and Cloudflare. Full list in our DPA.",
   },
   {
     label: "Data export & deletion",

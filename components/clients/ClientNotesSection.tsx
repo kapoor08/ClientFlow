@@ -1,16 +1,12 @@
 "use client";
+import { bindWorkspaceAction } from "@/core/infrastructure/workspace-fetch";
 
 import { useState, useTransition } from "react";
 import { Edit2, Plus, StickyNote, Trash2, X, Check } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   Select,
   SelectContent,
@@ -18,12 +14,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { CLIENT_NOTE_TYPES, type ClientNote } from "@/schemas/client-notes";
+import { CLIENT_NOTE_TYPES } from "@/schemas/client-notes";
+import type { ClientNoteDto } from "@/shared/contracts/clients";
 import {
-  addClientNoteAction,
-  editClientNoteAction,
-  removeClientNoteAction,
+  addClientNoteAction as unbound_addClientNoteAction,
+  editClientNoteAction as unbound_editClientNoteAction,
+  removeClientNoteAction as unbound_removeClientNoteAction,
 } from "@/server/actions/client-notes";
+const removeClientNoteAction = bindWorkspaceAction(unbound_removeClientNoteAction);
+const editClientNoteAction = bindWorkspaceAction(unbound_editClientNoteAction);
+const addClientNoteAction = bindWorkspaceAction(unbound_addClientNoteAction);
 
 // ─── Type badge ───────────────────────────────────────────────────────────────
 
@@ -39,7 +39,7 @@ function TypeBadge({ type }: { type: string }) {
   const label = CLIENT_NOTE_TYPES.find((t) => t.value === type)?.label ?? type;
   return (
     <span
-      className={`inline-flex items-center rounded-pill px-2 py-0.5 text-[11px] font-medium capitalize ${TYPE_STYLES[type] ?? TYPE_STYLES.general}`}
+      className={`rounded-pill inline-flex items-center px-2 py-0.5 text-[11px] font-medium capitalize ${TYPE_STYLES[type] ?? TYPE_STYLES.general}`}
     >
       {label}
     </span>
@@ -67,11 +67,11 @@ function NoteForm({
   const [content, setContent] = useState(defaultContent);
 
   return (
-    <div className="space-y-3 rounded-xl border border-border bg-secondary/30 p-4">
+    <div className="border-border bg-secondary/30 space-y-3 rounded-xl border p-4">
       <div className="flex items-center gap-3">
-        <span className="text-xs font-medium text-muted-foreground">Type</span>
+        <span className="text-muted-foreground text-xs font-medium">Type</span>
         <Select value={type} onValueChange={setType}>
-          <SelectTrigger className="h-7 w-36 text-xs cursor-pointer">
+          <SelectTrigger className="h-7 w-36 cursor-pointer text-xs">
             <SelectValue />
           </SelectTrigger>
           <SelectContent position="popper" side="bottom" sideOffset={4}>
@@ -125,7 +125,7 @@ function NoteRow({
   clientId,
   canWrite,
 }: {
-  note: ClientNote;
+  note: ClientNoteDto;
   clientId: string;
   canWrite: boolean;
 }) {
@@ -139,9 +139,7 @@ function NoteRow({
         setEditing(false);
         toast.success("Note updated.");
       } catch (err) {
-        toast.error(
-          err instanceof Error ? err.message : "Failed to update note.",
-        );
+        toast.error(err instanceof Error ? err.message : "Failed to update note.");
       }
     });
   }
@@ -152,9 +150,7 @@ function NoteRow({
         await removeClientNoteAction(note.id, clientId);
         toast.success("Note deleted.");
       } catch (err) {
-        toast.error(
-          err instanceof Error ? err.message : "Failed to delete note.",
-        );
+        toast.error(err instanceof Error ? err.message : "Failed to delete note.");
       }
     });
   }
@@ -173,11 +169,11 @@ function NoteRow({
   }
 
   return (
-    <div className="group rounded-xl border border-border bg-card p-4 transition-colors hover:border-primary/15">
+    <div className="group border-border bg-card hover:border-primary/15 rounded-xl border p-4 transition-colors">
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-2">
           <TypeBadge type={note.type} />
-          <span className="text-[11px] text-muted-foreground">
+          <span className="text-muted-foreground text-[11px]">
             {new Date(note.createdAt).toLocaleDateString("en-US", {
               month: "short",
               day: "numeric",
@@ -193,7 +189,7 @@ function NoteRow({
                   <button
                     type="button"
                     onClick={() => setEditing(true)}
-                    className="flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground cursor-pointer"
+                    className="text-muted-foreground hover:bg-secondary hover:text-foreground flex h-6 w-6 cursor-pointer items-center justify-center rounded-md transition-colors"
                     aria-label="Edit note"
                   >
                     <Edit2 size={12} />
@@ -208,7 +204,7 @@ function NoteRow({
                     type="button"
                     onClick={handleDelete}
                     disabled={isPending}
-                    className="flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-danger/10 hover:text-danger cursor-pointer"
+                    className="text-muted-foreground hover:bg-danger/10 hover:text-danger flex h-6 w-6 cursor-pointer items-center justify-center rounded-md transition-colors"
                     aria-label="Delete note"
                   >
                     <Trash2 size={12} />
@@ -220,9 +216,7 @@ function NoteRow({
           </TooltipProvider>
         )}
       </div>
-      <p className="mt-2.5 whitespace-pre-wrap text-sm text-foreground">
-        {note.content}
-      </p>
+      <p className="text-foreground mt-2.5 text-sm whitespace-pre-wrap">{note.content}</p>
     </div>
   );
 }
@@ -231,15 +225,11 @@ function NoteRow({
 
 type ClientNotesSectionProps = {
   clientId: string;
-  initialNotes: ClientNote[];
+  initialNotes: ClientNoteDto[];
   canWrite: boolean;
 };
 
-export function ClientNotesSection({
-  clientId,
-  initialNotes,
-  canWrite,
-}: ClientNotesSectionProps) {
+export function ClientNotesSection({ clientId, initialNotes, canWrite }: ClientNotesSectionProps) {
   const [adding, setAdding] = useState(false);
   const [isPending, startTransition] = useTransition();
 
@@ -256,15 +246,13 @@ export function ClientNotesSection({
   }
 
   return (
-    <div className="mb-8 rounded-card border border-border bg-card p-6 shadow-cf-1">
+    <div className="rounded-card border-border bg-card shadow-cf-1 mb-8 border p-6">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <StickyNote size={16} className="text-muted-foreground" />
-          <h2 className="font-display text-lg font-semibold text-foreground">
-            Notes
-          </h2>
+          <h2 className="font-display text-foreground text-lg font-semibold">Notes</h2>
           {initialNotes.length > 0 && (
-            <span className="rounded-full bg-secondary px-2 py-0.5 text-xs font-medium text-muted-foreground">
+            <span className="bg-secondary text-muted-foreground rounded-full px-2 py-0.5 text-xs font-medium">
               {initialNotes.length}
             </span>
           )}
@@ -293,7 +281,7 @@ export function ClientNotesSection({
         )}
 
         {initialNotes.length === 0 && !adding ? (
-          <p className="py-4 text-center text-sm text-muted-foreground">
+          <p className="text-muted-foreground py-4 text-center text-sm">
             No notes yet.{" "}
             {canWrite && (
               <button
@@ -307,12 +295,7 @@ export function ClientNotesSection({
           </p>
         ) : (
           initialNotes.map((note) => (
-            <NoteRow
-              key={note.id}
-              note={note}
-              clientId={clientId}
-              canWrite={canWrite}
-            />
+            <NoteRow key={note.id} note={note} clientId={clientId} canWrite={canWrite} />
           ))
         )}
       </div>

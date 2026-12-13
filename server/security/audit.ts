@@ -1,6 +1,6 @@
+import { dbForTenant } from "@/server/db/tenant-db";
 import "server-only";
 
-import { db } from "@/server/db/client";
 import { auditLogs } from "@/db/schema";
 
 export type WriteAuditLogOptions = {
@@ -20,7 +20,8 @@ export type WriteAuditLogOptions = {
 };
 
 export async function writeAuditLog(opts: WriteAuditLogOptions): Promise<void> {
-  await db.insert(auditLogs).values({
+  const tenantDb = dbForTenant(opts.organizationId);
+  await tenantDb.insert(auditLogs).values({
     id: crypto.randomUUID(),
     organizationId: opts.organizationId,
     actorUserId: opts.actorUserId,

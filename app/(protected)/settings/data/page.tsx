@@ -1,5 +1,7 @@
 "use client";
 
+import { workspaceFetch } from "@/core/infrastructure/workspace-fetch";
+
 import { useState } from "react";
 import {
   Download,
@@ -69,7 +71,7 @@ function ExportRow({ item }: { item: ExportItem }) {
   async function handleExport() {
     setState("loading");
     try {
-      const res = await fetch(item.endpoint);
+      const res = await workspaceFetch(item.endpoint);
       if (!res.ok) throw new Error("Export failed.");
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
@@ -134,7 +136,7 @@ function PersonalDataSection() {
   async function handleExport() {
     setState("loading");
     try {
-      const res = await fetch("/api/settings/my-data-export");
+      const res = await workspaceFetch("/api/settings/my-data-export");
       if (!res.ok) throw new Error("Export failed.");
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
@@ -168,9 +170,10 @@ function PersonalDataSection() {
           <div>
             <p className="text-foreground text-sm font-medium">Download my data</p>
             <p className="text-muted-foreground text-xs">
-              A JSON file containing your account, sessions, notifications, memberships, and
-              anything you&apos;ve authored. Security-sensitive fields (tokens, 2FA secrets) are
-              redacted.
+              A JSON file with selected account, preference, activity, task, client-note and public
+              support content fields. The file lists exclusions, including credentials, internal
+              support notes, provider copies and whole shared business records. Contact support for
+              a scoped review of other data.
             </p>
           </div>
         </div>
@@ -238,8 +241,9 @@ export default function DataPage() {
             <p className="text-foreground text-sm font-medium">Data retention &amp; GDPR</p>
             <p className="text-muted-foreground mt-1 text-xs">
               Exported files contain personal data. Handle them in accordance with your data
-              protection obligations. To delete your account and erase your personal data, use the
-              account deletion flow in your profile settings.
+              protection obligations. Account deletion erases profile/sign-in data and ends
+              workspace access; shared records and provider copies follow separate retention
+              decisions.
             </p>
           </div>
         </div>

@@ -45,7 +45,7 @@ const SecurityPage = () => {
           <h2 className="font-display text-foreground text-center text-xl font-bold">
             Security Practices
           </h2>
-          <p className="text-muted-foreground mt-2 text-center text-sm">
+          <p className="text-muted-foreground mt-2 text-center text-base">
             How we keep your data safe every day.
           </p>
           <motion.div
@@ -64,10 +64,10 @@ const SecurityPage = () => {
                 <div className="bg-primary/8 text-primary flex h-9 w-9 items-center justify-center rounded-lg">
                   <p.icon size={18} />
                 </div>
-                <h3 className="font-display text-foreground mt-3 text-sm font-semibold">
+                <h3 className="font-display text-foreground mt-3 text-base font-semibold">
                   {p.title}
                 </h3>
-                <p className="text-muted-foreground mt-1.5 text-[13px]">{p.desc}</p>
+                <p className="text-muted-foreground mt-1.5 text-base">{p.desc}</p>
               </motion.div>
             ))}
           </motion.div>
@@ -79,14 +79,14 @@ const SecurityPage = () => {
           <h2 className="font-display text-foreground text-center text-xl font-bold">
             Data Handling
           </h2>
-          <p className="text-muted-foreground mt-2 text-center text-sm">
+          <p className="text-muted-foreground mt-2 text-center text-base">
             Where your data lives, who touches it, and how you stay in control.
           </p>
           <div className="mt-8 grid gap-4 sm:grid-cols-2">
             {dataHandling.map((d) => (
               <div key={d.label} className="border-border bg-background rounded-xl border p-5">
-                <h3 className="font-display text-foreground text-sm font-semibold">{d.label}</h3>
-                <p className="text-muted-foreground mt-1.5 text-[13px]">{d.desc}</p>
+                <h3 className="font-display text-foreground text-base font-semibold">{d.label}</h3>
+                <p className="text-muted-foreground mt-1.5 text-base">{d.desc}</p>
               </div>
             ))}
           </div>
@@ -96,7 +96,7 @@ const SecurityPage = () => {
       <section className="py-12 md:py-16">
         <div className="container mx-auto max-w-2xl text-center">
           <h2 className="font-display text-foreground text-xl font-bold">Report a Vulnerability</h2>
-          <p className="text-muted-foreground mt-2 text-sm">
+          <p className="text-muted-foreground mt-2 text-base">
             We welcome responsible security research. If you discover a vulnerability, please report
             it through our disclosure program.
           </p>

@@ -1,4 +1,5 @@
 import type { PaginationMeta } from "@/utils/pagination";
+import type { ModulePermissions } from "@/config/role-permissions";
 import { TASK_STATUS_LABELS } from "@/constants/task";
 
 export type TaskAssignee = { userId: string; name: string | null };
@@ -26,11 +27,13 @@ export type TaskListItem = {
 };
 
 export type TaskListResponse = {
+  access: ModulePermissions;
   tasks: TaskListItem[];
   pagination: PaginationMeta;
 };
 
 export type TaskFilters = {
+  assigneeUserIds?: string[];
   q?: string;
   status?: string;
   priority?: string;
@@ -46,6 +49,7 @@ export type CreateTaskData = {
   status?: string;
   priority?: string | null;
   assigneeUserId?: string | null;
+  assigneeUserIds?: string[];
   dueDate?: string | null;
   estimateMinutes?: number | null;
   columnId?: string | null;

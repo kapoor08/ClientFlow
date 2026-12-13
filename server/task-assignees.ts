@@ -1,73 +1,58 @@
+import { dbForTenant } from "@/server/db/tenant-db";
+import { DomainError } from "@/server/domain-errors";
 import "server-only";
+import { commitTenantMutation } from "@/server/outbox/commit";
+import { and, eq, isNull } from "drizzle-orm";
+import { tasks } from "@/db/schema";
 
-import { and, eq, inArray, isNull } from "drizzle-orm";
-import { taskAssignees, taskAuditLogs, tasks } from "@/db/schema";
-import { user } from "@/db/auth-schema";
-import { db } from "@/server/db/client";
-import { getOrganizationSettingsContextForUser } from "@/server/organization-settings";
-
+import { getAuthorizedTaskContext, taskProjectScope } from "@/server/auth/task-access";
+import { validateTaskAssignees } from "@/server/tasks/relationships";
+import { taskAssigneesSchema } from "@/schemas/task-assignees";
+import {
+  TaskNotFoundError,
+  TaskReferenceError,
+  databaseTaskAssignmentError,
+} from "@/server/tasks/errors";
+import { taskAssignmentReplacement } from "@/server/tasks/assignment-write";
 export async function updateTaskAssigneesForUser(
   userId: string,
   taskId: string,
   userIds: string[],
 ): Promise<void> {
-  const context = await getOrganizationSettingsContextForUser(userId);
-  if (!context) throw new Error("No active organization found.");
-
-  const [task] = await db
+  const context = await getAuthorizedTaskContext(userId, "edit");
+  if (!context) throw DomainError.forbidden("No active organization found.");
+  if (!taskAssigneesSchema.safeParse({ userIds }).success)
+    throw new TaskReferenceError(
+      "assigneeUserId",
+      "Supply an explicit list of up to 500 assignees.",
+    );
+  const tenantDb = dbForTenant(context.organizationId);
+  const [task] = await tenantDb
     .select({ id: tasks.id })
     .from(tasks)
     .where(
       and(
         eq(tasks.id, taskId),
         eq(tasks.organizationId, context.organizationId),
+        taskProjectScope(context.organizationId),
         isNull(tasks.deletedAt),
       ),
     )
     .limit(1);
-
-  if (!task) throw new Error("Task not found.");
-
-  // Fetch current assignees before clearing
-  const existing = await db
-    .select({ userId: taskAssignees.userId, name: user.name })
-    .from(taskAssignees)
-    .leftJoin(user, eq(taskAssignees.userId, user.id))
-    .where(eq(taskAssignees.taskId, taskId));
-
-  await db.delete(taskAssignees).where(eq(taskAssignees.taskId, taskId));
-
-  if (userIds.length > 0) {
-    await db.insert(taskAssignees).values(
-      userIds.map((uid) => ({
-        id: crypto.randomUUID(),
+  if (!task) throw new TaskNotFoundError();
+  const newUsers = await validateTaskAssignees(context.organizationId, userIds);
+  try {
+    await commitTenantMutation(
+      context.organizationId,
+      userId,
+      taskAssignmentReplacement(
+        context.organizationId,
         taskId,
-        userId: uid,
-      })),
+        userId,
+        newUsers.map((member) => member.userId),
+      ),
     );
+  } catch (error) {
+    throw databaseTaskAssignmentError(error) ?? error;
   }
-
-  // Fetch new assignee names for the log
-  const newUsers =
-    userIds.length > 0
-      ? await db
-          .select({ userId: user.id, name: user.name })
-          .from(user)
-          .where(inArray(user.id, userIds))
-      : [];
-
-  const oldNames = existing.map((a) => a.name ?? a.userId);
-  const newNames = newUsers.map((u) => u.name ?? u.userId);
-
-  db.insert(taskAuditLogs)
-    .values({
-      id: crypto.randomUUID(),
-      organizationId: context.organizationId,
-      taskId,
-      actorUserId: userId,
-      action: "assignees.changed",
-      oldValues: { names: oldNames },
-      newValues: { names: newNames },
-    })
-    .catch(console.error);
 }

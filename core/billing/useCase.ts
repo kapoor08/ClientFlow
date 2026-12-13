@@ -10,7 +10,7 @@ export const billingKeys = {
 export function useBilling(): UseQueryResult<BillingContext> {
   return useQuery({
     queryKey: billingKeys.context(),
-    queryFn: fetchBillingContext,
+    queryFn: ({ signal }) => fetchBillingContext({ signal }),
     staleTime: 0,
     refetchOnWindowFocus: true,
     refetchOnMount: true,

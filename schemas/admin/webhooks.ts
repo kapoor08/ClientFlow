@@ -1,12 +1,11 @@
-import { createSearchParamsCache, parseAsInteger, parseAsString } from "nuqs/server";
+import { parsePageNumber, parsePageSize } from "@/utils/pagination-search";
+import { createSearchParamsCache, parseAsString } from "nuqs/server";
 
 export const adminWebhooksSearchParamsCache = createSearchParamsCache({
   q: parseAsString.withDefault(""),
-  page: parseAsInteger.withDefault(1),
-  pageSize: parseAsInteger.withDefault(20),
+  page: parsePageNumber.withDefault(1),
+  pageSize: parsePageSize.withDefault(20),
   status: parseAsString.withDefault(""),
 });
 
-export type AdminWebhooksSearchParams = ReturnType<
-  typeof adminWebhooksSearchParamsCache.parse
->;
+export type AdminWebhooksSearchParams = ReturnType<typeof adminWebhooksSearchParamsCache.parse>;

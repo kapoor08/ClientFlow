@@ -10,11 +10,138 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
-  verify:
-    name: Typecheck · Lint · Test · Build
+  public-quality:
+    name: Blocking mobile and desktop quality
+    uses: ./.github/workflows/lighthouse.yml
+
+  dependency-security:
+    name: Blocking dependency and action policy
+    uses: ./.github/workflows/dependency-security.yml
+
+  critical-browser:
+    name: Isolated browser sign-in and authorization matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: cf083
+          POSTGRES_PASSWORD: cf083-test-only
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U cf083 -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Run real sign-in and tenant/role flows on owned local data
+        env:
+          CLIENTFLOW_CRITICAL_TESTS: "1"
+          CLIENTFLOW_CRITICAL_DB_PORT: "5432"
+        run: node scripts/critical-tests/run.mjs
+      - name: Verify isolated E2E setup and authenticated state
+        env:
+          CLIENTFLOW_E2E_TESTS: "1"
+          CLIENTFLOW_E2E_DB_PORT: "5432"
+        run: npm run test:e2e -- --project=authenticated --grep=CF-088
+
+  production-csp-browser:
+    name: Production CSP browser compatibility
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: node scripts/test-csp-production.mjs
+
+  migration-smoke:
+    name: PostgreSQL migrations and application integration
+    runs-on: ubuntu-latest
+    # Includes the complete serialized transaction regression suite.
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: cf083
+          POSTGRES_PASSWORD: cf083-test-only
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U cf083 -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Execute real migrations using the installed Neon driver
+        env:
+          CLIENTFLOW_MIGRATION_SMOKE: "1"
+          CLIENTFLOW_MIGRATION_TEST_PORT: "5432"
+        run: node scripts/migration-smoke/run.mjs
+      - name: Typecheck real database tests
+        run: npm run typecheck:transactions
+      - name: Test application client against migrated PostgreSQL
+        env:
+          CLIENTFLOW_DATABASE_TESTS: "1"
+          CLIENTFLOW_DATABASE_TEST_PORT: "5432"
+        run: node scripts/database-tests/run.mjs
+
+      - name: Test transaction regressions against an owned local database
+        env:
+          CLIENTFLOW_DATABASE_TESTS: "1"
+          CLIENTFLOW_DATABASE_TEST_PORT: "5432"
+        run: npm run test:integration:local
+
+      - name: Drill authenticated cron cleanup and dump/restore on owned data
+        env:
+          CLIENTFLOW_OPERATIONS_DRILL: "1"
+          CLIENTFLOW_OPERATIONS_DB_PORT: "5432"
+          CLIENTFLOW_OPERATIONS_PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: npm run ops:drill
+
+      - name: Retain counts-only operations drill evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: isolated-operations-drill
+          path: test-results/operations/drill-summary.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  verify:
+    name: Typecheck · Lint · Test · Build
+    needs: dependency-security
+    # A skipped required job can be accepted by branch protection. Always run
+    # this guard so an unsuccessful security dependency explicitly fails it.
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     env:
       # Build-time placeholders. Real secrets live in Vercel.
@@ -32,41 +159,89 @@ jobs:
       NEXT_TELEMETRY_DISABLED: "1"
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Require successful dependency security policy
+        env:
+          DEPENDENCY_SECURITY_RESULT: ${{ needs.dependency-security.result }}
+        run: node -e "if (process.env.DEPENDENCY_SECURITY_RESULT !== 'success') process.exit(1)"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 20
+          node-version: 24.17.0
           cache: npm
+
+      - name: Use the validated npm lockfile resolver
+        run: npm install --global npm@11.13.0
 
       - name: Install dependencies
         run: npm ci
 
+      - name: Verify pinned offline auth schema generation
+        run: npm run auth:check
+
+      - name: Audit browser state ignore rules and tracked history
+        run: node scripts/audit-browser-auth-state.mjs
+
+      - name: Verify published documentation inventory and links
+        run: node scripts/check-published-docs.mjs --staged
+
+      - name: Verify complete cron and runtime inventory
+        run: npm run ops:check
+
+      - name: Drill independent app/readiness outage communication
+        run: node scripts/external-monitor/drill.mjs
+
       - name: Verify migrations are in sync
         # Catches schema/migration drift before merge: errors out if a
         # generated SQL file is missing or two migrations conflict. Doesn't
-        # touch a real database. Production migrations themselves run from
-        # `vercel-build` against the prod DATABASE_URL on deploy.
+        # touch a real database. Production upgrades use a separately approved
+        # release job; build hooks never run migrations.
         run: npm run db:check
 
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Typecheck all test code and test runner configurations
+        run: npm run typecheck:tests
+
+      - name: Prove test-only type errors fail the compiler gate
+        run: node scripts/check-test-typecheck.mjs
+
       - name: Lint
         run: npm run lint
 
+      - name: Prove invalid hook usage fails the lint gate
+        run: npm run lint:prove
+
       - name: Unit tests
-        run: npm test
+        run: npm run test:coverage
+
+      - name: Report critical and changed-module coverage
+        if: always()
+        env:
+          COVERAGE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: npm run coverage:report
+
+      - name: Prove a critical coverage-budget violation fails
+        run: npm run coverage:prove
+
+      - name: Publish unit coverage reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: unit-coverage
+          path: coverage/unit/
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Verify production behavior mutation probes
+        run: node scripts/check-test-mutations.mjs
 
       - name: Build
         run: npm run build
 
       - name: Bundle-size budget
         run: npm run bundle:budget
-
-      - name: Dependency vulnerability audit
-        # Non-blocking - flags new high/critical CVEs in dependencies but doesn't
-        # fail the build (an indirect transitive vuln we can't fix shouldn't block
-        # unrelated PRs). Track findings in GitHub Security tab and triage weekly.
-        run: npm audit --audit-level=high || true

@@ -1,5 +1,7 @@
 "use client";
 
+import { workspaceFetch } from "@/core/infrastructure/workspace-fetch";
+
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, Check } from "lucide-react";
@@ -49,7 +51,7 @@ export function PlansDialog({
   async function startCheckout(planCode: string) {
     setLoadingPlan(planCode);
     try {
-      const res = await fetch("/api/billing/checkout", {
+      const res = await workspaceFetch("/api/billing/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ planCode }),
@@ -60,7 +62,7 @@ export function PlansDialog({
         return;
       }
       if (data.url) {
-        window.location.href = data.url;
+        window.location.assign(data.url);
       } else {
         toast.error("Checkout did not return a session URL.");
       }
@@ -73,7 +75,7 @@ export function PlansDialog({
 
   function handleSelectPlan(plan: PublicPlan) {
     if (plan.code === "enterprise") {
-      window.location.href = "mailto:sales@clientflow.io";
+      window.location.assign("mailto:sales@clientflow.io");
       return;
     }
     // Existing subscriber switching plans → show proration preview rather than

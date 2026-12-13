@@ -9,6 +9,7 @@ export const authRoutes = {
 } as const;
 
 export type SignInInput = {
+  cfTurnstileResponse?: string;
   email: string;
   password: string;
   callbackURL?: string;

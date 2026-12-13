@@ -1,11 +1,10 @@
+import { boundedPaginationOptions } from "@/schemas/pagination";
 import "server-only";
 
-import type Stripe from "stripe";
-import { and, count, desc, eq, isNotNull, isNull } from "drizzle-orm";
+import { and, count, desc, eq, or, sql, getTableName } from "drizzle-orm";
 import { db } from "@/server/db/client";
-import { billingWebhookEvents, platformAdminActions } from "@/db/schema";
-import { dispatchBillingEvent } from "@/server/billing/event-handlers";
-import { logger } from "@/server/observability/logger";
+import { billingWebhookEvents, billingEventEffects, platformAdminActions } from "@/db/schema";
+import { processBillingEvent } from "@/server/billing/event-processor";
 import { buildPaginationMeta, paginationOffset, type PaginatedResult } from "@/utils/pagination";
 
 export type BillingWebhookEventRow = {
@@ -15,6 +14,10 @@ export type BillingWebhookEventRow = {
   receivedAt: Date;
   processedAt: Date | null;
   processingError: string | null;
+  processingState: string;
+  leaseExpiresAt: Date | null;
+  pendingEffects: number;
+  uncertainEffects: number;
 };
 
 type ListOptions = {
@@ -22,29 +25,40 @@ type ListOptions = {
   page?: number;
   pageSize?: number;
 };
+// Drizzle strips Column qualification in single-table SELECT projections.
+// Keep the outer correlation as identifiers so subqueries cannot bind their own id.
+const outerReceiptId = sql`${sql.identifier(getTableName(billingWebhookEvents))}.${sql.identifier(billingWebhookEvents.id.name)}`;
 
 /**
- * Lists inbound Stripe webhook events. Default filter is "failed" - i.e. rows
- * where the handler threw (`processingError IS NOT NULL`) and the event
- * therefore did not finish processing. Those are the rows an admin needs to
- * action.
+ * The default attention view includes failed/interrupted work, legacy receipts
+ * and uncertain notification dispatches. Billing completion and effects are
+ * separate states; retrying an event never resends an uncertain effect.
  */
 export async function listBillingWebhookEvents(
   opts: ListOptions = {},
 ): Promise<PaginatedResult<BillingWebhookEventRow>> {
+  opts = boundedPaginationOptions(opts, 25);
   const { status = "failed", page = 1, pageSize = 25 } = opts;
 
   const where =
     status === "failed"
       ? and(
           eq(billingWebhookEvents.provider, "stripe"),
-          isNotNull(billingWebhookEvents.processingError),
+          or(
+            eq(billingWebhookEvents.processingState, "failed"),
+            eq(billingWebhookEvents.processingState, "deferred"),
+            eq(billingWebhookEvents.processingState, "legacy_review"),
+            and(
+              eq(billingWebhookEvents.processingState, "processing"),
+              sql`${billingWebhookEvents.leaseExpiresAt} <= clock_timestamp()`,
+            ),
+            sql`exists (select 1 from ${billingEventEffects} where ${billingEventEffects.eventRowId} = ${outerReceiptId} and (${billingEventEffects.state} = 'uncertain' or (${billingEventEffects.state} = 'dispatching' and ${billingEventEffects.leaseExpiresAt} <= clock_timestamp())))`,
+          ),
         )
       : status === "processed"
         ? and(
             eq(billingWebhookEvents.provider, "stripe"),
-            isNotNull(billingWebhookEvents.processedAt),
-            isNull(billingWebhookEvents.processingError),
+            eq(billingWebhookEvents.processingState, "completed"),
           )
         : eq(billingWebhookEvents.provider, "stripe");
 
@@ -63,6 +77,10 @@ export async function listBillingWebhookEvents(
       receivedAt: billingWebhookEvents.receivedAt,
       processedAt: billingWebhookEvents.processedAt,
       processingError: billingWebhookEvents.processingError,
+      processingState: billingWebhookEvents.processingState,
+      leaseExpiresAt: billingWebhookEvents.leaseExpiresAt,
+      pendingEffects: sql<number>`(select count(*)::int from ${billingEventEffects} where ${billingEventEffects.eventRowId} = ${outerReceiptId} and ${billingEventEffects.state} = 'pending')`,
+      uncertainEffects: sql<number>`(select count(*)::int from ${billingEventEffects} where ${billingEventEffects.eventRowId} = ${outerReceiptId} and (${billingEventEffects.state} = 'uncertain' or (${billingEventEffects.state} = 'dispatching' and ${billingEventEffects.leaseExpiresAt} <= clock_timestamp())))`,
     })
     .from(billingWebhookEvents)
     .where(where)
@@ -74,66 +92,26 @@ export async function listBillingWebhookEvents(
 }
 
 /**
- * Re-runs a failed event through the same dispatcher the live route uses. On
- * success, clears `processingError` and stamps `processedAt`. On failure,
- * overwrites `processingError` with the new message so the row still shows in
- * the failed list.
- *
- * Replaying a row that already succeeded is a no-op.
+ * Administrative retry uses exactly the live receiver's fenced processor.
+ * Completed, active and legacy-review receipts cannot be forced through it.
  */
 export async function replayBillingWebhookEvent(
   rowId: string,
   adminUserId: string,
 ): Promise<{ replayed: boolean; reason?: string }> {
-  const [row] = await db
-    .select({
-      id: billingWebhookEvents.id,
-      eventId: billingWebhookEvents.eventId,
-      eventType: billingWebhookEvents.eventType,
-      payload: billingWebhookEvents.payload,
-      processedAt: billingWebhookEvents.processedAt,
-      processingError: billingWebhookEvents.processingError,
-    })
-    .from(billingWebhookEvents)
-    .where(eq(billingWebhookEvents.id, rowId))
-    .limit(1);
-
-  if (!row) return { replayed: false, reason: "not_found" };
-  if (row.processedAt && !row.processingError) {
-    return { replayed: false, reason: "already_processed" };
-  }
-  if (!row.payload) return { replayed: false, reason: "no_payload" };
-
-  const event = row.payload as unknown as Stripe.Event;
-
-  try {
-    await dispatchBillingEvent(event);
-    await db
-      .update(billingWebhookEvents)
-      .set({ processedAt: new Date(), processingError: null })
-      .where(eq(billingWebhookEvents.id, row.id));
-  } catch (err) {
-    await db
-      .update(billingWebhookEvents)
-      .set({ processingError: String(err) })
-      .where(eq(billingWebhookEvents.id, row.id));
-
-    logger.error("admin.billing_webhook_replay.failed", err, {
-      rowId: row.id,
-      eventId: row.eventId,
-      eventType: row.eventType,
-    });
-    return { replayed: false, reason: "handler_threw" };
-  }
-
+  const result = await processBillingEvent(rowId);
+  if (result.state !== "completed")
+    return {
+      replayed: false,
+      reason: result.state === "already_completed" ? "already_processed" : result.state,
+    };
   await db.insert(platformAdminActions).values({
     id: crypto.randomUUID(),
     platformAdminUserId: adminUserId,
     action: "replay_billing_webhook_event",
     entityType: "billing_webhook_event",
-    entityId: row.id,
-    afterSnapshot: { eventId: row.eventId, eventType: row.eventType },
+    entityId: rowId,
+    afterSnapshot: { result: "completed" },
   });
-
   return { replayed: true };
 }

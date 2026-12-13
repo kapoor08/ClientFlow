@@ -1,0 +1,9 @@
+export const MAX_TASK_MUTATION_BYTES = 1024 * 1024;
+export const MAX_COMMENT_BYTES = 64 * 1024;
+export const MAX_COMMENT_MENTIONS = 50;
+export const MAX_TASK_TAGS = 20;
+export const MAX_TASK_TAG_BYTES = 64;
+export const MAX_TASK_ASSIGNEES = 500;
+export const MAX_TASK_REORDER_IDS = 1000;
+export const MAX_COLUMN_REORDER_IDS = 100;
+export const MAX_MUTATION_ID_LENGTH = 256;

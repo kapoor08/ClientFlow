@@ -1,4 +1,13 @@
 "use client";
+import { bindWorkspaceAction } from "@/core/infrastructure/workspace-fetch";
+
+import { workspaceFetch } from "@/core/infrastructure/workspace-fetch";
+import {
+  runUpload,
+  isUploadCanceled,
+  uploadErrorMessage,
+} from "@/core/infrastructure/upload-request";
+import { useUploadLifetime } from "@/core/infrastructure/use-upload-lifetime";
 
 import { useState, useRef, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -7,8 +16,10 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { saveBrandingAction } from "@/server/actions/settings-branding";
+import { saveBrandingAction as unbound_saveBrandingAction } from "@/server/actions/settings-branding";
 import { ColorPicker } from "@/components/ui/color-picker";
+import { LOGO_UPLOAD_ACCEPT, LOGO_UPLOAD_MAX_BYTES } from "@/config/upload-policy";
+const saveBrandingAction = bindWorkspaceAction(unbound_saveBrandingAction);
 
 const PRESET_COLORS = [
   "#6366f1",
@@ -29,11 +40,8 @@ type Props = {
   canManage: boolean;
 };
 
-export default function BrandingForm({
-  defaultLogoUrl,
-  defaultBrandColor,
-  canManage,
-}: Props) {
+export default function BrandingForm({ defaultLogoUrl, defaultBrandColor, canManage }: Props) {
+  const lifetime = useUploadLifetime("branding");
   const router = useRouter();
   const [, startTransition] = useTransition();
   const [logoUrl, setLogoUrl] = useState(defaultLogoUrl);
@@ -47,11 +55,11 @@ export default function BrandingForm({
   async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      setError("Please select an image file.");
+    if (!LOGO_UPLOAD_ACCEPT.split(",").includes(file.type)) {
+      setError("Choose a PNG, JPEG, GIF, or WebP image.");
       return;
     }
-    if (file.size > 2 * 1024 * 1024) {
+    if (file.size > LOGO_UPLOAD_MAX_BYTES) {
       setError("Logo must be under 2 MB.");
       return;
     }
@@ -59,33 +67,37 @@ export default function BrandingForm({
     setUploading(true);
     setError(null);
     try {
-      const signRes = await fetch("/api/files/sign", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ folder: "org-logos", resourceType: "image" }),
-      });
-      if (!signRes.ok) throw new Error("Failed to get upload signature.");
-      const { signature, timestamp, apiKey, cloudName, folder } =
-        await signRes.json();
-
-      const form = new FormData();
-      form.append("file", file);
-      form.append("api_key", apiKey);
-      form.append("timestamp", String(timestamp));
-      form.append("signature", signature);
-      form.append("folder", folder);
-
-      const uploadRes = await fetch(
-        `https://api.cloudinary.com/v1_1/${cloudName}/image/upload`,
-        { method: "POST", body: form },
+      const logo = await runUpload(
+        async (signal) => {
+          const signRes = await workspaceFetch("/api/files/sign", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ folder: "org-logos", resourceType: "image" }),
+            signal,
+          });
+          if (!signRes.ok) throw new Error("Unable to start logo upload.");
+          const { uploadUrl } = await signRes.json();
+          signal.throwIfAborted();
+          if (uploadUrl !== "/api/files/branding-content")
+            throw new Error("Invalid upload destination.");
+          const uploadRes = await workspaceFetch(uploadUrl, {
+            method: "POST",
+            headers: { "Content-Type": file.type, "x-file-name": encodeURIComponent(file.name) },
+            body: file,
+            signal,
+          });
+          if (!uploadRes.ok) throw new Error("Upload failed.");
+          const uploadData = await uploadRes.json();
+          signal.throwIfAborted();
+          return uploadData.logoUrl as string;
+        },
+        { signal: lifetime.signal() },
       );
-      if (!uploadRes.ok) throw new Error("Upload failed.");
-      const uploadData = await uploadRes.json();
-      setLogoUrl(uploadData.secure_url as string);
+      if (lifetime.isActive()) setLogoUrl(logo);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Upload failed.");
+      if (lifetime.isActive() && !isUploadCanceled(err)) setError(uploadErrorMessage(err));
     } finally {
-      setUploading(false);
+      if (lifetime.isActive()) setUploading(false);
       if (fileRef.current) fileRef.current.value = "";
     }
   }
@@ -119,23 +131,21 @@ export default function BrandingForm({
   return (
     <div className="space-y-6">
       {error && (
-        <div className="rounded-card border border-danger/20 bg-danger/5 px-4 py-3 text-sm text-danger">
+        <div className="rounded-card border-danger/20 bg-danger/5 text-danger border px-4 py-3 text-sm">
           {error}
         </div>
       )}
 
       {/* Logo */}
-      <div className="rounded-card border border-border bg-card p-6 shadow-cf-1">
+      <div className="rounded-card border-border bg-card shadow-cf-1 border p-6">
         <div className="mb-4 flex items-center gap-2">
           <Upload size={16} className="text-muted-foreground" />
-          <h2 className="text-sm font-semibold text-foreground">
-            Organization Logo
-          </h2>
+          <h2 className="text-foreground text-sm font-semibold">Organization Logo</h2>
         </div>
 
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
           {/* Preview */}
-          <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-secondary">
+          <div className="border-border bg-secondary flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-xl border">
             {logoUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
@@ -172,13 +182,19 @@ export default function BrandingForm({
               </div>
             </div>
 
+            {uploading && (
+              <Button type="button" variant="outline" onClick={lifetime.cancel}>
+                Cancel logo upload
+              </Button>
+            )}
             {canManage && (
               <div className="flex items-center gap-2">
-                <span className="text-xs text-muted-foreground">or</span>
+                <span className="text-muted-foreground text-xs">or</span>
                 <input
                   ref={fileRef}
+                  aria-label="Choose workspace logo"
                   type="file"
-                  accept="image/*"
+                  accept={LOGO_UPLOAD_ACCEPT}
                   className="hidden"
                   onChange={handleFileChange}
                 />
@@ -191,8 +207,7 @@ export default function BrandingForm({
                 >
                   {uploading ? (
                     <>
-                      <Loader2 size={13} className="mr-1.5 animate-spin" />{" "}
-                      Uploading…
+                      <Loader2 size={13} className="mr-1.5 animate-spin" /> Uploading…
                     </>
                   ) : (
                     <>
@@ -200,9 +215,7 @@ export default function BrandingForm({
                     </>
                   )}
                 </Button>
-                <span className="text-[11px] text-muted-foreground">
-                  PNG, JPG, SVG · max 2 MB
-                </span>
+                <span className="text-muted-foreground text-[11px]">PNG, JPG, SVG · max 2 MB</span>
               </div>
             )}
           </div>
@@ -210,10 +223,10 @@ export default function BrandingForm({
       </div>
 
       {/* Brand color */}
-      <div className="rounded-card border border-border bg-card p-6 shadow-cf-1">
+      <div className="rounded-card border-border bg-card shadow-cf-1 border p-6">
         <div className="mb-4 flex items-center gap-2">
           <Palette size={16} className="text-muted-foreground" />
-          <h2 className="text-sm font-semibold text-foreground">Brand Color</h2>
+          <h2 className="text-foreground text-sm font-semibold">Brand Color</h2>
         </div>
 
         <div className="space-y-4">
@@ -224,7 +237,7 @@ export default function BrandingForm({
                 type="button"
                 onClick={() => canManage && setBrandColor(color)}
                 disabled={!canManage}
-                className="relative h-8 w-8 rounded-full transition-transform enabled:hover:scale-110 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:opacity-50 cursor-pointer"
+                className="relative h-8 w-8 cursor-pointer rounded-full transition-transform focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 enabled:hover:scale-110 disabled:opacity-50"
                 style={{ backgroundColor: color }}
                 title={color}
               >
@@ -239,21 +252,13 @@ export default function BrandingForm({
             ))}
           </div>
 
-          <ColorPicker
-            value={brandColor}
-            onChange={setBrandColor}
-            disabled={!canManage}
-          />
+          <ColorPicker value={brandColor} onChange={setBrandColor} disabled={!canManage} />
         </div>
       </div>
 
       {/* Save */}
       {canManage && (
-        <Button
-          onClick={handleSave}
-          disabled={saving}
-          className="w-full sm:w-auto cursor-pointer"
-        >
+        <Button onClick={handleSave} disabled={saving} className="w-full cursor-pointer sm:w-auto">
           {saving ? (
             <>
               <Loader2 size={14} className="mr-1.5 animate-spin" /> Saving…

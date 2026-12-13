@@ -1,3 +1,4 @@
+import type { HttpOptions } from "@/core/infrastructure/http";
 import { http } from "@/core/infrastructure";
 import type {
   ListProjectsParams,
@@ -9,6 +10,7 @@ import type {
 
 export async function listProjects(
   params: ListProjectsParams = {},
+  request: Pick<HttpOptions, "signal"> = {},
 ): Promise<ProjectListResponse> {
   const query = new URLSearchParams();
   if (params.q) query.set("q", params.q);
@@ -18,12 +20,10 @@ export async function listProjects(
   if (params.order) query.set("order", params.order);
   if (params.clientId) query.set("clientId", params.clientId);
   const qs = query.toString();
-  return http<ProjectListResponse>(`/api/projects${qs ? `?${qs}` : ""}`);
+  return http<ProjectListResponse>(`/api/projects${qs ? `?${qs}` : ""}`, request);
 }
 
-export async function createProject(
-  data: CreateProjectData,
-): Promise<ProjectMutationResponse> {
+export async function createProject(data: CreateProjectData): Promise<ProjectMutationResponse> {
   return http<ProjectMutationResponse>("/api/projects", {
     method: "POST",
     body: data,

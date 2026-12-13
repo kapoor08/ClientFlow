@@ -1,30 +1,35 @@
+import { withV1RateLimitHeaders } from "@/server/api/v1-rate-limit";
+import { tenantWhere } from "@/server/db/tenant-scope";
 import { NextRequest, NextResponse } from "next/server";
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { desc, isNull } from "drizzle-orm";
 import { z } from "zod";
-import { db } from "@/server/db/client";
+import { dbForTenant } from "@/server/db/tenant-db";
 import { projects } from "@/db/schema";
 import { ApiError, apiErrorResponse } from "@/server/api/helpers";
 import { parseV1Pagination, requireV1Auth } from "@/server/api/v1";
 import { withIdempotency } from "@/server/api/v1-with-idempotency";
+import { V1_CREATE_OPERATIONS } from "@/server/api/idempotency-fingerprint";
 import { createProjectV1 } from "@/server/api/v1-mutations";
+import { createProjectCommandSchema } from "@/schemas/creation-commands";
 
 export const dynamic = "force-dynamic";
 
 const createSchema = z.object({
-  name: z.string().min(1).max(255),
-  clientId: z.string().min(1),
-  description: z.string().nullish(),
-  status: z.string().optional(),
-  priority: z.string().nullish(),
+  name: createProjectCommandSchema.shape.name,
+  clientId: createProjectCommandSchema.shape.clientId,
+  description: createProjectCommandSchema.shape.description,
+  status: createProjectCommandSchema.shape.status,
+  priority: createProjectCommandSchema.shape.priority,
   startDate: z.string().nullish(),
   dueDate: z.string().nullish(),
-  budgetType: z.string().nullish(),
-  budgetCents: z.number().int().nonnegative().nullish(),
+  budgetType: createProjectCommandSchema.shape.budgetType,
+  budgetCents: createProjectCommandSchema.shape.budgetCents,
 });
 
-export async function GET(request: NextRequest) {
+export const GET = withV1RateLimitHeaders(async function GET(request: NextRequest) {
   try {
     const { organizationId } = await requireV1Auth(request);
+    const db = dbForTenant(organizationId);
     const { limit, offset } = parseV1Pagination(request.nextUrl.searchParams);
 
     const rows = await db
@@ -44,8 +49,8 @@ export async function GET(request: NextRequest) {
         updatedAt: projects.updatedAt,
       })
       .from(projects)
-      .where(and(eq(projects.organizationId, organizationId), isNull(projects.deletedAt)))
-      .orderBy(desc(projects.createdAt))
+      .where(tenantWhere(projects, organizationId, isNull(projects.deletedAt)))
+      .orderBy(desc(projects.createdAt), desc(projects.id))
       .limit(limit)
       .offset(offset);
 
@@ -53,9 +58,9 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = withV1RateLimitHeaders(async function POST(request: NextRequest) {
   try {
     const { organizationId } = await requireV1Auth(request);
     const rawBody = await request.text();
@@ -70,11 +75,17 @@ export async function POST(request: NextRequest) {
       throw new ApiError(parsed.error.issues[0]?.message ?? "Invalid request body.", 422);
     }
 
-    return await withIdempotency(request, organizationId, rawBody, async () => {
-      const result = await createProjectV1(organizationId, parsed.data);
-      return { status: 201, body: result };
-    });
+    return await withIdempotency(
+      request,
+      organizationId,
+      rawBody,
+      async (execution) => {
+        const result = await createProjectV1(organizationId, parsed.data, execution);
+        return { status: 201, body: result };
+      },
+      V1_CREATE_OPERATIONS.projects,
+    );
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

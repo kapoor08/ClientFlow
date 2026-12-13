@@ -2,6 +2,7 @@ import { footerColumns } from "@/config/footer";
 import Image from "next/image";
 import Link from "next/link";
 import { Twitter, Linkedin, Github } from "lucide-react";
+import styles from "@/components/homepage/Landing.module.css";
 
 const socialLinks = [
   { icon: Twitter, href: "https://twitter.com/clientflow", label: "Twitter" },
@@ -9,7 +10,47 @@ const socialLinks = [
   { icon: Github, href: "https://github.com/clientflow", label: "GitHub" },
 ];
 
-const PublicFooter = () => {
+const PublicFooter = ({ home = false }: { home?: boolean }) => {
+  if (home) {
+    return (
+      <footer className={styles.footer}>
+        <div className={styles.container}>
+          <div className={styles.footerGrid}>
+            <div className={styles.footerBrand}>
+              <Link href="/" aria-label="ClientFlow home">
+                <Image src="/app-logo.png" alt="ClientFlow" width={640} height={147} />
+              </Link>
+              <p>
+                A little less chaos.
+                <br />A whole lot more flow.
+                <br />
+                The workspace for your best client work.
+              </p>
+            </div>
+            {footerColumns.map((column) => (
+              <div className={styles.footerColumn} key={column.title}>
+                <h3>{column.title}</h3>
+                <ul>
+                  {column.links.map((link) => (
+                    <li key={link.href}>
+                      <Link href={link.href}>{link.label}</Link>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+          <div className={styles.footerBottom}>
+            <span>&copy; {new Date().getFullYear()} ClientFlow. All rights reserved.</span>
+            <Link href="/contact">Good work starts with a conversation.</Link>
+          </div>
+          <div className={styles.footerWordmark} aria-hidden="true">
+            ClientFlow
+          </div>
+        </div>
+      </footer>
+    );
+  }
   return (
     <footer className="bg-brand-900">
       <div className="container py-16">
@@ -24,13 +65,10 @@ const PublicFooter = () => {
               className="h-auto w-auto brightness-0 invert"
               priority
             />
-            <p className="mt-4 text-[13px] leading-relaxed text-white/55">
-              The all-in-one platform for agencies to manage clients, projects,
-              and billing.
+            <p className="mt-4 text-sm leading-relaxed text-white/55">
+              The all-in-one platform for agencies to manage clients, projects, and billing.
             </p>
-            <p className="mt-3 text-[11px] text-white/30">
-              SOC 2 Type II compliant. GDPR ready.
-            </p>
+            <p className="mt-3 text-sm text-white/30">SOC 2 Type II compliant. GDPR ready.</p>
             <div className="mt-5 flex gap-2">
               {socialLinks.map(({ icon: Icon, href, label }) => (
                 <Link
@@ -49,7 +87,7 @@ const PublicFooter = () => {
           <div className="grid flex-1 grid-cols-2 gap-8 sm:grid-cols-4">
             {footerColumns.map((col) => (
               <div key={col.title}>
-                <h4 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-white/40">
+                <h4 className="text-sm font-semibold tracking-[0.12em] text-white/40 uppercase">
                   {col.title}
                 </h4>
                 <ul className="mt-4 space-y-2.5">
@@ -57,7 +95,7 @@ const PublicFooter = () => {
                     <li key={link.href}>
                       <Link
                         href={link.href}
-                        className="text-[13px] text-white/55 transition-colors hover:text-white"
+                        className="text-sm text-white/55 transition-colors hover:text-white"
                       >
                         {link.label}
                       </Link>
@@ -71,7 +109,7 @@ const PublicFooter = () => {
       </div>
 
       <div className="border-t border-white/10">
-        <div className="container flex flex-col items-center gap-1 py-5 text-center text-[11px] text-white/30">
+        <div className="container flex flex-col items-center gap-1 py-5 text-center text-sm text-white/30">
           <span>&copy; {new Date().getFullYear()} ClientFlow, Inc. All rights reserved.</span>
           <span>support@clientflow.io · Response within 24 hours</span>
         </div>

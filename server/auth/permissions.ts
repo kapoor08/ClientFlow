@@ -1,3 +1,5 @@
+import { reportDiagnostic } from "@/server/observability/diagnostics";
+import { DomainError } from "@/server/domain-errors";
 import { eq } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { organizationSettings } from "@/db/schema";
@@ -34,24 +36,29 @@ const NO_PERMISSIONS: ModulePermissions = {
  * triple. Owner / admin always returns full access; everyone else is gated by
  * the org's saved `RolePermissionsConfig` (and optional per-member overrides).
  *
- * Use this as a defence-in-depth check inside mutating routes - the module
- * access helpers (`getClientModuleAccessForUser`, etc.) already gate writes,
- * but those helpers historically computed `canWrite` from `roleKey` alone.
- * Calling this helper directly forces a re-check against the role config so a
- * misconfigured / tampered context can never silently permit a mutation.
+ * Supply role and overrides from the server's current membership context,
+ * never from request data. Domain operations must additionally check the
+ * specific action with assertModuleAction before making changes.
  */
 export async function resolveModulePermissionsForUser(opts: {
   organizationId: string;
   roleKey: string | null;
   moduleKey: string;
   memberOverrides?: MemberPermissionOverrides | null;
+  roleConfig?: RolePermissionsConfig | null;
 }): Promise<ModulePermissions> {
   if (opts.roleKey === "owner" || opts.roleKey === "admin") {
     return FULL_PERMISSIONS;
   }
-  if (!opts.roleKey) return NO_PERMISSIONS;
+  if (!opts.roleKey || !["manager", "member", "client"].includes(opts.roleKey))
+    return NO_PERMISSIONS;
+  // Portal clients cannot gain whole-workspace authority via stray override keys.
+  if (opts.roleKey === "client" && !opts.moduleKey.startsWith("portal-")) return NO_PERMISSIONS;
 
-  const orgRoleConfig = await getRolePermissionsForOrg(opts.organizationId);
+  const orgRoleConfig =
+    opts.roleConfig === undefined
+      ? await getRolePermissionsForOrg(opts.organizationId)
+      : resolveRolePermissions(opts.roleConfig);
   const effective = resolveMemberEffectivePermissions(
     opts.roleKey,
     orgRoleConfig,
@@ -79,9 +86,9 @@ export async function updateRolePermissionsForUser(
 ): Promise<void> {
   const ctx = await getOrganizationSettingsContextForUser(userId);
 
-  if (!ctx) throw new Error("No active organization found.");
+  if (!ctx) throw DomainError.forbidden("No active organization found.");
   if (!ctx.canManageSettings)
-    throw new Error("Only organization admins can update role permissions.");
+    throw DomainError.forbidden("Only organization admins can update role permissions.");
 
   await db
     .insert(organizationSettings)
@@ -102,5 +109,7 @@ export async function updateRolePermissionsForUser(
     action: "role_permissions.updated",
     entityType: "organization",
     entityId: ctx.organizationId,
-  }).catch(console.error);
+  }).catch((error: unknown) =>
+    reportDiagnostic("error", "application.server.auth.permissions", error),
+  );
 }

@@ -1,3 +1,5 @@
+import { boundedPaginationOptions } from "@/schemas/pagination";
+import { DomainError } from "@/server/domain-errors";
 import "server-only";
 
 import { addDays } from "date-fns";
@@ -40,6 +42,7 @@ export type AdminSubscriptionRow = {
 export async function listAdminSubscriptions(
   opts: ListAdminSubscriptionsOptions = {},
 ): Promise<PaginatedResult<AdminSubscriptionRow>> {
+  opts = boundedPaginationOptions(opts, 20);
   const { query, page = 1, pageSize = 20, status, plan, cycle } = opts;
 
   // ── WHERE conditions ────────────────────────────────────────────────────────
@@ -190,7 +193,7 @@ export async function extendTrial(subscriptionId: string, days: number, adminUse
     .where(eq(subscriptions.id, subscriptionId))
     .limit(1);
 
-  if (!sub) throw new Error("Subscription not found.");
+  if (!sub) throw DomainError.notFound("Subscription not found.");
 
   const baseDate = sub.trialEndsAt && sub.trialEndsAt > new Date() ? sub.trialEndsAt : new Date();
   const newTrialEnd = addDays(baseDate, days);
@@ -316,12 +319,12 @@ export async function refundStripeInvoice(
     .where(eq(invoices.id, invoiceId))
     .limit(1);
 
-  if (!invoice) throw new Error("Invoice not found.");
+  if (!invoice) throw DomainError.notFound("Invoice not found.");
   if (!invoice.externalInvoiceId) {
-    throw new Error("Invoice is not synced with Stripe - nothing to refund.");
+    throw DomainError.conflict("Invoice is not synced with Stripe - nothing to refund.");
   }
   if (invoice.status !== "paid") {
-    throw new Error(`Cannot refund an invoice in status "${invoice.status}".`);
+    throw DomainError.conflict("Invoice cannot be refunded in its current state.");
   }
 
   // Fetch the Stripe invoice to get its payment_intent
@@ -334,7 +337,7 @@ export async function refundStripeInvoice(
   const chargeId = typeof inv.charge === "string" ? (inv.charge as string) : null;
 
   if (!paymentIntentId && !chargeId) {
-    throw new Error("Stripe invoice has no payment to refund.");
+    throw DomainError.conflict("Stripe invoice has no payment to refund.");
   }
 
   const reasonEnum =

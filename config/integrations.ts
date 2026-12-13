@@ -59,10 +59,6 @@ export const categories = [
     name: "Reliability & Observability",
     integrations: [
       {
-        name: "Sentry",
-        desc: "Error monitoring, performance tracing, and release tracking across the full stack.",
-      },
-      {
         name: "Upstash Redis",
         desc: "Sliding-window rate limiting, ephemeral caches, and idempotency keys.",
       },

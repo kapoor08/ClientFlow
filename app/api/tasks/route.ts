@@ -1,28 +1,32 @@
+import { withWorkspaceRequest } from "@/server/auth/workspace-scope";
+import { MAX_TASK_MUTATION_BYTES } from "@/config/mutation-limits";
+import { parsePagePagination } from "@/schemas/pagination";
+import { readJsonBody } from "@/server/api/request";
 import { NextRequest, NextResponse } from "next/server";
 import { listTasksForUser, createTaskForUser } from "@/server/tasks";
 import { taskFormSchema } from "@/schemas/tasks";
 import { requireAuth, apiErrorResponse, ApiError } from "@/server/api/helpers";
-import { DEFAULT_PAGE_SIZE } from "@/utils/pagination";
+import { taskAssigneesSchema } from "@/schemas/task-assignees";
 
-export async function GET(request: NextRequest) {
+export const GET = withWorkspaceRequest(async function GET(request: NextRequest) {
   try {
-    const { userId } = await requireAuth();
+    const { userId } = await requireAuth({ feature: "tasks" });
     const { searchParams } = request.nextUrl;
 
     const q = searchParams.get("q") ?? "";
+    const assignees = taskAssigneesSchema.safeParse({
+      userIds: searchParams.getAll("assigneeUserId"),
+    });
+    if (!assignees.success) throw new ApiError("Invalid assignee filter.", 422);
     const status = searchParams.get("status") ?? undefined;
     const priority = searchParams.get("priority") ?? undefined;
     const projectId = searchParams.get("projectId") ?? undefined;
-    const page = Math.max(1, Number(searchParams.get("page")) || 1);
-    const pageSize = Math.max(
-      1,
-      Number(searchParams.get("pageSize")) || DEFAULT_PAGE_SIZE,
-    );
-    const order =
-      searchParams.get("order") === "asc" ? "asc" : ("desc" as const);
+    const { page, pageSize } = parsePagePagination(searchParams);
+    const order = searchParams.get("order") === "asc" ? "asc" : ("desc" as const);
 
     const result = await listTasksForUser(userId, {
       q,
+      assigneeUserIds: assignees.data.userIds,
       status,
       priority,
       projectId,
@@ -37,14 +41,14 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = withWorkspaceRequest(async function POST(request: NextRequest) {
   try {
-    const { userId } = await requireAuth();
+    const { userId } = await requireAuth({ feature: "tasks" });
 
-    const body = await request.json();
-    if (body.dueDate) body.dueDate = new Date(body.dueDate);
+    const body = await readJsonBody(request, undefined, MAX_TASK_MUTATION_BYTES);
+    if (typeof body.dueDate === "string") body.dueDate = new Date(body.dueDate);
 
     const parsed = taskFormSchema.safeParse(body);
     if (!parsed.success) {
@@ -57,4 +61,4 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

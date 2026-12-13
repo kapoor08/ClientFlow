@@ -1,5 +1,5 @@
 import { relations } from "drizzle-orm";
-import { pgTable, text, timestamp, boolean, index } from "drizzle-orm/pg-core";
+import { pgTable, text, timestamp, boolean, index, integer } from "drizzle-orm/pg-core";
 
 export const user = pgTable("user", {
   id: text("id").primaryKey(),
@@ -31,6 +31,8 @@ export const twoFactorTable = pgTable("two_factor", {
     .notNull()
     .references(() => user.id, { onDelete: "cascade" }),
   verified: boolean("verified").default(true).notNull(),
+  failedVerificationCount: integer("failed_verification_count").default(0).notNull(),
+  lockedUntil: timestamp("locked_until"),
 });
 
 export const session = pgTable(
@@ -48,6 +50,9 @@ export const session = pgTable(
     userId: text("user_id")
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
+    // Server-controlled SSO provenance; legacy/password/social/OTP sessions remain null.
+    ssoOrganizationId: text("sso_organization_id"),
+    ssoProviderKey: text("sso_provider_key"),
   },
   (table) => [index("session_userId_idx").on(table.userId)],
 );

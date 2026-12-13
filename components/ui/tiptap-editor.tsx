@@ -1,11 +1,6 @@
 "use client";
 
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useEditor, EditorContent } from "@tiptap/react";
 import { mergeAttributes, Extension } from "@tiptap/core";
@@ -44,9 +39,7 @@ function MentionList({
   command: (item: any) => void;
 }) {
   if (!items.length) {
-    return (
-      <p className="px-3 py-2 text-xs text-muted-foreground">No members found</p>
-    );
+    return <p className="text-muted-foreground px-3 py-2 text-xs">No members found</p>;
   }
 
   return (
@@ -60,11 +53,11 @@ function MentionList({
             command({ id: item.id, label: item.name });
           }}
           className={cn(
-            "flex w-full cursor-pointer items-center gap-2.5 px-3 py-2 text-sm text-foreground transition-colors",
+            "text-foreground flex w-full cursor-pointer items-center gap-2.5 px-3 py-2 text-sm transition-colors",
             index === selectedIndex ? "bg-secondary font-medium" : "hover:bg-secondary/60",
           )}
         >
-          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-brand-100 text-[9px] font-semibold text-primary">
+          <span className="bg-brand-100 text-primary flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[9px] font-semibold">
             {item.name.charAt(0).toUpperCase()}
           </span>
           <span>{item.name}</span>
@@ -147,10 +140,6 @@ export function TiptapEditor({
 
   // ── Mention dropdown state (lives in this React tree so createPortal works) ──
   const [mentionState, setMentionState] = useState<MentionState | null>(null);
-  const setMentionRef = useRef(setMentionState);
-  useEffect(() => {
-    setMentionRef.current = setMentionState;
-  });
 
   const extensions = useMemo(
     () => {
@@ -163,6 +152,7 @@ export function TiptapEditor({
           autolink: true,
           HTMLAttributes: { class: "text-primary underline cursor-pointer" },
         }),
+        // eslint-disable-next-line react-hooks/refs -- Tiptap stores these callbacks; membersRef is read only when suggestion events run after editor creation.
         Mention.configure({
           HTMLAttributes: { class: "mention" },
           renderHTML({ options, node }) {
@@ -187,7 +177,7 @@ export function TiptapEditor({
                 // eslint-disable-next-line @typescript-eslint/no-explicit-any
                 onStart(props: any) {
                   const rect: DOMRect | undefined = props.clientRect?.();
-                  setMentionRef.current({
+                  setMentionState({
                     items: props.items ?? [],
                     command: props.command,
                     position: rect
@@ -200,7 +190,7 @@ export function TiptapEditor({
                 // eslint-disable-next-line @typescript-eslint/no-explicit-any
                 onUpdate(props: any) {
                   const rect: DOMRect | undefined = props.clientRect?.();
-                  setMentionRef.current((prev) =>
+                  setMentionState((prev) =>
                     prev
                       ? {
                           ...prev,
@@ -217,11 +207,11 @@ export function TiptapEditor({
 
                 onKeyDown({ event }: { event: KeyboardEvent }) {
                   if (event.key === "Escape") {
-                    setMentionRef.current(null);
+                    setMentionState(null);
                     return true;
                   }
                   if (event.key === "ArrowUp") {
-                    setMentionRef.current((prev) =>
+                    setMentionState((prev) =>
                       prev
                         ? {
                             ...prev,
@@ -235,7 +225,7 @@ export function TiptapEditor({
                     return true;
                   }
                   if (event.key === "ArrowDown") {
-                    setMentionRef.current((prev) =>
+                    setMentionState((prev) =>
                       prev
                         ? {
                             ...prev,
@@ -249,7 +239,7 @@ export function TiptapEditor({
                     return true;
                   }
                   if (event.key === "Enter") {
-                    setMentionRef.current((prev) => {
+                    setMentionState((prev) => {
                       if (prev) {
                         const item = prev.items[prev.selectedIndex];
                         if (item) prev.command({ id: item.id, label: item.name });
@@ -262,7 +252,7 @@ export function TiptapEditor({
                 },
 
                 onExit() {
-                  setMentionRef.current(null);
+                  setMentionState(null);
                 },
               };
             },
@@ -278,7 +268,10 @@ export function TiptapEditor({
               return {
                 Enter: () => {
                   const fn = onSubmitRef.current;
-                  if (fn) { fn(); return true; }
+                  if (fn) {
+                    fn();
+                    return true;
+                  }
                   return false;
                 },
               };
@@ -323,11 +316,31 @@ export function TiptapEditor({
   return (
     <div className={cn("tiptap-wrapper", className)}>
       {editable && !minimal && (
-        <div className="flex items-center gap-0.5 border-b border-border px-2 py-1.5">
-          <ToolbarButton icon={Bold} label="Bold" active={editor?.isActive("bold")} onPress={() => editor?.chain().focus().toggleBold().run()} />
-          <ToolbarButton icon={Italic} label="Italic" active={editor?.isActive("italic")} onPress={() => editor?.chain().focus().toggleItalic().run()} />
-          <ToolbarButton icon={Strikethrough} label="Strikethrough" active={editor?.isActive("strike")} onPress={() => editor?.chain().focus().toggleStrike().run()} />
-          <ToolbarButton icon={Code} label="Inline code" active={editor?.isActive("code")} onPress={() => editor?.chain().focus().toggleCode().run()} />
+        <div className="border-border flex items-center gap-0.5 border-b px-2 py-1.5">
+          <ToolbarButton
+            icon={Bold}
+            label="Bold"
+            active={editor?.isActive("bold")}
+            onPress={() => editor?.chain().focus().toggleBold().run()}
+          />
+          <ToolbarButton
+            icon={Italic}
+            label="Italic"
+            active={editor?.isActive("italic")}
+            onPress={() => editor?.chain().focus().toggleItalic().run()}
+          />
+          <ToolbarButton
+            icon={Strikethrough}
+            label="Strikethrough"
+            active={editor?.isActive("strike")}
+            onPress={() => editor?.chain().focus().toggleStrike().run()}
+          />
+          <ToolbarButton
+            icon={Code}
+            label="Inline code"
+            active={editor?.isActive("code")}
+            onPress={() => editor?.chain().focus().toggleCode().run()}
+          />
           <ToolbarButton
             icon={Link2}
             label="Link"
@@ -342,21 +355,55 @@ export function TiptapEditor({
               }
             }}
           />
-          <div className="mx-1 h-4 w-px bg-border" />
-          <ToolbarButton icon={List} label="Bullet list" active={editor?.isActive("bulletList")} onPress={() => editor?.chain().focus().toggleBulletList().run()} />
-          <ToolbarButton icon={ListOrdered} label="Ordered list" active={editor?.isActive("orderedList")} onPress={() => editor?.chain().focus().toggleOrderedList().run()} />
-          <span className="ml-auto text-[10px] text-muted-foreground/60 select-none pr-1">
+          <div className="bg-border mx-1 h-4 w-px" />
+          <ToolbarButton
+            icon={List}
+            label="Bullet list"
+            active={editor?.isActive("bulletList")}
+            onPress={() => editor?.chain().focus().toggleBulletList().run()}
+          />
+          <ToolbarButton
+            icon={ListOrdered}
+            label="Ordered list"
+            active={editor?.isActive("orderedList")}
+            onPress={() => editor?.chain().focus().toggleOrderedList().run()}
+          />
+          <span className="text-muted-foreground/60 ml-auto pr-1 text-[10px] select-none">
             type @ to mention
           </span>
         </div>
       )}
 
       {editable && minimal && (
-        <div className="flex items-center gap-0.5 border-b border-border px-2 py-1">
-          <ToolbarButton icon={Bold} label="Bold" active={editor?.isActive("bold")} onPress={() => editor?.chain().focus().toggleBold().run()} size={12} />
-          <ToolbarButton icon={Italic} label="Italic" active={editor?.isActive("italic")} onPress={() => editor?.chain().focus().toggleItalic().run()} size={12} />
-          <ToolbarButton icon={Strikethrough} label="Strikethrough" active={editor?.isActive("strike")} onPress={() => editor?.chain().focus().toggleStrike().run()} size={12} />
-          <ToolbarButton icon={Code} label="Inline code" active={editor?.isActive("code")} onPress={() => editor?.chain().focus().toggleCode().run()} size={12} />
+        <div className="border-border flex items-center gap-0.5 border-b px-2 py-1">
+          <ToolbarButton
+            icon={Bold}
+            label="Bold"
+            active={editor?.isActive("bold")}
+            onPress={() => editor?.chain().focus().toggleBold().run()}
+            size={12}
+          />
+          <ToolbarButton
+            icon={Italic}
+            label="Italic"
+            active={editor?.isActive("italic")}
+            onPress={() => editor?.chain().focus().toggleItalic().run()}
+            size={12}
+          />
+          <ToolbarButton
+            icon={Strikethrough}
+            label="Strikethrough"
+            active={editor?.isActive("strike")}
+            onPress={() => editor?.chain().focus().toggleStrike().run()}
+            size={12}
+          />
+          <ToolbarButton
+            icon={Code}
+            label="Inline code"
+            active={editor?.isActive("code")}
+            onPress={() => editor?.chain().focus().toggleCode().run()}
+            size={12}
+          />
           <ToolbarButton
             icon={Link2}
             label="Link"
@@ -372,7 +419,7 @@ export function TiptapEditor({
               }
             }}
           />
-          <span className="ml-auto text-[10px] text-muted-foreground/60 select-none pr-1">
+          <span className="text-muted-foreground/60 ml-auto pr-1 text-[10px] select-none">
             Enter to post · Shift+Enter for newline
           </span>
         </div>
@@ -380,10 +427,7 @@ export function TiptapEditor({
 
       <EditorContent
         editor={editor}
-        className={cn(
-          "tiptap-content",
-          minimal ? "tiptap-content-minimal px-0 py-0" : "px-3 py-2",
-        )}
+        className={cn("tiptap-content", minimal ? "tiptap-content-minimal px-0 py-0" : "px-3 py-2")}
       />
 
       {/* Mention dropdown - rendered via createPortal so it lives in this React

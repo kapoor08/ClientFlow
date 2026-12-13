@@ -1,12 +1,17 @@
+import { dbForTenant } from "@/server/db/tenant-db";
+import { DomainError } from "@/server/domain-errors";
 import "server-only";
-
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { commitTenantMutation } from "@/server/outbox/commit";
+import type { ModuleAction } from "@/server/auth/module-action";
+import { and, asc, eq, isNull, isNotNull } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { tasks, taskAuditLogs } from "@/db/schema";
+import { tasks } from "@/db/schema";
 import { user } from "@/db/auth-schema";
-import { db } from "@/server/db/client";
-import { getOrganizationSettingsContextForUser } from "@/server/organization-settings";
 
+import { getAuthorizedTaskContext, taskProjectScope } from "@/server/auth/task-access";
+import { TaskNotFoundError, TaskReferenceError } from "@/server/tasks/errors";
+import { enforceTaskCreationLimit } from "@/server/subscription/plan-enforcement";
+import { createSubtaskSchema } from "@/schemas/subtasks";
 export type SubtaskItem = {
   id: string;
   title: string;
@@ -16,40 +21,41 @@ export type SubtaskItem = {
   createdAt: Date;
   tags: string[];
 };
-
 async function verifyTaskAccess(
   userId: string,
   taskId: string,
-): Promise<{ organizationId: string; projectId: string } | null> {
-  const context = await getOrganizationSettingsContextForUser(userId);
+  action: ModuleAction,
+): Promise<{
+  organizationId: string;
+  projectId: string;
+} | null> {
+  const context = await getAuthorizedTaskContext(userId, action);
   if (!context) return null;
-
-  const [task] = await db
+  const tenantDb = dbForTenant(context.organizationId);
+  const [task] = await tenantDb
     .select({ id: tasks.id, projectId: tasks.projectId })
     .from(tasks)
     .where(
       and(
         eq(tasks.id, taskId),
         eq(tasks.organizationId, context.organizationId),
+        taskProjectScope(context.organizationId),
         isNull(tasks.deletedAt),
       ),
     )
     .limit(1);
-
   if (!task) return null;
   return { organizationId: context.organizationId, projectId: task.projectId };
 }
-
 export async function listSubtasksForTask(
   userId: string,
   parentTaskId: string,
 ): Promise<SubtaskItem[] | null> {
-  const access = await verifyTaskAccess(userId, parentTaskId);
+  const access = await verifyTaskAccess(userId, parentTaskId, "read");
   if (!access) return null;
-
   const assigneeUser = alias(user, "subtask_assignee");
-
-  const rows = await db
+  const tenantDb = dbForTenant(access.organizationId);
+  const rows = await tenantDb
     .select({
       id: tasks.id,
       title: tasks.title,
@@ -65,27 +71,35 @@ export async function listSubtasksForTask(
       and(
         eq(tasks.parentTaskId, parentTaskId),
         eq(tasks.organizationId, access.organizationId),
+        eq(tasks.projectId, access.projectId),
         isNull(tasks.deletedAt),
       ),
     )
     .orderBy(asc(tasks.createdAt));
-
   return rows.map((r) => ({ ...r, assigneeName: r.assigneeName ?? null }));
 }
-
 export async function createSubtaskForUser(
   userId: string,
   parentTaskId: string,
   title: string,
-): Promise<{ taskId: string }> {
-  const access = await verifyTaskAccess(userId, parentTaskId);
-  if (!access) throw new Error("Parent task not found.");
-
+): Promise<{
+  taskId: string;
+}> {
+  const access = await verifyTaskAccess(userId, parentTaskId, "create");
+  if (!access) throw new TaskNotFoundError();
+  const parsed = createSubtaskSchema.safeParse({ title });
+  if (!parsed.success)
+    throw new TaskReferenceError(
+      "title",
+      parsed.error.issues[0]?.message ?? "Invalid subtask title.",
+    );
+  // Same read-only preflight as parent tasks. The shared tasks INSERT trigger
+  // makes the final admission and records exactly one monthly unit at commit.
+  await enforceTaskCreationLimit(access.organizationId);
   const taskId = crypto.randomUUID();
-
-  const trimmedTitle = title.trim();
-
-  await db.insert(tasks).values({
+  const trimmedTitle = parsed.data.title;
+  const tenantDb = dbForTenant(access.organizationId);
+  const insert = tenantDb.insert(tasks).values({
     id: taskId,
     organizationId: access.organizationId,
     projectId: access.projectId,
@@ -94,107 +108,106 @@ export async function createSubtaskForUser(
     status: "todo",
     reporterUserId: userId,
   });
-
-  db.insert(taskAuditLogs)
-    .values({
-      id: crypto.randomUUID(),
-      organizationId: access.organizationId,
-      taskId: parentTaskId,
-      actorUserId: userId,
-      action: "subtask.added",
-      newValues: { title: trimmedTitle },
-    })
-    .catch(console.error);
-
+  await commitTenantMutation(access.organizationId, userId, insert);
   return { taskId };
 }
-
 export async function toggleSubtaskStatusForUser(
   userId: string,
   subtaskId: string,
+  parentTaskId?: string,
 ): Promise<void> {
-  const context = await getOrganizationSettingsContextForUser(userId);
-  if (!context) throw new Error("No active organization found.");
-
-  const [subtask] = await db
-    .select({ id: tasks.id, status: tasks.status, title: tasks.title, parentTaskId: tasks.parentTaskId })
+  const context = await getAuthorizedTaskContext(userId, "edit");
+  if (!context) throw DomainError.forbidden("No active organization found.");
+  const tenantDb = dbForTenant(context.organizationId);
+  const [subtask] = await tenantDb
+    .select({
+      id: tasks.id,
+      status: tasks.status,
+      title: tasks.title,
+      parentTaskId: tasks.parentTaskId,
+      projectId: tasks.projectId,
+    })
     .from(tasks)
     .where(
       and(
         eq(tasks.id, subtaskId),
+        isNotNull(tasks.parentTaskId),
+        parentTaskId ? eq(tasks.parentTaskId, parentTaskId) : undefined,
         eq(tasks.organizationId, context.organizationId),
+        taskProjectScope(context.organizationId),
         isNull(tasks.deletedAt),
       ),
     )
     .limit(1);
-
-  if (!subtask) throw new Error("Subtask not found.");
-
+  if (!subtask) throw DomainError.notFound("Subtask not found.");
+  const parent = subtask.parentTaskId
+    ? await verifyTaskAccess(userId, subtask.parentTaskId, "read")
+    : null;
+  if (!parent) throw DomainError.notFound("Parent task not found.");
+  if (parent.projectId !== subtask.projectId)
+    throw new TaskReferenceError(
+      "parentTaskId",
+      "Subtask and parent must belong to the same project.",
+    );
   const newStatus = subtask.status === "done" ? "todo" : "done";
-
-  await db
-    .update(tasks)
-    .set({
-      status: newStatus,
-      completedAt: newStatus === "done" ? new Date() : null,
-      updatedAt: new Date(),
-    })
-    .where(eq(tasks.id, subtaskId));
-
-  if (subtask.parentTaskId) {
-    db.insert(taskAuditLogs)
-      .values({
-        id: crypto.randomUUID(),
-        organizationId: context.organizationId,
-        taskId: subtask.parentTaskId,
-        actorUserId: userId,
-        action: newStatus === "done" ? "subtask.completed" : "subtask.reopened",
-        newValues: { title: subtask.title },
+  await commitTenantMutation(
+    context.organizationId,
+    userId,
+    tenantDb
+      .update(tasks)
+      .set({
+        status: newStatus,
+        completedAt: newStatus === "done" ? new Date() : null,
+        updatedAt: new Date(),
       })
-      .catch(console.error);
-  }
+      .where(eq(tasks.id, subtaskId)),
+  );
 }
-
 export async function deleteSubtaskForUser(
   userId: string,
   subtaskId: string,
+  parentTaskId?: string,
 ): Promise<void> {
-  const context = await getOrganizationSettingsContextForUser(userId);
-  if (!context) throw new Error("No active organization found.");
-
-  const [subtask] = await db
-    .select({ title: tasks.title, parentTaskId: tasks.parentTaskId })
+  const context = await getAuthorizedTaskContext(userId, "delete");
+  if (!context) throw DomainError.forbidden("No active organization found.");
+  const tenantDb = dbForTenant(context.organizationId);
+  const [subtask] = await tenantDb
+    .select({ title: tasks.title, parentTaskId: tasks.parentTaskId, projectId: tasks.projectId })
     .from(tasks)
     .where(
       and(
         eq(tasks.id, subtaskId),
+        isNotNull(tasks.parentTaskId),
+        parentTaskId ? eq(tasks.parentTaskId, parentTaskId) : undefined,
         eq(tasks.organizationId, context.organizationId),
+        taskProjectScope(context.organizationId),
         isNull(tasks.deletedAt),
       ),
     )
     .limit(1);
-
-  await db
-    .update(tasks)
-    .set({ deletedAt: new Date(), updatedAt: new Date() })
-    .where(
-      and(
-        eq(tasks.id, subtaskId),
-        eq(tasks.organizationId, context.organizationId),
-        isNull(tasks.deletedAt),
-      ),
+  if (!subtask) throw DomainError.notFound("Subtask not found.");
+  const parent = subtask.parentTaskId
+    ? await verifyTaskAccess(userId, subtask.parentTaskId, "read")
+    : null;
+  if (!parent) throw DomainError.notFound("Parent task not found.");
+  if (parent.projectId !== subtask.projectId)
+    throw new TaskReferenceError(
+      "parentTaskId",
+      "Subtask and parent must belong to the same project.",
     );
-
-  if (subtask?.parentTaskId) {
-    db.insert(taskAuditLogs)
-      .values({
-        id: crypto.randomUUID(),
-        organizationId: context.organizationId,
-        taskId: subtask.parentTaskId,
-        actorUserId: userId,
-        action: "subtask.deleted",
-        oldValues: { title: subtask.title },
-      })
-      .catch(console.error);
-  }
+  await commitTenantMutation(
+    context.organizationId,
+    userId,
+    tenantDb
+      .update(tasks)
+      .set({ deletedAt: new Date(), updatedAt: new Date() })
+      .where(
+        and(
+          eq(tasks.id, subtaskId),
+          eq(tasks.organizationId, context.organizationId),
+          taskProjectScope(context.organizationId),
+          isNull(tasks.deletedAt),
+        ),
+      ),
+  );
 }

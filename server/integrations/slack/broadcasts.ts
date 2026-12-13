@@ -1,7 +1,7 @@
+import { dbForTenant } from "@/server/db/tenant-db";
 import "server-only";
 
 import { eq, inArray } from "drizzle-orm";
-import { db } from "@/server/db/client";
 import { user } from "@/db/auth-schema";
 import { projects } from "@/db/schema";
 import { sendSlackMessage } from "./send";
@@ -104,10 +104,11 @@ async function enrich(event: TaskBroadcastBase): Promise<Enriched> {
     userIds.push(event.assigneeUserId);
   }
 
+  const tenantDb = dbForTenant(event.organizationId);
   const [userRows, projectRows] = await Promise.all([
-    db.select({ id: user.id, name: user.name }).from(user).where(inArray(user.id, userIds)),
+    tenantDb.select({ id: user.id, name: user.name }).from(user).where(inArray(user.id, userIds)),
     event.projectId
-      ? db
+      ? tenantDb
           .select({ name: projects.name })
           .from(projects)
           .where(eq(projects.id, event.projectId))

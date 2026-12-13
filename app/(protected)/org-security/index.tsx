@@ -3,6 +3,7 @@
 import { Shield } from "lucide-react";
 import { useSessions } from "@/core/security/useCase";
 import { useAuthSession } from "@/core/auth/useCase";
+import { SsoIdentitySection } from "@/components/security/SsoIdentitySection";
 import {
   MfaSection,
   SecurityPoliciesSection,
@@ -28,6 +29,7 @@ const SecurityPage = () => {
       {/* MFA */}
       <h2 className="font-display text-foreground mb-3 text-lg font-semibold">Authentication</h2>
       <MfaSection mfaEnabled={mfaEnabled} />
+      <SsoIdentitySection />
 
       {/* Security Policies */}
       <h2 className="font-display text-foreground mb-3 text-lg font-semibold">

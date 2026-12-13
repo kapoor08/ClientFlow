@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState, useEffect, useTransition } from "react";
-import { useForm } from "react-hook-form";
+import { useWatch, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ArrowRight, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -26,6 +26,7 @@ const currencyOptions = CURRENCY_OPTIONS.map((c) => ({
 }));
 
 type Props = {
+  organizationId?: string;
   defaultName: string;
   defaultSlug: string;
   defaultTimezone: string;
@@ -33,6 +34,7 @@ type Props = {
 };
 
 export function OrganizationStepForm({
+  organizationId,
   defaultName,
   defaultSlug,
   defaultTimezone,
@@ -48,7 +50,6 @@ export function OrganizationStepForm({
   const {
     control,
     handleSubmit,
-    watch,
     setValue,
     formState: { errors, dirtyFields },
   } = useForm<OrganizationProfileFormValues>({
@@ -65,7 +66,7 @@ export function OrganizationStepForm({
   // Auto-sync slug from name until the user manually edits the slug field.
   // setValue() with shouldDirty:false (default) does not mark the field dirty,
   // so dirtyFields.slug only becomes true when the user types into it.
-  const watchedName = watch("name");
+  const watchedName = useWatch({ control, name: "name" });
   const slugIsUserEdited = Boolean(dirtyFields.slug);
   useEffect(() => {
     if (slugIsUserEdited) return;
@@ -78,6 +79,7 @@ export function OrganizationStepForm({
 
   const onSubmit = (values: OrganizationProfileFormValues) => {
     const fd = new FormData();
+    fd.set("_workspace", organizationId ?? "");
     fd.set("name", values.name);
     fd.set("slug", values.slug);
     fd.set("timezone", values.timezone);
@@ -90,7 +92,7 @@ export function OrganizationStepForm({
   return (
     <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
       {state.status === "error" && (
-        <div className="rounded-card border border-danger/20 bg-danger/5 px-4 py-3 text-sm text-danger">
+        <div className="rounded-card border-danger/20 bg-danger/5 text-danger border px-4 py-3 text-sm">
           {state.message}
         </div>
       )}

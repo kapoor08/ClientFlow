@@ -75,7 +75,7 @@ export type TaskCardInput = {
   contextLine: string;
   /** Card title. */
   title: string;
-  /** Subtitle, e.g. "Task in Prop Firm Genie". Supports inline links. */
+  /** Subtitle, e.g. "Task in Financial Trading Directory & Transaction Management Platform". Supports inline links. */
   subtitle?: string;
   /** Compact secondary metadata line (change summary, column move). */
   metaLine?: string;

@@ -1,3 +1,6 @@
+import { paginationForPage } from "@/schemas/pagination";
+import { omitDeniedModuleRead } from "@/server/auth/module-action";
+import { readModuleForPage } from "@/server/auth/page-access";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { ListPageLayout } from "@/components/layout/templates/ListPageLayout";
@@ -20,26 +23,29 @@ function pickStr(v: string | string[] | undefined): string | undefined {
 }
 
 export default async function Page({ searchParams }: PageProps) {
-  const session = await getServerSession();
+  const session = await getServerSession({ feature: "time-tracking" });
   if (!session?.user) redirect("/auth/sign-in");
 
   const sp = await searchParams;
   const projectId = pickStr(sp.projectId);
   const dateFrom = pickStr(sp.dateFrom);
   const dateTo = pickStr(sp.dateTo);
-  const page = Math.max(1, Number(pickStr(sp.page)) || 1);
-  const pageSize = Math.max(1, Number(pickStr(sp.pageSize)) || 25);
+  const { page, pageSize } = paginationForPage(sp.page, sp.pageSize, 25, 100);
 
   const [list, summary, projectsResult] = await Promise.all([
-    listTimeEntriesForOrg(session.user.id, {
-      projectId,
-      dateFrom: dateFrom ? new Date(dateFrom) : undefined,
-      dateTo: dateTo ? new Date(dateTo) : undefined,
-      page,
-      pageSize,
+    readModuleForPage(() =>
+      listTimeEntriesForOrg(session.user.id, {
+        projectId,
+        dateFrom: dateFrom ? new Date(dateFrom) : undefined,
+        dateTo: dateTo ? new Date(dateTo) : undefined,
+        page,
+        pageSize,
+      }),
+    ),
+    readModuleForPage(() => getOrgTimeSummary(session.user.id)),
+    omitDeniedModuleRead(() => listProjectsForUser(session.user.id, { page: 1, pageSize: 200 }), {
+      projects: [],
     }),
-    getOrgTimeSummary(session.user.id),
-    listProjectsForUser(session.user.id, { page: 1, pageSize: 200 }),
   ]);
 
   if (!list) {
@@ -53,7 +59,7 @@ export default async function Page({ searchParams }: PageProps) {
   const serializedEntries = list.entries.map((e) => ({
     id: e.id,
     projectId: e.projectId,
-    projectName: (e as unknown as { projectName: string | null }).projectName ?? null,
+    projectName: e.projectName ?? null,
     taskId: e.taskId,
     taskTitle: e.taskTitle,
     userId: e.userId,

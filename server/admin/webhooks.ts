@@ -1,13 +1,10 @@
+import { boundedPaginationOptions } from "@/schemas/pagination";
 import "server-only";
 
 import { and, count, desc, eq, ilike, or, sql } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { organizations, outboundWebhooks, platformAdminActions } from "@/db/schema";
-import {
-  buildPaginationMeta,
-  paginationOffset,
-  type PaginatedResult,
-} from "@/utils/pagination";
+import { buildPaginationMeta, paginationOffset, type PaginatedResult } from "@/utils/pagination";
 
 export type AdminWebhookRow = {
   id: string;
@@ -30,6 +27,7 @@ type ListAdminWebhooksOptions = {
 export async function listAdminWebhooks(
   opts: ListAdminWebhooksOptions = {},
 ): Promise<PaginatedResult<AdminWebhookRow>> {
+  opts = boundedPaginationOptions(opts, 20);
   const { query, page = 1, pageSize = 20, status } = opts;
 
   // ── WHERE conditions ────────────────────────────────────────────────────────
@@ -94,7 +92,10 @@ async function getWebhookMeta(webhookId: string) {
 
 export async function deactivateWebhook(webhookId: string, adminUserId: string) {
   const meta = await getWebhookMeta(webhookId);
-  await db.update(outboundWebhooks).set({ isActive: false, updatedAt: new Date() }).where(eq(outboundWebhooks.id, webhookId));
+  await db
+    .update(outboundWebhooks)
+    .set({ isActive: false, updatedAt: new Date() })
+    .where(eq(outboundWebhooks.id, webhookId));
 
   await db.insert(platformAdminActions).values({
     id: sql`gen_random_uuid()`,

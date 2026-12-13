@@ -1,3 +1,5 @@
+import { withWorkspaceRequest } from "@/server/auth/workspace-scope";
+import { readJsonBody } from "@/server/api/request";
 import { NextResponse } from "next/server";
 import { requireAuth, apiErrorResponse, ApiError } from "@/server/api/helpers";
 import {
@@ -22,9 +24,9 @@ import { logger } from "@/server/observability/logger";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-export async function GET() {
+export const GET = withWorkspaceRequest(async function GET() {
   try {
-    const { userId } = await requireAuth();
+    const { userId } = await requireAuth({ action: "data-rights" });
     const [status, blockers] = await Promise.all([
       getDeletionStatus(userId),
       getDeletionBlockers(userId),
@@ -33,17 +35,17 @@ export async function GET() {
   } catch (err) {
     return apiErrorResponse(err);
   }
-}
+});
 
-export async function POST(request: Request) {
+export const POST = withWorkspaceRequest(async function POST(request: Request) {
   try {
-    const { userId } = await requireAuth();
+    const { userId } = await requireAuth({ action: "data-rights" });
 
-    const body = (await request.json().catch(() => ({}))) as {
+    const body = (await readJsonBody(request)) as {
       confirm?: string;
     };
     if (body.confirm !== "DELETE") {
-      throw new ApiError('Confirmation required. Send { confirm: "DELETE" }.', 400);
+      throw new ApiError('Confirmation required. Send { confirm: "DELETE" }.', 422);
     }
 
     const blockers = await getDeletionBlockers(userId);
@@ -77,11 +79,11 @@ export async function POST(request: Request) {
   } catch (err) {
     return apiErrorResponse(err);
   }
-}
+});
 
-export async function DELETE(request: Request) {
+export const DELETE = withWorkspaceRequest(async function DELETE(request: Request) {
   try {
-    const { userId } = await requireAuth();
+    const { userId } = await requireAuth({ action: "data-rights" });
     await cancelDeletion(userId);
 
     try {
@@ -107,4 +109,4 @@ export async function DELETE(request: Request) {
   } catch (err) {
     return apiErrorResponse(err);
   }
-}
+});

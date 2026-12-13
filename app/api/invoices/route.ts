@@ -1,34 +1,31 @@
+import { withWorkspaceRequest } from "@/server/auth/workspace-scope";
+import { readJsonBody } from "@/server/api/request";
 import { NextResponse } from "next/server";
 import { requireAuth, apiErrorResponse } from "@/server/api/helpers";
-import {
-  listInvoicesForUser,
-  createInvoiceForUser,
-  type InvoiceFormValues,
-} from "@/server/invoices";
+import { listInvoicesForUser, createInvoiceForUser } from "@/server/invoices";
+import { parseInvoiceListQuery } from "@/schemas/invoice-list";
+import { toInvoiceListResponse } from "@/server/invoices/transport";
 
-export async function GET() {
+export const GET = withWorkspaceRequest(async function GET(request: Request) {
   try {
-    const { userId } = await requireAuth();
-    const data = await listInvoicesForUser(userId);
-    return NextResponse.json(data?.invoices ?? []);
+    const { userId } = await requireAuth({ feature: "invoices" });
+    const options = parseInvoiceListQuery(new URL(request.url).searchParams);
+    const data = await listInvoicesForUser(userId, options);
+    return NextResponse.json(toInvoiceListResponse(data, options), {
+      headers: { "Cache-Control": "private, no-store" },
+    });
   } catch (err) {
     return apiErrorResponse(err);
   }
-}
+});
 
-export async function POST(request: Request) {
+export const POST = withWorkspaceRequest(async function POST(request: Request) {
   try {
-    const { userId } = await requireAuth();
-    const body = (await request.json()) as InvoiceFormValues;
+    const { userId } = await requireAuth({ feature: "invoices" });
+    const body: unknown = await readJsonBody(request);
 
-    if (!body.clientId) {
-      return NextResponse.json({ error: "clientId is required." }, { status: 400 });
-    }
-    if (!body.title?.trim()) {
-      return NextResponse.json({ error: "title is required." }, { status: 400 });
-    }
-    if (!Array.isArray(body.lineItems) || body.lineItems.length === 0) {
-      return NextResponse.json({ error: "At least one line item is required." }, { status: 400 });
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return NextResponse.json({ error: "Invalid invoice input." }, { status: 422 });
     }
 
     const result = await createInvoiceForUser(userId, body);
@@ -36,4 +33,4 @@ export async function POST(request: Request) {
   } catch (err) {
     return apiErrorResponse(err);
   }
-}
+});

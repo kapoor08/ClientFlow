@@ -38,6 +38,7 @@ function DesktopReturnInner() {
     const nonce = params.get("nonce");
 
     if (!token || !TOKEN_PATTERN.test(token) || !nonce || !NONCE_PATTERN.test(nonce)) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- Initialize protocol hand-off status only after the client URL has been validated.
       setInvalid(true);
       return;
     }

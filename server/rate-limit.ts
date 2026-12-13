@@ -1,52 +1,57 @@
 import { Ratelimit } from "@upstash/ratelimit";
 import { Redis } from "@upstash/redis";
+import { resilientRateLimiter } from "./rate-limit-resilience";
+import { RATE_LIMIT_POLICY } from "@/config/rate-limit-policy";
+import { readRedisConfiguration } from "@/config/redis";
 
-const redis = new Redis({
-  url: process.env.UPSTASH_REDIS_REST_URL!,
-  token: process.env.UPSTASH_REDIS_REST_TOKEN!,
-});
+let redis: Redis | undefined;
+function getRedis(): Redis {
+  if (!redis) {
+    const { url, token } = readRedisConfiguration();
+    redis = new Redis({ url, token, retry: false, signal: () => AbortSignal.timeout(2000) });
+  }
+  return redis;
+}
+export { getRedis as getRateLimitRedis };
+
+function createLimiter(max: number, windowMs: number, prefix: string) {
+  let remote: Ratelimit | undefined;
+  return resilientRateLimiter(prefix, max, windowMs, () => {
+    remote ??= new Ratelimit({
+      redis: getRedis(),
+      limiter: Ratelimit.slidingWindow(max, `${windowMs} ms`),
+      prefix,
+      // SDK analytics logs raw provider errors internally. Application usage
+      // accounting and sanitized outage events are handled separately below.
+      analytics: false,
+      timeout: 2500,
+    });
+    return remote;
+  });
+}
 
 /**
  * Auth endpoints (sign-in, sign-up, password reset): 10 requests per 10 seconds per IP.
  * Prevents brute-force and credential stuffing attacks.
  */
-export const authRatelimit = new Ratelimit({
-  redis,
-  limiter: Ratelimit.slidingWindow(10, "10 s"),
-  prefix: "rl:auth",
-  analytics: false,
-});
+export const authRatelimit = createLimiter(10, 10_000, "rl:auth");
 
 /**
  * General API endpoints: 120 requests per minute per IP.
  * Prevents API abuse and excessive scraping.
  */
-export const apiRatelimit = new Ratelimit({
-  redis,
-  limiter: Ratelimit.slidingWindow(120, "60 s"),
-  prefix: "rl:api",
-  analytics: false,
-});
-
-/**
- * Per-email sign-in lockout: 5 failed attempts per 15 minutes.
- * Complements the IP limiter - a distributed credential-stuffing attack that
- * cycles IPs still gets stopped per-target-account.
- *
- * Counter is incremented from the auth hook on every sign-in attempt and is
- * not reset on success - under threshold the limit naturally expires after
- * the 15-minute window.
- */
-export const signInLockout = new Ratelimit({
-  redis,
-  limiter: Ratelimit.slidingWindow(5, "15 m"),
-  prefix: "rl:signin:email",
-  analytics: false,
-});
-
-export function lockoutKey(email: string): string {
-  return email.trim().toLowerCase();
-}
+export const apiRatelimit = createLimiter(
+  RATE_LIMIT_POLICY.api.limit,
+  RATE_LIMIT_POLICY.api.windowMs,
+  "rl:api",
+);
+/** All v1 attempts, including absent/invalid credentials, share this IP abuse ceiling. */
+export const v1IpRatelimit = createLimiter(
+  RATE_LIMIT_POLICY.v1Ip.limit,
+  RATE_LIMIT_POLICY.v1Ip.windowMs,
+  "rl:api:v1:ip",
+);
+export const uploadRatelimit = createLimiter(10, 60_000, "rl:upload");
 
 /**
  * Per-API-key quota: 1,000 requests per minute, per key.
@@ -54,20 +59,18 @@ export function lockoutKey(email: string): string {
  * The IP-based `apiRatelimit` above is one bucket per source IP; that's the
  * right shape for browser traffic but the wrong shape for a server-to-server
  * integration where one customer's backend may send all calls from a small
- * pool of IPs. This bucket keys off the API key itself so a single noisy
- * integration doesn't impact other tenants on the same egress IP.
+ * pool of IPs. This bucket keys off the validated key's database ID. v1 also
+ * has a separate 10,000/minute IP safety ceiling shared by those integrations.
  *
  * The limit is intentionally higher than the IP-based bucket - integrations
- * legitimately burst (sync jobs, daily exports). When this trips it returns
- * a 429 with the API key's prefix so the operator can see which key was
- * throttled in their logs.
+ * legitimately burst (sync jobs, daily exports). A denied quota returns 429
+ * with retry and quota metadata. Credentials and IDs are never included.
  */
-export const apiKeyRatelimit = new Ratelimit({
-  redis,
-  limiter: Ratelimit.slidingWindow(1000, "60 s"),
-  prefix: "rl:api:key",
-  analytics: true,
-});
+export const apiKeyRatelimit = createLimiter(
+  RATE_LIMIT_POLICY.apiKey.limit,
+  RATE_LIMIT_POLICY.apiKey.windowMs,
+  "rl:api:key",
+);
 
 /**
  * Best-effort monthly usage counter per API key. Increments on every v1 call
@@ -83,15 +86,15 @@ export async function incrementApiKeyMonthlyUsage(keyId: string): Promise<void> 
   // Pipeline: incr + set TTL on first hit. Subsequent hits incr without
   // resetting TTL (EXPIRE NX would also work but isn't supported by all
   // Upstash plans).
-  const next = await redis.incr(k);
+  const next = await getRedis().incr(k);
   if (next === 1) {
-    await redis.expire(k, 32 * 24 * 3600);
+    await getRedis().expire(k, 32 * 24 * 3600);
   }
 }
 
 export async function getApiKeyMonthlyUsage(keyId: string): Promise<number> {
   const month = new Date().toISOString().slice(0, 7);
   const k = `usage:apikey:${keyId}:${month}`;
-  const v = await redis.get<number>(k);
+  const v = await getRedis().get<number>(k);
   return Number(v ?? 0);
 }

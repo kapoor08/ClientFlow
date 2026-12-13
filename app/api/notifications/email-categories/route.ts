@@ -1,3 +1,5 @@
+import { withWorkspaceRequest } from "@/server/auth/workspace-scope";
+import { readJsonBody } from "@/server/api/request";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
@@ -17,27 +19,27 @@ const patchSchema = z.object({
 });
 
 async function getCurrentUserEmail(): Promise<string> {
-  const session = await getServerSession();
+  const session = await getServerSession({ feature: "notifications" });
   if (!session?.user?.email) throw new ApiError("Unauthorized.", 401);
   return session.user.email;
 }
 
-export async function GET() {
+export const GET = withWorkspaceRequest(async function GET() {
   try {
-    await requireAuth();
+    await requireAuth({ feature: "notifications" });
     const email = await getCurrentUserEmail();
     const prefs = await getCategoryPreferences(email);
     return NextResponse.json(prefs);
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});
 
-export async function PUT(request: NextRequest) {
+export const PUT = withWorkspaceRequest(async function PUT(request: NextRequest) {
   try {
-    const { userId } = await requireAuth();
+    const { userId } = await requireAuth({ feature: "notifications" });
     const email = await getCurrentUserEmail();
-    const body = await request.json();
+    const body = await readJsonBody(request);
     const parsed = patchSchema.safeParse(body);
     if (!parsed.success) {
       throw new ApiError("Invalid preferences payload.", 422);
@@ -71,4 +73,4 @@ export async function PUT(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

@@ -1,8 +1,5 @@
-import {
-  createSearchParamsCache,
-  parseAsInteger,
-  parseAsString,
-} from "nuqs/server";
+import { parsePageNumber, parsePageSize } from "@/utils/pagination-search";
+import { createSearchParamsCache, parseAsString } from "nuqs/server";
 
 export const invitationsSearchParamsCache = createSearchParamsCache({
   q: parseAsString.withDefault(""),
@@ -11,8 +8,8 @@ export const invitationsSearchParamsCache = createSearchParamsCache({
   order: parseAsString.withDefault("desc"),
   dateFrom: parseAsString.withDefault(""),
   dateTo: parseAsString.withDefault(""),
-  page: parseAsInteger.withDefault(1),
-  pageSize: parseAsInteger.withDefault(20),
+  page: parsePageNumber.withDefault(1),
+  pageSize: parsePageSize.withDefault(20),
 });
 
 export type InvitationsSearchParams = Awaited<

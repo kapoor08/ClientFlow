@@ -1,14 +1,11 @@
+import { boundedPaginationOptions } from "@/schemas/pagination";
 import "server-only";
 
 import { and, count, desc, eq, gt, ilike, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { organizations, apiKeys, platformAdminActions } from "@/db/schema";
 import { user } from "@/db/auth-schema";
-import {
-  buildPaginationMeta,
-  paginationOffset,
-  type PaginatedResult,
-} from "@/utils/pagination";
+import { buildPaginationMeta, paginationOffset, type PaginatedResult } from "@/utils/pagination";
 
 export type AdminApiKeyRow = {
   id: string;
@@ -33,6 +30,7 @@ type ListAdminApiKeysOptions = {
 export async function listAdminApiKeys(
   opts: ListAdminApiKeysOptions = {},
 ): Promise<PaginatedResult<AdminApiKeyRow>> {
+  opts = boundedPaginationOptions(opts, 20);
   const { query, page = 1, pageSize = 20, status } = opts;
 
   // ── WHERE conditions ────────────────────────────────────────────────────────
@@ -41,9 +39,7 @@ export async function listAdminApiKeys(
 
   if (query?.trim()) {
     const q = `%${query.trim()}%`;
-    conditions.push(
-      or(ilike(apiKeys.name, q), ilike(organizations.name, q))!,
-    );
+    conditions.push(or(ilike(apiKeys.name, q), ilike(organizations.name, q))!);
   }
   if (status === "active") {
     conditions.push(isNull(apiKeys.revokedAt));
@@ -92,7 +88,11 @@ export async function listAdminApiKeys(
 
 async function getKeyMeta(keyId: string) {
   const [row] = await db
-    .select({ organizationId: apiKeys.organizationId, name: apiKeys.name, keyPrefix: apiKeys.keyPrefix })
+    .select({
+      organizationId: apiKeys.organizationId,
+      name: apiKeys.name,
+      keyPrefix: apiKeys.keyPrefix,
+    })
     .from(apiKeys)
     .where(eq(apiKeys.id, keyId))
     .limit(1);
@@ -101,7 +101,10 @@ async function getKeyMeta(keyId: string) {
 
 export async function revokeApiKey(keyId: string, adminUserId: string) {
   const meta = await getKeyMeta(keyId);
-  await db.update(apiKeys).set({ revokedAt: new Date(), updatedAt: new Date() }).where(eq(apiKeys.id, keyId));
+  await db
+    .update(apiKeys)
+    .set({ revokedAt: new Date(), updatedAt: new Date() })
+    .where(eq(apiKeys.id, keyId));
 
   await db.insert(platformAdminActions).values({
     id: sql`gen_random_uuid()`,

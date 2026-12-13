@@ -1,10 +1,11 @@
-import { and, eq, isNotNull, lt, or } from "drizzle-orm";
+import { and, eq, isNotNull, lt, or, sql } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import {
   organizations,
   projects,
   clients,
   billingWebhookEvents,
+  billingEventEffects,
   subscriptions,
   plans,
   organizationCurrentSubscriptions,
@@ -92,6 +93,7 @@ export async function POST(request: Request) {
         .where(
           and(
             isNotNull(billingWebhookEvents.processedAt),
+            sql`not exists (select 1 from ${billingEventEffects} where ${billingEventEffects.eventRowId} = ${billingWebhookEvents.id} and ${billingEventEffects.state} <> 'dispatched')`,
             lt(billingWebhookEvents.receivedAt, retentionCutoff),
           ),
         )

@@ -1,3 +1,4 @@
+import { boundedPaginationOptions } from "@/schemas/pagination";
 import "server-only";
 
 import { and, asc, count, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
@@ -11,11 +12,7 @@ import {
   platformAdminActions,
 } from "@/db/schema";
 import { user, session } from "@/db/auth-schema";
-import {
-  buildPaginationMeta,
-  paginationOffset,
-  type PaginatedResult,
-} from "@/utils/pagination";
+import { buildPaginationMeta, paginationOffset, type PaginatedResult } from "@/utils/pagination";
 
 export type AdminUserRow = {
   id: string;
@@ -48,15 +45,8 @@ const SORTABLE_COLUMNS = {
 export async function listAdminUsers(
   opts: ListAdminUsersOptions = {},
 ): Promise<PaginatedResult<AdminUserRow>> {
-  const {
-    query,
-    page = 1,
-    pageSize = 20,
-    sort,
-    order = "desc",
-    verified,
-    platformAdmin,
-  } = opts;
+  opts = boundedPaginationOptions(opts, 20);
+  const { query, page = 1, pageSize = 20, sort, order = "desc", verified, platformAdmin } = opts;
 
   // ── WHERE conditions ────────────────────────────────────────────────────────
   const conditions = [];
@@ -79,8 +69,7 @@ export async function listAdminUsers(
 
   const pagination = buildPaginationMeta(total, page, pageSize);
 
-  const sortCol =
-    SORTABLE_COLUMNS[sort as keyof typeof SORTABLE_COLUMNS] ?? user.createdAt;
+  const sortCol = SORTABLE_COLUMNS[sort as keyof typeof SORTABLE_COLUMNS] ?? user.createdAt;
   const orderFn = order === "asc" ? asc : desc;
 
   // ── Fetch page ──────────────────────────────────────────────────────────────
@@ -125,11 +114,7 @@ export async function listAdminUsers(
 }
 
 export async function getAdminUserDetail(userId: string) {
-  const [u] = await db
-    .select()
-    .from(user)
-    .where(eq(user.id, userId))
-    .limit(1);
+  const [u] = await db.select().from(user).where(eq(user.id, userId)).limit(1);
 
   if (!u) return null;
 
@@ -190,11 +175,20 @@ export async function getAdminUserDetail(userId: string) {
       .limit(20),
   ]);
 
-  return { user: u, orgs: userOrgs, sessions: userSessions, apiKeys: userApiKeys, auditLogs: userAuditLogs };
+  return {
+    user: u,
+    orgs: userOrgs,
+    sessions: userSessions,
+    apiKeys: userApiKeys,
+    auditLogs: userAuditLogs,
+  };
 }
 
 export async function revokeAllUserSessions(userId: string, adminUserId: string) {
-  const existing = await db.select({ id: session.id }).from(session).where(eq(session.userId, userId));
+  const existing = await db
+    .select({ id: session.id })
+    .from(session)
+    .where(eq(session.userId, userId));
   await db.delete(session).where(eq(session.userId, userId));
 
   await db.insert(platformAdminActions).values({
@@ -274,17 +268,17 @@ export async function bulkRevokeUserSessions(
       entityType: "user",
       entityId: userId,
       organizationId: null,
-      afterSnapshot: { bulk: true, sessionsRevoked: existingSessions.filter((s) => s.userId === userId).length },
+      afterSnapshot: {
+        bulk: true,
+        sessionsRevoked: existingSessions.filter((s) => s.userId === userId).length,
+      },
     })),
   );
 
   return userIds.length;
 }
 
-export async function bulkDeleteUsers(
-  userIds: string[],
-  adminUserId: string,
-): Promise<number> {
+export async function bulkDeleteUsers(userIds: string[], adminUserId: string): Promise<number> {
   if (userIds.length === 0) return 0;
 
   const existingUsers = await db

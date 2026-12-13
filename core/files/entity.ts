@@ -1,7 +1,7 @@
 export type OrgFileListItem = {
   id: string;
   projectId: string;
-  projectName: string;
+  projectName: string | null;
   clientId: string | null;
   clientName: string | null;
   storageUrl: string;
@@ -38,23 +38,19 @@ export type FileListResponse = {
   files: ProjectFile[];
 };
 
-export type SaveFileInput = {
-  projectId: string;
-  storageKey: string;
-  storageUrl: string;
-  fileName: string;
-  mimeType: string | null;
-  sizeBytes: number | null;
-};
+export type { FinalizeProjectFileInput as SaveFileInput } from "@/schemas/files";
 
 export type FileMutationResponse = {
   fileId: string;
 };
 
 export type SignedUploadParams = {
-  signature: string;
-  timestamp: number;
-  cloudName: string;
-  apiKey: string;
+  uploadIntentId: string;
+  publicId: string;
+  resourceType: "image" | "video" | "raw";
+  overwrite: false;
+  uploadUrl: string;
+  expiresAt: string;
+  maxBytes: number;
   folder: string;
 };

@@ -1,25 +1,27 @@
+import { withWorkspaceRequest } from "@/server/auth/workspace-scope";
+import { MAX_TASK_MUTATION_BYTES } from "@/config/mutation-limits";
+import { readJsonBody } from "@/server/api/request";
 import { NextResponse } from "next/server";
-import { requireAuth, apiErrorResponse } from "@/server/api/helpers";
+import { requireAuth, apiErrorResponse, ApiError } from "@/server/api/helpers";
 import { reorderTasksInColumnForUser } from "@/server/tasks";
+import { taskReorderSchema } from "@/schemas/task-reorder";
 
-export async function PATCH(request: Request) {
+export const PATCH = withWorkspaceRequest(async function PATCH(request: Request) {
   try {
-    const { userId } = await requireAuth();
-    const body = await request.json();
-
-    const columnId = typeof body?.columnId === "string" ? body.columnId : null;
-    const orderedIds = Array.isArray(body?.orderedIds)
-      ? body.orderedIds.filter((id: unknown): id is string => typeof id === "string")
-      : [];
-
-    if (!columnId) {
-      return NextResponse.json({ error: "columnId is required." }, { status: 400 });
-    }
-
-    await reorderTasksInColumnForUser(userId, columnId, orderedIds);
+    const { userId } = await requireAuth({ feature: "tasks" });
+    const body = await readJsonBody(request, undefined, MAX_TASK_MUTATION_BYTES);
+    const parsed = taskReorderSchema.safeParse(body);
+    if (!parsed.success)
+      throw new ApiError(parsed.error.issues[0]?.message ?? "Invalid task order.", 422);
+    await reorderTasksInColumnForUser(
+      userId,
+      parsed.data.columnId,
+      parsed.data.orderedIds,
+      parsed.data.expectedIds,
+    );
 
     return NextResponse.json({ ok: true });
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

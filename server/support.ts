@@ -1,14 +1,28 @@
+import { dbForTenant } from "@/server/db/tenant-db";
+import { historyWindow } from "@/server/db/history-pagination";
+import type {
+  HistoryOptions,
+  HistoryPage,
+  HistoryPageInfo,
+  TicketStreamPosition,
+} from "@/schemas/history-pagination";
 import "server-only";
 
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/server/db/client";
-import {
-  organizations,
-  supportTicketEvents,
-  supportTicketMessages,
-  supportTickets,
-} from "@/db/schema";
+import { supportTicketEvents, supportTicketMessages, supportTickets } from "@/db/schema";
 import { user } from "@/db/auth-schema";
+import { getOrganizationSettingsContextForUser } from "@/server/organization-settings";
+import { guardAdmin } from "@/server/auth/admin-guard";
+import { addMessageSchema } from "@/schemas/support";
+import { adminReplySchema } from "@/schemas/admin/support";
+
+export class SupportReplyError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SupportReplyError";
+  }
+}
 
 // ── SLA defaults (minutes) ────────────────────────────────────────────────────
 
@@ -56,12 +70,26 @@ export type PortalTicketDetail = {
   lastActivityAt: Date;
   createdAt: Date;
   messages: PortalTicketMessage[];
+  messagePageInfo?: HistoryPageInfo;
+  streamPosition?: TicketStreamPosition;
 };
 
 // ── Read operations ───────────────────────────────────────────────────────────
 
 export async function listSupportTickets(orgId: string): Promise<PortalTicketRow[]> {
-  const rows = await db
+  return (await listSupportTicketsPage(orgId)).items;
+}
+export async function listSupportTicketsPage(
+  orgId: string,
+  options: HistoryOptions = {},
+): Promise<HistoryPage<PortalTicketRow>> {
+  const window = historyWindow(
+    ["portal-tickets", orgId],
+    { at: supportTickets.createdAt, id: supportTickets.id, createdAt: supportTickets.createdAt },
+    options,
+  );
+  const tenantDb = dbForTenant(orgId);
+  const rows = await tenantDb
     .select({
       id: supportTickets.id,
       subject: supportTickets.subject,
@@ -76,19 +104,23 @@ export async function listSupportTickets(orgId: string): Promise<PortalTicketRow
       firstRespondedAt: supportTickets.firstRespondedAt,
       lastActivityAt: supportTickets.lastActivityAt,
       createdAt: supportTickets.createdAt,
+      ...window.fields,
     })
     .from(supportTickets)
-    .where(eq(supportTickets.organizationId, orgId))
-    .orderBy(sql`${supportTickets.lastActivityAt} DESC`);
+    .where(and(eq(supportTickets.organizationId, orgId), window.where))
+    .orderBy(...window.orderBy)
+    .limit(window.limit);
 
-  return rows;
+  return window.page(rows);
 }
 
 export async function getSupportTicket(
   ticketId: string,
   orgId: string,
+  options: HistoryOptions = {},
 ): Promise<PortalTicketDetail | null> {
-  const [ticket] = await db
+  const tenantDb = dbForTenant(orgId);
+  const [ticket] = await tenantDb
     .select({
       id: supportTickets.id,
       subject: supportTickets.subject,
@@ -107,14 +139,24 @@ export async function getSupportTicket(
     .where(and(eq(supportTickets.id, ticketId), eq(supportTickets.organizationId, orgId)));
 
   if (!ticket) return null;
+  const window = historyWindow(
+    ["support-messages", "portal", orgId, ticketId],
+    {
+      at: supportTicketMessages.createdAt,
+      id: supportTicketMessages.id,
+      createdAt: supportTicketMessages.createdAt,
+    },
+    options,
+  );
 
-  const messages = await db
+  const messages = await tenantDb
     .select({
       id: supportTicketMessages.id,
       authorName: user.name,
       authorRole: supportTicketMessages.authorRole,
       body: supportTicketMessages.body,
       createdAt: supportTicketMessages.createdAt,
+      ...window.fields,
     })
     .from(supportTicketMessages)
     .leftJoin(user, eq(user.id, supportTicketMessages.authorUserId))
@@ -122,11 +164,20 @@ export async function getSupportTicket(
       and(
         eq(supportTicketMessages.ticketId, ticketId),
         eq(supportTicketMessages.isInternal, false),
+        sql`exists (select 1 from support_tickets history_ticket where history_ticket.id=${supportTicketMessages.ticketId} and history_ticket.organization_id=${orgId})`,
+        window.where,
       ),
     )
-    .orderBy(asc(supportTicketMessages.createdAt));
+    .orderBy(...window.orderBy)
+    .limit(window.limit);
 
-  return { ...ticket, messages };
+  const page = window.page(messages);
+  return {
+    ...ticket,
+    messages: page.items.reverse(),
+    messagePageInfo: page.pageInfo,
+    streamPosition: messages[0] ? { at: messages[0].__cursorAt, id: messages[0].id } : undefined,
+  };
 }
 
 // ── Write operations ──────────────────────────────────────────────────────────
@@ -139,20 +190,23 @@ type CreateTicketInput = {
 };
 
 async function logTicketEvent(opts: {
+  organizationId: string;
   ticketId: string;
   actorUserId: string | null;
   eventType: string;
   oldValues?: Record<string, unknown>;
   newValues?: Record<string, unknown>;
 }) {
-  await db.insert(supportTicketEvents).values({
-    id: sql`gen_random_uuid()`,
-    ticketId: opts.ticketId,
-    actorUserId: opts.actorUserId,
-    eventType: opts.eventType,
-    oldValues: opts.oldValues ?? null,
-    newValues: opts.newValues ?? null,
-  });
+  await dbForTenant(opts.organizationId)
+    .insert(supportTicketEvents)
+    .values({
+      id: sql`gen_random_uuid()`,
+      ticketId: opts.ticketId,
+      actorUserId: opts.actorUserId,
+      eventType: opts.eventType,
+      oldValues: opts.oldValues ?? null,
+      newValues: opts.newValues ?? null,
+    });
 }
 
 export async function createSupportTicket(
@@ -165,7 +219,8 @@ export async function createSupportTicket(
   const firstResponseDueAt = new Date(now.getTime() + sla.firstResponseMinutes * 60_000);
   const resolutionDueAt = new Date(now.getTime() + sla.resolutionMinutes * 60_000);
 
-  const [row] = await db
+  const tenantDb = dbForTenant(orgId);
+  const [row] = await tenantDb
     .insert(supportTickets)
     .values({
       id: sql`gen_random_uuid()`,
@@ -183,6 +238,7 @@ export async function createSupportTicket(
     .returning({ id: supportTickets.id });
 
   await logTicketEvent({
+    organizationId: orgId,
     ticketId: row.id,
     actorUserId: userId,
     eventType: "ticket.created",
@@ -196,41 +252,78 @@ export async function createSupportTicket(
   return row.id;
 }
 
-export async function addTicketMessage(
-  ticketId: string,
-  authorUserId: string,
-  authorRole: string,
-  body: string,
+type AuthorizedReplyActor =
+  | { kind: "portal"; userId: string; organizationId: string }
+  | { kind: "platform-admin"; userId: string };
+
+// Private: callers cannot choose their own author role, internal-note authority or tenant.
+async function appendAuthorizedReply(
+  actor: AuthorizedReplyActor,
+  input: { ticketId: string; body: string },
   isInternal = false,
 ): Promise<void> {
-  const now = new Date();
+  const isAdmin = actor.kind === "platform-admin";
+  const scopedDb = actor.kind === "portal" ? dbForTenant(actor.organizationId) : db;
+  const authorRole = isAdmin ? "admin" : "user";
+  const now = new Date().toISOString();
+  const scope = and(
+    eq(supportTickets.id, input.ticketId),
+    actor.kind === "portal" ? eq(supportTickets.organizationId, actor.organizationId) : undefined,
+  );
 
-  await db.insert(supportTicketMessages).values({
-    id: sql`gen_random_uuid()`,
-    ticketId,
-    authorUserId,
-    authorRole,
-    body,
-    isInternal,
-  });
+  // One PostgreSQL statement: every insert depends on the scoped UPDATE's returned row.
+  // A missing/foreign ticket writes nothing; an insert/event failure rolls back the update too.
+  const result = await scopedDb.execute<{ id: string }>(sql`
+    WITH authorized_ticket AS (
+      UPDATE ${supportTickets}
+      SET last_activity_at = ${now}::timestamp,
+          updated_at = ${now}::timestamp,
+          first_responded_at = ${
+            isAdmin
+              ? sql`COALESCE(${supportTickets.firstRespondedAt}, ${now}::timestamp)`
+              : supportTickets.firstRespondedAt
+          }
+      WHERE ${scope}
+      RETURNING id
+    ), inserted_message AS (
+      INSERT INTO ${supportTicketMessages}
+        (id, ticket_id, author_user_id, author_role, body, is_internal)
+      SELECT gen_random_uuid()::text, id, ${actor.userId}, ${authorRole}, ${input.body}, ${isInternal}
+      FROM authorized_ticket
+      RETURNING ticket_id
+    )
+    INSERT INTO ${supportTicketEvents} (id, ticket_id, actor_user_id, event_type)
+    SELECT gen_random_uuid()::text, ticket_id, ${actor.userId},
+      ${isInternal ? "message.internal" : `message.${authorRole}`}
+    FROM inserted_message
+    RETURNING id
+  `);
+  if (result.rows.length === 0) throw new SupportReplyError("Ticket is unavailable.");
+}
 
-  await db
-    .update(supportTickets)
-    .set({
-      lastActivityAt: now,
-      // Mark first response if this is an admin reply
-      firstRespondedAt:
-        authorRole === "admin"
-          ? sql`COALESCE(${supportTickets.firstRespondedAt}, ${now})`
-          : supportTickets.firstRespondedAt,
-    })
-    .where(eq(supportTickets.id, ticketId));
+/** Portal support is an organization-wide shared inbox, matching list/detail scope. */
+export async function replyToSupportTicketForUser(userId: string, values: unknown): Promise<void> {
+  const context = await getOrganizationSettingsContextForUser(userId);
+  if (!context || context.roleKey !== "client") throw new SupportReplyError("Unauthorized");
+  const parsed = addMessageSchema.safeParse(values);
+  if (!parsed.success) throw new SupportReplyError("Invalid reply.");
+  await appendAuthorizedReply(
+    { kind: "portal", userId, organizationId: context.organizationId },
+    parsed.data,
+  );
+}
 
-  await logTicketEvent({
-    ticketId,
-    actorUserId: authorUserId,
-    eventType: isInternal ? "message.internal" : `message.${authorRole}`,
-  });
+/** Platform staff may reply across organizations; workspace admin roles do not grant this. */
+export async function replyToSupportTicketAsAdmin(values: unknown): Promise<void> {
+  const admin = await guardAdmin();
+  if (!admin) throw new SupportReplyError("Forbidden");
+  const parsed = adminReplySchema.safeParse(values);
+  if (!parsed.success) throw new SupportReplyError("Invalid reply.");
+  await appendAuthorizedReply(
+    { kind: "platform-admin", userId: admin.user.id },
+    parsed.data,
+    parsed.data.isInternal,
+  );
 }
 
 export async function updateTicketStatus(
@@ -239,10 +332,11 @@ export async function updateTicketStatus(
   actorUserId: string,
 ): Promise<void> {
   const [previous] = await db
-    .select({ status: supportTickets.status })
+    .select({ status: supportTickets.status, organizationId: supportTickets.organizationId })
     .from(supportTickets)
     .where(eq(supportTickets.id, ticketId))
     .limit(1);
+  if (!previous) throw new SupportReplyError("Ticket is unavailable.");
 
   const now = new Date();
   await db
@@ -258,6 +352,7 @@ export async function updateTicketStatus(
 
   await logTicketEvent({
     ticketId,
+    organizationId: previous.organizationId,
     actorUserId,
     eventType: "status.changed",
     oldValues: previous ? { status: previous.status } : undefined,
@@ -271,10 +366,14 @@ export async function assignTicket(
   actorUserId: string,
 ): Promise<void> {
   const [previous] = await db
-    .select({ assigned: supportTickets.assignedPlatformAdminUserId })
+    .select({
+      assigned: supportTickets.assignedPlatformAdminUserId,
+      organizationId: supportTickets.organizationId,
+    })
     .from(supportTickets)
     .where(eq(supportTickets.id, ticketId))
     .limit(1);
+  if (!previous) throw new SupportReplyError("Ticket is unavailable.");
 
   await db
     .update(supportTickets)
@@ -287,9 +386,19 @@ export async function assignTicket(
 
   await logTicketEvent({
     ticketId,
+    organizationId: previous.organizationId,
     actorUserId,
     eventType: adminUserId ? "ticket.assigned" : "ticket.unassigned",
     oldValues: previous ? { assignedPlatformAdminUserId: previous.assigned } : undefined,
     newValues: { assignedPlatformAdminUserId: adminUserId },
   });
+}
+
+export async function countSupportTickets(orgId: string): Promise<number> {
+  const tenantDb = dbForTenant(orgId);
+  const [row] = await tenantDb
+    .select({ total: sql<number>`count(*)` })
+    .from(supportTickets)
+    .where(eq(supportTickets.organizationId, orgId));
+  return Number(row?.total ?? 0);
 }

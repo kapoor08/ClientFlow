@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 };
 
 export default async function Page() {
-  const session = await getServerSession();
+  const session = await getServerSession({ feature: "teams" });
   const [result, orgCtx] = await Promise.all([
     listTeamMembersForUser(session!.user.id),
     getOrganizationSettingsContextForUser(session!.user.id),
@@ -31,5 +31,10 @@ export default async function Page() {
     assignableRoles: result.assignableRoles,
   };
 
-  return <TeamsPage initialData={initialData} orgRolePermissions={orgCtx?.rolePermissionsConfig ?? null} />;
+  return (
+    <TeamsPage
+      initialData={initialData}
+      orgRolePermissions={orgCtx?.rolePermissionsConfig ?? null}
+    />
+  );
 }

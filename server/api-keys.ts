@@ -1,9 +1,12 @@
+import { dbForTenant } from "@/server/db/tenant-db";
+import { reportDiagnostic } from "@/server/observability/diagnostics";
+import { DomainError } from "@/server/domain-errors";
 import "server-only";
 
 import { createHash, randomBytes } from "crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { apiKeys } from "@/db/schema";
-import { db } from "@/server/db/client";
+
 import { getOrganizationSettingsContextForUser } from "@/server/organization-settings";
 import { writeAuditLog } from "@/server/security/audit";
 import { getApiKeyMonthlyUsage } from "@/server/rate-limit";
@@ -36,7 +39,8 @@ export async function listApiKeysForUser(userId: string): Promise<ApiKeyItem[] |
   const ctx = await getOrganizationSettingsContextForUser(userId);
   if (!ctx) return null;
 
-  const rows = await db
+  const tenantDb = dbForTenant(ctx.organizationId);
+  const rows = await tenantDb
     .select({
       id: apiKeys.id,
       name: apiKeys.name,
@@ -67,17 +71,18 @@ export async function createApiKeyForUser(
   expiresInDays?: number,
 ): Promise<{ id: string; key: string; prefix: string }> {
   const ctx = await getOrganizationSettingsContextForUser(userId);
-  if (!ctx) throw new Error("No active organization found.");
-  if (!ctx.canManageSettings) throw new Error("Only admins can create API keys.");
+  if (!ctx) throw DomainError.forbidden("No active organization found.");
+  if (!ctx.canManageSettings) throw DomainError.forbidden("Only admins can create API keys.");
 
   const trimmed = name.trim();
-  if (!trimmed) throw new Error("Key name is required.");
+  if (!trimmed) throw DomainError.validation("Key name is required.");
 
   const { raw, prefix, hash } = generateKey();
   const id = crypto.randomUUID();
   const expiresAt = expiresInDays ? new Date(Date.now() + expiresInDays * 86_400_000) : null;
 
-  await db.insert(apiKeys).values({
+  const tenantDb = dbForTenant(ctx.organizationId);
+  await tenantDb.insert(apiKeys).values({
     id,
     organizationId: ctx.organizationId,
     name: trimmed,
@@ -94,25 +99,26 @@ export async function createApiKeyForUser(
     entityType: "api_key",
     entityId: id,
     metadata: { name: trimmed, keyPrefix: prefix, expiresAt: expiresAt?.toISOString() ?? null },
-  }).catch(console.error);
+  }).catch((error: unknown) => reportDiagnostic("error", "application.server.api.keys", error));
 
   return { id, key: raw, prefix };
 }
 
 export async function revokeApiKeyForUser(userId: string, keyId: string): Promise<void> {
   const ctx = await getOrganizationSettingsContextForUser(userId);
-  if (!ctx) throw new Error("No active organization found.");
-  if (!ctx.canManageSettings) throw new Error("Only admins can revoke API keys.");
+  if (!ctx) throw DomainError.forbidden("No active organization found.");
+  if (!ctx.canManageSettings) throw DomainError.forbidden("Only admins can revoke API keys.");
 
-  const [existing] = await db
+  const tenantDb = dbForTenant(ctx.organizationId);
+  const [existing] = await tenantDb
     .select({ id: apiKeys.id, name: apiKeys.name, keyPrefix: apiKeys.keyPrefix })
     .from(apiKeys)
     .where(and(eq(apiKeys.id, keyId), eq(apiKeys.organizationId, ctx.organizationId)))
     .limit(1);
 
-  if (!existing) throw new Error("API key not found.");
+  if (!existing) throw DomainError.notFound("API key not found.");
 
-  await db
+  await tenantDb
     .update(apiKeys)
     .set({ revokedAt: new Date(), updatedAt: new Date() })
     .where(eq(apiKeys.id, keyId));
@@ -124,23 +130,24 @@ export async function revokeApiKeyForUser(userId: string, keyId: string): Promis
     entityType: "api_key",
     entityId: keyId,
     metadata: { name: existing.name, keyPrefix: existing.keyPrefix },
-  }).catch(console.error);
+  }).catch((error: unknown) => reportDiagnostic("error", "application.server.api.keys", error));
 }
 
 export async function deleteApiKeyForUser(userId: string, keyId: string): Promise<void> {
   const ctx = await getOrganizationSettingsContextForUser(userId);
-  if (!ctx) throw new Error("No active organization found.");
-  if (!ctx.canManageSettings) throw new Error("Only admins can delete API keys.");
+  if (!ctx) throw DomainError.forbidden("No active organization found.");
+  if (!ctx.canManageSettings) throw DomainError.forbidden("Only admins can delete API keys.");
 
-  const [existing] = await db
+  const tenantDb = dbForTenant(ctx.organizationId);
+  const [existing] = await tenantDb
     .select({ id: apiKeys.id, name: apiKeys.name, keyPrefix: apiKeys.keyPrefix })
     .from(apiKeys)
     .where(and(eq(apiKeys.id, keyId), eq(apiKeys.organizationId, ctx.organizationId)))
     .limit(1);
 
-  if (!existing) throw new Error("API key not found.");
+  if (!existing) throw DomainError.notFound("API key not found.");
 
-  await db.delete(apiKeys).where(eq(apiKeys.id, keyId));
+  await tenantDb.delete(apiKeys).where(eq(apiKeys.id, keyId));
 
   writeAuditLog({
     organizationId: ctx.organizationId,
@@ -149,5 +156,5 @@ export async function deleteApiKeyForUser(userId: string, keyId: string): Promis
     entityType: "api_key",
     entityId: keyId,
     metadata: { name: existing.name, keyPrefix: existing.keyPrefix },
-  }).catch(console.error);
+  }).catch((error: unknown) => reportDiagnostic("error", "application.server.api.keys", error));
 }

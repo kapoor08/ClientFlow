@@ -1,3 +1,6 @@
+import { reportDiagnostic } from "@/server/observability/diagnostics";
+import { withWorkspaceRequest } from "@/server/auth/workspace-scope";
+import { apiErrorResponse } from "@/server/api/helpers";
 import { NextResponse, type NextRequest } from "next/server";
 import { getServerSession } from "@/server/auth/session";
 import { writeAuditLog } from "@/server/security/audit";
@@ -24,65 +27,71 @@ function appUrl(path: string, params?: Record<string, string>): string {
   return url.toString();
 }
 
-export async function GET(req: NextRequest) {
-  const code = req.nextUrl.searchParams.get("code");
-  const state = req.nextUrl.searchParams.get("state");
-  const slackError = req.nextUrl.searchParams.get("error");
+export const GET = withWorkspaceRequest(async function GET(req: NextRequest) {
+  try {
+    const code = req.nextUrl.searchParams.get("code");
+    const state = req.nextUrl.searchParams.get("state");
+    const slackError = req.nextUrl.searchParams.get("error");
 
-  // The user clicked Cancel on the Slack consent screen.
-  if (slackError) {
-    return NextResponse.redirect(appUrl("/settings/integrations", { error: slackError }));
-  }
-  if (!code || !state) {
-    return NextResponse.redirect(appUrl("/settings/integrations", { error: "missing_params" }));
-  }
+    // The user clicked Cancel on the Slack consent screen.
+    if (slackError) {
+      return NextResponse.redirect(appUrl("/settings/integrations", { error: slackError }));
+    }
+    if (!code || !state) {
+      return NextResponse.redirect(appUrl("/settings/integrations", { error: "missing_params" }));
+    }
 
-  const verified = verifyOAuthState(state);
-  if (!verified.ok) {
-    return NextResponse.redirect(appUrl("/settings/integrations", { error: "invalid_state" }));
-  }
+    const verified = verifyOAuthState(state);
+    if (!verified.ok) {
+      return NextResponse.redirect(appUrl("/settings/integrations", { error: "invalid_state" }));
+    }
 
-  const session = await getServerSession();
-  if (!session?.user || session.user.id !== verified.userId) {
-    return NextResponse.redirect(appUrl("/settings/integrations", { error: "session_mismatch" }));
-  }
+    const session = await getServerSession({ feature: "settings" });
+    if (!session?.user || session.user.id !== verified.userId) {
+      return NextResponse.redirect(appUrl("/settings/integrations", { error: "session_mismatch" }));
+    }
 
-  const oauth = await exchangeOAuthCode({ code, redirectUri: getSlackRedirectUri() });
-  if (!oauth.ok || !oauth.access_token || !oauth.incoming_webhook) {
-    return NextResponse.redirect(
-      appUrl("/settings/integrations", { error: oauth.error ?? "oauth_failed" }),
+    const oauth = await exchangeOAuthCode({ code, redirectUri: getSlackRedirectUri() });
+    if (!oauth.ok || !oauth.access_token || !oauth.incoming_webhook) {
+      return NextResponse.redirect(
+        appUrl("/settings/integrations", { error: oauth.error ?? "oauth_failed" }),
+      );
+    }
+
+    const config: SlackIntegrationConfig = {
+      accessToken: oauth.access_token,
+      webhookUrl: oauth.incoming_webhook.url,
+      channelName: oauth.incoming_webhook.channel ?? null,
+      channelId: oauth.incoming_webhook.channel_id ?? null,
+      teamId: oauth.team?.id ?? null,
+      teamName: oauth.team?.name ?? null,
+      botUserId: oauth.bot_user_id ?? null,
+      scopes: oauth.scope ? oauth.scope.split(",") : [],
+    };
+
+    await upsertSlackIntegration({
+      organizationId: verified.organizationId,
+      config,
+      installedByUserId: verified.userId,
+    });
+
+    writeAuditLog({
+      organizationId: verified.organizationId,
+      actorUserId: verified.userId,
+      action: "integration.slack.installed",
+      entityType: "integration",
+      entityId: "slack",
+      metadata: {
+        teamId: config.teamId,
+        teamName: config.teamName,
+        channelName: config.channelName,
+      },
+    }).catch((error: unknown) =>
+      reportDiagnostic("error", "application.app.api.integrations.slack.callback.route", error),
     );
+
+    return NextResponse.redirect(appUrl("/settings/integrations", { connected: "slack" }));
+  } catch (error) {
+    return apiErrorResponse(error);
   }
-
-  const config: SlackIntegrationConfig = {
-    accessToken: oauth.access_token,
-    webhookUrl: oauth.incoming_webhook.url,
-    channelName: oauth.incoming_webhook.channel ?? null,
-    channelId: oauth.incoming_webhook.channel_id ?? null,
-    teamId: oauth.team?.id ?? null,
-    teamName: oauth.team?.name ?? null,
-    botUserId: oauth.bot_user_id ?? null,
-    scopes: oauth.scope ? oauth.scope.split(",") : [],
-  };
-
-  await upsertSlackIntegration({
-    organizationId: verified.organizationId,
-    config,
-    installedByUserId: verified.userId,
-  });
-
-  writeAuditLog({
-    organizationId: verified.organizationId,
-    actorUserId: verified.userId,
-    action: "integration.slack.installed",
-    entityType: "integration",
-    entityId: "slack",
-    metadata: {
-      teamId: config.teamId,
-      teamName: config.teamName,
-      channelName: config.channelName,
-    },
-  }).catch(console.error);
-
-  return NextResponse.redirect(appUrl("/settings/integrations", { connected: "slack" }));
-}
+});

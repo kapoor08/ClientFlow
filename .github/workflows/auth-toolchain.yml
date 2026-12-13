@@ -1,0 +1,49 @@
+name: Reproducible auth tooling
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - codex/cf-095-auth-verification-*
+    paths:
+      - package.json
+      - package-lock.json
+      - scripts/auth/**
+      - server/auth/schema-options.ts
+      - .github/workflows/auth-toolchain.yml
+  pull_request:
+    paths:
+      - package.json
+      - package-lock.json
+      - scripts/auth/**
+      - server/auth/schema-options.ts
+      - .github/workflows/auth-toolchain.yml
+
+permissions:
+  contents: read
+
+jobs:
+  verify-auth:
+    name: Clean-install auth schema verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24.17.0
+          cache: npm
+      - name: Use the validated npm lockfile resolver
+        run: npm install --global npm@11.13.0
+      - name: Install frozen auth tooling without lifecycle scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify two generated schemas against the reviewed baseline
+        run: npm run auth:check
+      - name: Retain source-bound auth verification evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: auth-toolchain-verification
+          path: test-results/auth/check-report.json
+          if-no-files-found: error
+          retention-days: 14

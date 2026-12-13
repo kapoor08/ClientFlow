@@ -32,9 +32,7 @@ export type NavGroup = {
 export const HERO_NAV_GROUPS: NavGroup[] = [
   {
     label: "Overview",
-    items: [
-      { icon: LayoutDashboard, label: "Dashboard", href: "/dashboard" },
-    ],
+    items: [{ icon: LayoutDashboard, label: "Dashboard", href: "/dashboard" }],
   },
   {
     label: "Work Management",
@@ -129,7 +127,11 @@ export const HERO_REVENUE_DATA = [
 
 export const HERO_ACTIVITY = [
   { label: "Invoice #1082 paid", sub: "Acme Corp · 2h ago", dot: "bg-success" },
-  { label: "New project created", sub: "Prop Firm Genie · 4h ago", dot: "bg-primary" },
+  {
+    label: "New project created",
+    sub: "Financial Trading Directory & Transaction Management Platform · 4h ago",
+    dot: "bg-primary",
+  },
   { label: "Task completed", sub: "Sprint Planning · 5h ago", dot: "bg-accent" },
   { label: "Client invited", sub: "Kevin Tu · 1d ago", dot: "bg-warning" },
 ];
@@ -148,23 +150,79 @@ export const HERO_CLIENTS = [
 // ─── Projects ───────────────────────────────────────────────────────────────
 
 export const HERO_PROJECTS = [
-  { name: "Website Redesign", client: "Acme Corp", status: "in_progress", priority: "high", due: "Apr 28" },
-  { name: "Mobile App v2", client: "Globex", status: "in_progress", priority: "urgent", due: "May 5" },
-  { name: "Brand Identity", client: "Wayne Ent.", status: "planning", priority: "medium", due: "May 12" },
-  { name: "SEO Campaign", client: "Stark Ind.", status: "completed", priority: "low", due: "Apr 10" },
-  { name: "Dashboard MVP", client: "Oscorp", status: "in_progress", priority: "high", due: "May 1" },
-  { name: "API Integration", client: "Umbrella", status: "on_hold", priority: "medium", due: "May 20" },
+  {
+    name: "Website Redesign",
+    client: "Acme Corp",
+    status: "in_progress",
+    priority: "high",
+    due: "Apr 28",
+  },
+  {
+    name: "Mobile App v2",
+    client: "Globex",
+    status: "in_progress",
+    priority: "urgent",
+    due: "May 5",
+  },
+  {
+    name: "Brand Identity",
+    client: "Wayne Ent.",
+    status: "planning",
+    priority: "medium",
+    due: "May 12",
+  },
+  {
+    name: "SEO Campaign",
+    client: "Stark Ind.",
+    status: "completed",
+    priority: "low",
+    due: "Apr 10",
+  },
+  {
+    name: "Dashboard MVP",
+    client: "Oscorp",
+    status: "in_progress",
+    priority: "high",
+    due: "May 1",
+  },
+  {
+    name: "API Integration",
+    client: "Umbrella",
+    status: "on_hold",
+    priority: "medium",
+    due: "May 20",
+  },
 ];
 
 // ─── Tasks ──────────────────────────────────────────────────────────────────
 
 export const HERO_TASKS = [
-  { title: "Design homepage mockup", project: "Website Redesign", status: "in_progress", priority: "high" },
+  {
+    title: "Design homepage mockup",
+    project: "Website Redesign",
+    status: "in_progress",
+    priority: "high",
+  },
   { title: "API auth endpoint", project: "Mobile App v2", status: "todo", priority: "urgent" },
-  { title: "Write copy for landing", project: "Brand Identity", status: "todo", priority: "medium" },
-  { title: "Setup CI/CD pipeline", project: "Dashboard MVP", status: "in_review", priority: "high" },
+  {
+    title: "Write copy for landing",
+    project: "Brand Identity",
+    status: "todo",
+    priority: "medium",
+  },
+  {
+    title: "Setup CI/CD pipeline",
+    project: "Dashboard MVP",
+    status: "in_review",
+    priority: "high",
+  },
   { title: "Keyword research", project: "SEO Campaign", status: "completed", priority: "low" },
-  { title: "Create style guide", project: "Brand Identity", status: "in_progress", priority: "medium" },
+  {
+    title: "Create style guide",
+    project: "Brand Identity",
+    status: "in_progress",
+    priority: "medium",
+  },
 ];
 
 // ─── Invoices ───────────────────────────────────────────────────────────────
@@ -181,11 +239,41 @@ export const HERO_INVOICES = [
 // ─── Notifications ──────────────────────────────────────────────────────────
 
 export const HERO_NOTIFICATIONS = [
-  { title: "Task assigned to you", body: "Design homepage mockup - Website Redesign", time: "2m ago", unread: true, type: "task_assigned" },
-  { title: "Invoice #1082 paid", body: "Acme Corp paid $4,500", time: "2h ago", unread: true, type: "invite_accepted" },
-  { title: "New comment on task", body: "Sarah: \"Looks great, approved!\"", time: "4h ago", unread: true, type: "task_comment_added" },
-  { title: "Project deadline approaching", body: "Mobile App v2 - due in 3 days", time: "6h ago", unread: false, type: "task_due_soon" },
-  { title: "Team member joined", body: "Alex joined as Developer", time: "1d ago", unread: false, type: "invite_accepted" },
+  {
+    title: "Task assigned to you",
+    body: "Design homepage mockup - Website Redesign",
+    time: "2m ago",
+    unread: true,
+    type: "task_assigned",
+  },
+  {
+    title: "Invoice #1082 paid",
+    body: "Acme Corp paid $4,500",
+    time: "2h ago",
+    unread: true,
+    type: "invite_accepted",
+  },
+  {
+    title: "New comment on task",
+    body: 'Sarah: "Looks great, approved!"',
+    time: "4h ago",
+    unread: true,
+    type: "task_comment_added",
+  },
+  {
+    title: "Project deadline approaching",
+    body: "Mobile App v2 - due in 3 days",
+    time: "6h ago",
+    unread: false,
+    type: "task_due_soon",
+  },
+  {
+    title: "Team member joined",
+    body: "Alex joined as Developer",
+    time: "1d ago",
+    unread: false,
+    type: "invite_accepted",
+  },
 ];
 
 // ─── Analytics KPIs ─────────────────────────────────────────────────────────

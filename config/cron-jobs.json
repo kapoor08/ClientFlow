@@ -1,0 +1,122 @@
+{
+  "version": 1,
+  "timezone": "UTC",
+  "jobs": [
+    {
+      "id": "analytics-daily-rollup",
+      "cron": "30 0 * * *",
+      "maxGapSeconds": 90000,
+      "maxDurationSeconds": 300,
+      "ownerRole": "platform-operations",
+      "purpose": "Daily organization and platform metrics"
+    },
+    {
+      "id": "daily-expirations",
+      "cron": "0 2 * * *",
+      "maxGapSeconds": 90000,
+      "maxDurationSeconds": 300,
+      "ownerRole": "platform-operations",
+      "purpose": "Trial, invitation and invoice expiration"
+    },
+    {
+      "id": "dunning-sweep",
+      "cron": "0 9 * * *",
+      "maxGapSeconds": 90000,
+      "maxDurationSeconds": 300,
+      "ownerRole": "billing-operations",
+      "purpose": "Overdue invoice reminder progression"
+    },
+    {
+      "id": "monthly-rollover",
+      "cron": "15 0 1 * *",
+      "maxGapSeconds": 2764800,
+      "maxDurationSeconds": 300,
+      "ownerRole": "platform-operations",
+      "purpose": "Monthly usage and analytics rollups"
+    },
+    {
+      "id": "nightly-housekeeping",
+      "cron": "0 3 * * *",
+      "maxGapSeconds": 90000,
+      "maxDurationSeconds": 300,
+      "ownerRole": "platform-operations",
+      "purpose": "Expired sessions, retention, provider reconciliation and account erasure"
+    },
+    {
+      "id": "payment-method-reminders",
+      "cron": "0 9 * * 1",
+      "maxGapSeconds": 691200,
+      "maxDurationSeconds": 300,
+      "ownerRole": "billing-operations",
+      "purpose": "Expiring payment-method notices"
+    },
+    {
+      "id": "support-sla-sweep",
+      "cron": "15 * * * *",
+      "maxGapSeconds": 7200,
+      "maxDurationSeconds": 300,
+      "ownerRole": "support-operations",
+      "purpose": "First-response and resolution SLA breaches"
+    },
+    {
+      "id": "task-notifications",
+      "cron": "0 8 * * *",
+      "maxGapSeconds": 90000,
+      "maxDurationSeconds": 300,
+      "ownerRole": "platform-operations",
+      "purpose": "Due and overdue task notices"
+    },
+    {
+      "id": "status-probe",
+      "cron": "* * * * *",
+      "maxGapSeconds": 180,
+      "maxDurationSeconds": 300,
+      "ownerRole": "platform-operations",
+      "purpose": "Status probe execution and state convergence"
+    },
+    {
+      "id": "status-daily-rollup",
+      "cron": "0 2 * * *",
+      "maxGapSeconds": 90000,
+      "maxDurationSeconds": 300,
+      "ownerRole": "platform-operations",
+      "purpose": "Status history aggregation and retention"
+    },
+    {
+      "id": "status-email-heartbeat",
+      "optional": true,
+      "cron": "0 9 * * *",
+      "maxGapSeconds": 90000,
+      "maxDurationSeconds": 300,
+      "ownerRole": "platform-operations",
+      "purpose": "Optional synthetic email delivery signal; align the configured signal TTL with cadence"
+    },
+    {
+      "id": "billing-events",
+      "cron": "*/5 * * * *",
+      "maxGapSeconds": 900,
+      "maxDurationSeconds": 300,
+      "ownerRole": "billing-operations",
+      "purpose": "Billing receipt and effect recovery",
+      "inngest": { "file": "billing-recovery", "id": "billing-event-recovery" }
+    },
+    {
+      "id": "upload-cleanup",
+      "cron": "*/5 * * * *",
+      "maxGapSeconds": 900,
+      "maxDurationSeconds": 300,
+      "ownerRole": "platform-operations",
+      "purpose": "Expired reservations and durable storage cleanup",
+      "inngest": { "file": "upload-cleanup", "id": "project-upload-cleanup" }
+    },
+    {
+      "id": "domain-outbox",
+      "cron": "* * * * *",
+      "maxGapSeconds": 180,
+      "maxDurationSeconds": 60,
+      "ownerRole": "platform-operations",
+      "purpose": "Durable domain event delivery and retention",
+      "inngest": { "file": "domain-outbox", "id": "domain-outbox" }
+    }
+  ]
+}

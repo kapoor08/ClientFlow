@@ -1,74 +1,66 @@
 import { NextRequest, NextResponse } from "next/server";
-import { randomBytes } from "crypto";
-import { eq } from "drizzle-orm";
-import { db } from "@/server/db/client";
-import { session, account, user } from "@/db/auth-schema";
+import { auth } from "@/server/auth/auth";
 import {
   getSsoContextBySlug,
   discoverOidcEndpoints,
   exchangeCodeForTokens,
   verifyIdToken,
-  fetchUserInfo,
 } from "@/server/security/sso";
-import { bootstrapWorkspaceForUser } from "@/server/organization-settings";
+import { SSO_FLOW_COOKIE, verifySsoFlow } from "@/server/security/sso-flow";
+import { linkSsoIdentity, resolveSsoIdentity } from "@/server/security/sso-identity";
+import { getServerSession } from "@/server/auth/session";
+import { ACTIVE_ORG_COOKIE } from "@/server/auth/active-org";
+import { writeAuditLog } from "@/server/security/audit";
+import { SSO_CALLBACK_PATH, UnsupportedSsoProtocolError } from "@/schemas/sso";
 
 const BASE_URL = process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000";
-const REDIRECT_URI = `${BASE_URL}/api/auth/sso/callback`;
-const SESSION_DAYS = 30;
+const REDIRECT_URI = new URL(SSO_CALLBACK_PATH, BASE_URL).toString();
 
-// BetterAuth session cookie name (must match what BetterAuth reads)
-const SESSION_COOKIE = "better-auth.session_token";
+function clearFlow(response: NextResponse) {
+  for (const cookie of [SSO_FLOW_COOKIE, "sso_state", "sso_nonce", "sso_org"])
+    response.cookies.delete(cookie);
+  response.headers.set("Cache-Control", "no-store");
+  return response;
+}
 
 function ssoError(reason: string): NextResponse {
   const url = new URL("/auth/sso", BASE_URL);
   url.searchParams.set("error", reason);
-  return NextResponse.redirect(url);
+  return clearFlow(NextResponse.redirect(url));
 }
 
-/**
- * GET /api/auth/sso/callback?code=...&state=...
- *
- * 1. Validates state cookie to prevent CSRF
- * 2. Exchanges the authorization code for tokens
- * 3. Parses the ID token and validates claims
- * 4. Creates or finds the user in the DB
- * 5. Creates a BetterAuth session directly in the DB
- * 6. Sets the session cookie and redirects to dashboard
- */
 export async function GET(request: NextRequest) {
-  const { searchParams } = request.nextUrl;
-  const code = searchParams.get("code");
-  const returnedState = searchParams.get("state");
-  const errorParam = searchParams.get("error");
-
-  // IdP returned an error
-  if (errorParam) {
-    console.error("[SSO callback] IdP error:", errorParam, searchParams.get("error_description"));
-    return ssoError("idp_error");
-  }
-
-  if (!code || !returnedState) {
-    return ssoError("missing_params");
-  }
-
-  // ── Validate state (CSRF protection) ─────────────────────────────────────
-  const storedState = request.cookies.get("sso_state")?.value;
-  const storedNonce = request.cookies.get("sso_nonce")?.value;
-  const storedOrg = request.cookies.get("sso_org")?.value;
-
-  if (!storedState || storedState !== returnedState || !storedNonce || !storedOrg) {
-    return ssoError("state_mismatch");
-  }
+  const code = request.nextUrl.searchParams.get("code");
+  const returnedState = request.nextUrl.searchParams.get("state");
+  if (request.nextUrl.searchParams.has("error")) return ssoError("idp_error");
+  if (!code || !returnedState) return ssoError("missing_params");
 
   try {
-    // ── Reload SSO config ───────────────────────────────────────────────────
-    const ctx = await getSsoContextBySlug(storedOrg);
-    if (!ctx) return ssoError("sso_not_configured");
-
-    // ── OIDC discovery ──────────────────────────────────────────────────────
+    const token = request.cookies.get(SSO_FLOW_COOKIE)?.value;
+    if (!token) return ssoError("state_mismatch");
+    const flow = await verifySsoFlow(token);
+    if (flow.state !== returnedState) return ssoError("state_mismatch");
+    const ctx = await getSsoContextBySlug(flow.organizationSlug);
+    if (
+      !ctx ||
+      ctx.organizationId !== flow.organizationId ||
+      ctx.config.clientId !== flow.clientId ||
+      ctx.config.discoveryUrl !== flow.discoveryUrl
+    ) {
+      return ssoError("sso_not_configured");
+    }
     const discovery = await discoverOidcEndpoints(ctx.config.discoveryUrl);
+    if (discovery.issuer !== flow.issuer) return ssoError("identity_provider_changed");
+    const linkingSession =
+      flow.intent === "link"
+        ? await getServerSession({ action: "authentication", disableCookieCache: true })
+        : null;
+    if (
+      flow.intent === "link" &&
+      (linkingSession?.user.id !== flow.userId || linkingSession?.session.id !== flow.sessionId)
+    )
+      return ssoError("link_session_expired");
 
-    // ── Token exchange ──────────────────────────────────────────────────────
     const tokens = await exchangeCodeForTokens({
       tokenEndpoint: discovery.token_endpoint,
       code,
@@ -76,122 +68,78 @@ export async function GET(request: NextRequest) {
       clientSecret: ctx.config.clientSecret,
       redirectUri: REDIRECT_URI,
     });
-
-    // ── User info ───────────────────────────────────────────────────────────
-    let userInfo: { sub: string; email: string; name?: string; email_verified?: boolean };
-
-    if (tokens.id_token) {
-      userInfo = await verifyIdToken(
-        tokens.id_token,
-        discovery.jwks_uri,
-        storedNonce,
-        ctx.config.clientId,
-        discovery.issuer,
+    // Identity binding must never rely on unsigned payloads or userinfo-only responses.
+    if (!tokens.id_token || !discovery.jwks_uri) return ssoError("invalid_identity");
+    const claims = await verifyIdToken(
+      tokens.id_token,
+      discovery.jwks_uri,
+      flow.nonce,
+      flow.clientId,
+      flow.issuer,
+    );
+    const scope = {
+      organizationId: flow.organizationId,
+      issuer: flow.issuer,
+      clientId: flow.clientId,
+      discoveryUrl: flow.discoveryUrl,
+    };
+    if (flow.intent === "link") {
+      const identityId = await linkSsoIdentity(scope, claims, flow.userId);
+      await writeAuditLog({
+        organizationId: flow.organizationId,
+        actorUserId: flow.userId,
+        action: "sso.identity_linked",
+        entityType: "account",
+        entityId: identityId,
+      });
+      const attestation = await auth.api.attestSsoSession({
+        body: { userId: flow.userId, sessionId: flow.sessionId, ...scope },
+        headers: request.headers,
+        asResponse: true,
+      });
+      if (!attestation.ok) return ssoError("link_session_expired");
+      const response = clearFlow(
+        NextResponse.redirect(new URL("/org-security?sso=linked", BASE_URL)),
       );
-    } else if (discovery.userinfo_endpoint) {
-      userInfo = await fetchUserInfo(discovery.userinfo_endpoint, tokens.access_token);
-    } else {
-      return ssoError("no_user_info");
+      for (const cookie of attestation.headers.getSetCookie())
+        response.headers.append("set-cookie", cookie);
+      return response;
     }
+    // Never look up or provision a global account by the provider's claimed email.
+    const linkedUser = await resolveSsoIdentity(scope, claims);
+    if (!linkedUser) return ssoError("identity_not_linked");
 
-    if (!userInfo.email) return ssoError("no_email");
-
-    // ── Find or create user ─────────────────────────────────────────────────
-    let [existingUser] = await db
-      .select({ id: user.id, name: user.name, email: user.email })
-      .from(user)
-      .where(eq(user.email, userInfo.email.toLowerCase()))
-      .limit(1);
-
-    const isNewUser = !existingUser;
-    const userName = userInfo.name ?? userInfo.email.split("@")[0];
-
-    if (!existingUser) {
-      const userId = crypto.randomUUID();
-      await db.insert(user).values({
-        id: userId,
-        name: userName,
-        email: userInfo.email.toLowerCase(),
-        emailVerified: userInfo.email_verified ?? true,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      });
-
-      existingUser = { id: userId, name: userName, email: userInfo.email.toLowerCase() };
-
-      // Bootstrap workspace for new user (creates org + membership)
-      await bootstrapWorkspaceForUser({
-        id: userId,
-        name: userName,
-        email: userInfo.email.toLowerCase(),
-      });
-    }
-
-    // ── Upsert SSO account record ───────────────────────────────────────────
-    const [existingAccount] = await db
-      .select({ id: account.id })
-      .from(account)
-      .where(eq(account.userId, existingUser.id))
-      .limit(1);
-
-    if (!existingAccount) {
-      await db.insert(account).values({
-        id: crypto.randomUUID(),
-        accountId: userInfo.sub,
-        providerId: "sso",
-        userId: existingUser.id,
-        idToken: tokens.id_token ?? null,
-        accessToken: tokens.access_token,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      });
-    } else {
-      await db
-        .update(account)
-        .set({
-          accessToken: tokens.access_token,
-          idToken: tokens.id_token ?? null,
-          updatedAt: new Date(),
-        })
-        .where(eq(account.userId, existingUser.id));
-    }
-
-    // ── Create BetterAuth session ───────────────────────────────────────────
-    const sessionToken = randomBytes(32).toString("hex");
-    const sessionId = crypto.randomUUID();
-    const expiresAt = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000);
-
-    await db.insert(session).values({
-      id: sessionId,
-      token: sessionToken,
-      userId: existingUser.id,
-      expiresAt,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-      ipAddress: request.headers.get("x-forwarded-for") ?? null,
-      userAgent: request.headers.get("user-agent") ?? null,
+    const completion = await auth.api.completeSsoSignIn({
+      body: { userId: linkedUser.id, ...scope },
+      headers: request.headers,
+      asResponse: true,
     });
-
-    // ── Set cookie and redirect ─────────────────────────────────────────────
-    const redirectPath = isNewUser ? "/onboarding" : "/dashboard";
-    const response = NextResponse.redirect(new URL(redirectPath, BASE_URL));
-
-    response.cookies.set(SESSION_COOKIE, sessionToken, {
+    if (!completion.ok) {
+      const error = await completion.json().catch(() => null);
+      return ssoError(
+        error?.code === "SSO_MFA_REQUIRED"
+          ? "mfa_sign_in_required"
+          : error?.code === "IP_NOT_ALLOWED"
+            ? "ip_not_allowed"
+            : "callback_failed",
+      );
+    }
+    const response = NextResponse.redirect(new URL("/dashboard", BASE_URL));
+    response.cookies.set(ACTIVE_ORG_COOKIE, flow.organizationId, {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
       sameSite: "lax",
-      maxAge: SESSION_DAYS * 24 * 60 * 60,
       path: "/",
     });
-
-    // Clear SSO flow cookies
-    response.cookies.delete("sso_state");
-    response.cookies.delete("sso_nonce");
-    response.cookies.delete("sso_org");
-
+    clearFlow(response);
+    // Append after NextResponse cookie mutations so no auth cookie/cache chunks are lost.
+    for (const cookie of completion.headers.getSetCookie())
+      response.headers.append("set-cookie", cookie);
     return response;
-  } catch (err) {
-    console.error("[SSO callback] Error:", err);
-    return ssoError("callback_failed");
+  } catch (error) {
+    // Do not log tokens, provider responses or identity claims.
+    return ssoError(
+      error instanceof UnsupportedSsoProtocolError ? "unsupported_protocol" : "callback_failed",
+    );
   }
 }

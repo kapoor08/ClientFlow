@@ -134,15 +134,32 @@ export function calculateGstFromGross(opts: {
   buyerStateCode?: string | null;
   exempt?: boolean;
 }): GstBreakdown {
+  if (!Number.isSafeInteger(opts.grossCents) || opts.grossCents < 0)
+    throw new RangeError("Gross amount must be a nonnegative safe integer.");
   if (opts.exempt) {
     return calculateGst({ ...opts, subtotalCents: opts.grossCents });
   }
   // gross = subtotal * (1 + rate). subtotal = gross / (1 + rate).
   // rate is GST_RATE_BASIS_POINTS / 10_000.
-  const subtotalCents = Math.round((opts.grossCents * 10_000) / (10_000 + GST_RATE_BASIS_POINTS));
-  return calculateGst({
+  const divisor = BigInt(10_000 + GST_RATE_BASIS_POINTS);
+  const subtotalCents = Number(
+    (BigInt(opts.grossCents) * BigInt(10_000) + divisor / BigInt(2)) / divisor,
+  );
+  const breakdown = calculateGst({
     subtotalCents,
     sellerStateCode: opts.sellerStateCode,
     buyerStateCode: opts.buyerStateCode,
   });
+  // An inclusive receipt is authoritative: recomputing exclusive tax can differ
+  // by a paise, so allocate the exact recorded gross-minus-subtotal remainder.
+  const tax = opts.grossCents - subtotalCents;
+  const cgst = breakdown.regime === "intra_state" ? Math.min(breakdown.cgstCents, tax) : 0;
+  return {
+    ...breakdown,
+    cgstCents: cgst,
+    sgstCents: breakdown.regime === "intra_state" ? tax - cgst : 0,
+    igstCents: breakdown.regime === "inter_state" ? tax : 0,
+    totalTaxCents: tax,
+    grandTotalCents: opts.grossCents,
+  };
 }

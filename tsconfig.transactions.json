@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "incremental": false },
+  "include": [
+    "tests/integration/**/*.ts",
+    "tests/database/**/*.ts",
+    "tests/operations/**/*.ts",
+    "tests/performance/**/*.ts",
+    "vitest.transactions.config.ts",
+    "vitest.database.config.ts",
+    "vitest.operations.config.ts",
+    "vitest.performance.config.ts"
+  ],
+  "exclude": []
+}

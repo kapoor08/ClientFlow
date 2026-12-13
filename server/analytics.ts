@@ -1,9 +1,13 @@
+import { dbForTenant } from "@/server/db/tenant-db";
 import "server-only";
 
-import { and, count, desc, eq, gt, gte, isNull, lt, lte, ne, sql, sum } from "drizzle-orm";
+import { and, count, desc, eq, gte, isNull, lt, lte, ne, sql, sum } from "drizzle-orm";
 import { clients, invoices, projectFiles, projects, tasks, timeEntries } from "@/db/schema";
-import { db } from "@/server/db/client";
+
 import { getOrganizationSettingsContextForUser } from "@/server/organization-settings";
+import { validTimeEntryScope } from "@/server/time-entries-access";
+import { resolveModulePermissionsForUser } from "@/server/auth/permissions";
+import { assertModuleAction } from "@/server/auth/module-action";
 
 export type ProjectStatusBreakdown = {
   status: string;
@@ -69,6 +73,21 @@ export async function getAnalyticsSummaryForUser(
   const context = await getOrganizationSettingsContextForUser(userId);
   if (!context) return null;
 
+  // This report combines client and project data; authorize every source before querying.
+  for (const moduleKey of ["analytics", "clients", "projects", "tasks", "time-tracking"] as const) {
+    assertModuleAction(
+      await resolveModulePermissionsForUser({
+        organizationId: context.organizationId,
+        roleKey: context.roleKey,
+        memberOverrides: context.memberPermissionOverrides,
+        roleConfig: context.rolePermissionsConfig,
+        moduleKey,
+      }),
+      moduleKey,
+      "read",
+    );
+  }
+
   const orgId = context.organizationId;
   const { dateFrom, dateTo, clientId, priority } = options;
 
@@ -107,34 +126,9 @@ export async function getAnalyticsSummaryForUser(
         )
       : taskBase;
 
-  const invoiceBase = and(
-    eq(invoices.organizationId, orgId),
-    clientId ? eq(invoices.clientId, clientId) : undefined,
-    dateFrom ? gte(invoices.createdAt, dateFrom) : undefined,
-    dateTo ? lte(invoices.createdAt, dateTo) : undefined,
-  );
-
-  const timeBase = and(
-    eq(timeEntries.organizationId, orgId),
-    clientId || priority
-      ? undefined
-      : and(
-          dateFrom ? gte(timeEntries.loggedAt, dateFrom) : undefined,
-          dateTo ? lte(timeEntries.loggedAt, dateTo) : undefined,
-        ),
-  );
-
-  // ─── Helper: build task query (with optional project join for client/priority) ─
-
-  function withProjectJoin<T>(
-    baseQuery: Parameters<typeof db.select>[0],
-  ) {
-    // Used in task queries when clientId or priority filter is active
-    return clientId || priority;
-  }
-
   // ─── All queries in parallel ──────────────────────────────────────────────────
 
+  const tenantDb = dbForTenant(context.organizationId);
   const [
     clientsResult,
     activeProjectsResult,
@@ -158,7 +152,7 @@ export async function getAnalyticsSummaryForUser(
     invoicesByStatusResult,
   ] = await Promise.all([
     // ─── Clients ───────────────────────────────────────────────────────────────
-    db
+    tenantDb
       .select({ total: count() })
       .from(clients)
       .where(
@@ -171,20 +165,20 @@ export async function getAnalyticsSummaryForUser(
       ),
 
     // ─── Active projects ───────────────────────────────────────────────────────
-    db
+    tenantDb
       .select({ total: count() })
       .from(projects)
       .where(and(projectBase, eq(projects.status, "in_progress"))),
 
     // ─── Completed projects ────────────────────────────────────────────────────
-    db
+    tenantDb
       .select({ total: count() })
       .from(projects)
       .where(and(projectBase, eq(projects.status, "completed"))),
 
     // ─── Files ────────────────────────────────────────────────────────────────
     clientId
-      ? db
+      ? tenantDb
           .select({ total: count() })
           .from(projectFiles)
           .innerJoin(projects, eq(projectFiles.projectId, projects.id))
@@ -196,7 +190,7 @@ export async function getAnalyticsSummaryForUser(
               dateTo ? lte(projectFiles.createdAt, dateTo) : undefined,
             ),
           )
-      : db
+      : tenantDb
           .select({ total: count() })
           .from(projectFiles)
           .where(
@@ -208,14 +202,14 @@ export async function getAnalyticsSummaryForUser(
           ),
 
     // ─── Projects by status ────────────────────────────────────────────────────
-    db
+    tenantDb
       .select({ status: projects.status, total: count() })
       .from(projects)
       .where(projectBase)
       .groupBy(projects.status),
 
     // ─── Monthly project creation ──────────────────────────────────────────────
-    db
+    tenantDb
       .select({
         month: sql<string>`to_char(date_trunc('month', ${projects.createdAt}), 'Mon YY')`,
         monthDate: sql<string>`date_trunc('month', ${projects.createdAt})`,
@@ -236,7 +230,7 @@ export async function getAnalyticsSummaryForUser(
       .orderBy(sql`date_trunc('month', ${projects.createdAt}) asc`),
 
     // ─── Recent projects ───────────────────────────────────────────────────────
-    db
+    tenantDb
       .select({
         id: projects.id,
         name: projects.name,
@@ -258,7 +252,7 @@ export async function getAnalyticsSummaryForUser(
       .limit(8),
 
     // ─── Total paid revenue ────────────────────────────────────────────────────
-    db
+    tenantDb
       .select({ total: sum(invoices.amountPaidCents) })
       .from(invoices)
       .where(
@@ -272,7 +266,7 @@ export async function getAnalyticsSummaryForUser(
       ),
 
     // ─── Monthly revenue ───────────────────────────────────────────────────────
-    db
+    tenantDb
       .select({
         month: sql<string>`to_char(date_trunc('month', ${invoices.paidAt}), 'Mon YY')`,
         monthDate: sql<string>`date_trunc('month', ${invoices.paidAt})`,
@@ -293,7 +287,7 @@ export async function getAnalyticsSummaryForUser(
 
     // ─── Total tasks ───────────────────────────────────────────────────────────
     clientId || priority
-      ? db
+      ? tenantDb
           .select({ total: count() })
           .from(tasks)
           .innerJoin(projects, eq(tasks.projectId, projects.id))
@@ -304,11 +298,11 @@ export async function getAnalyticsSummaryForUser(
               priority ? eq(projects.priority, priority) : undefined,
             ),
           )
-      : db.select({ total: count() }).from(tasks).where(taskBase),
+      : tenantDb.select({ total: count() }).from(tasks).where(taskBase),
 
     // ─── Completed tasks ───────────────────────────────────────────────────────
     clientId || priority
-      ? db
+      ? tenantDb
           .select({ total: count() })
           .from(tasks)
           .innerJoin(projects, eq(tasks.projectId, projects.id))
@@ -320,14 +314,14 @@ export async function getAnalyticsSummaryForUser(
               priority ? eq(projects.priority, priority) : undefined,
             ),
           )
-      : db
+      : tenantDb
           .select({ total: count() })
           .from(tasks)
           .where(and(taskBase, eq(tasks.status, "done"))),
 
     // ─── Overdue tasks (past due, not done) ────────────────────────────────────
     clientId || priority
-      ? db
+      ? tenantDb
           .select({ total: count() })
           .from(tasks)
           .innerJoin(projects, eq(tasks.projectId, projects.id))
@@ -341,7 +335,7 @@ export async function getAnalyticsSummaryForUser(
               priority ? eq(projects.priority, priority) : undefined,
             ),
           )
-      : db
+      : tenantDb
           .select({ total: count() })
           .from(tasks)
           .where(
@@ -355,7 +349,7 @@ export async function getAnalyticsSummaryForUser(
 
     // ─── Tasks by status ──────────────────────────────────────────────────────
     clientId || priority
-      ? db
+      ? tenantDb
           .select({ status: tasks.status, total: count() })
           .from(tasks)
           .innerJoin(projects, eq(tasks.projectId, projects.id))
@@ -367,7 +361,7 @@ export async function getAnalyticsSummaryForUser(
             ),
           )
           .groupBy(tasks.status)
-      : db
+      : tenantDb
           .select({ status: tasks.status, total: count() })
           .from(tasks)
           .where(taskBase)
@@ -375,25 +369,27 @@ export async function getAnalyticsSummaryForUser(
 
     // ─── Total hours logged ────────────────────────────────────────────────────
     clientId || priority
-      ? db
+      ? tenantDb
           .select({ total: sum(timeEntries.minutes) })
           .from(timeEntries)
           .innerJoin(projects, eq(timeEntries.projectId, projects.id))
           .where(
             and(
               eq(timeEntries.organizationId, orgId),
+              validTimeEntryScope(orgId),
               clientId ? eq(projects.clientId, clientId) : undefined,
               priority ? eq(projects.priority, priority) : undefined,
               dateFrom ? gte(timeEntries.loggedAt, dateFrom) : undefined,
               dateTo ? lte(timeEntries.loggedAt, dateTo) : undefined,
             ),
           )
-      : db
+      : tenantDb
           .select({ total: sum(timeEntries.minutes) })
           .from(timeEntries)
           .where(
             and(
               eq(timeEntries.organizationId, orgId),
+              validTimeEntryScope(orgId),
               dateFrom ? gte(timeEntries.loggedAt, dateFrom) : undefined,
               dateTo ? lte(timeEntries.loggedAt, dateTo) : undefined,
             ),
@@ -401,7 +397,7 @@ export async function getAnalyticsSummaryForUser(
 
     // ─── Monthly hours logged ─────────────────────────────────────────────────
     clientId || priority
-      ? db
+      ? tenantDb
           .select({
             month: sql<string>`to_char(date_trunc('month', ${timeEntries.loggedAt}), 'Mon YY')`,
             monthDate: sql<string>`date_trunc('month', ${timeEntries.loggedAt})`,
@@ -412,6 +408,7 @@ export async function getAnalyticsSummaryForUser(
           .where(
             and(
               eq(timeEntries.organizationId, orgId),
+              validTimeEntryScope(orgId),
               clientId ? eq(projects.clientId, clientId) : undefined,
               priority ? eq(projects.priority, priority) : undefined,
               dateFrom ? gte(timeEntries.loggedAt, dateFrom) : undefined,
@@ -420,7 +417,7 @@ export async function getAnalyticsSummaryForUser(
           )
           .groupBy(sql`date_trunc('month', ${timeEntries.loggedAt})`)
           .orderBy(sql`date_trunc('month', ${timeEntries.loggedAt}) asc`)
-      : db
+      : tenantDb
           .select({
             month: sql<string>`to_char(date_trunc('month', ${timeEntries.loggedAt}), 'Mon YY')`,
             monthDate: sql<string>`date_trunc('month', ${timeEntries.loggedAt})`,
@@ -430,6 +427,7 @@ export async function getAnalyticsSummaryForUser(
           .where(
             and(
               eq(timeEntries.organizationId, orgId),
+              validTimeEntryScope(orgId),
               dateFrom ? gte(timeEntries.loggedAt, dateFrom) : undefined,
               dateTo ? lte(timeEntries.loggedAt, dateTo) : undefined,
             ),
@@ -438,7 +436,7 @@ export async function getAnalyticsSummaryForUser(
           .orderBy(sql`date_trunc('month', ${timeEntries.loggedAt}) asc`),
 
     // ─── Pending revenue (sent / draft invoices) ──────────────────────────────
-    db
+    tenantDb
       .select({ total: sum(invoices.amountDueCents) })
       .from(invoices)
       .where(
@@ -450,7 +448,7 @@ export async function getAnalyticsSummaryForUser(
       ),
 
     // ─── Invoices by status ───────────────────────────────────────────────────
-    db
+    tenantDb
       .select({ status: invoices.status, total: count() })
       .from(invoices)
       .where(

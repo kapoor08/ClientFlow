@@ -14,7 +14,8 @@ function ipToInt(ip: string): number | null {
   if (parts.length !== 4) return null;
   let result = 0;
   for (const part of parts) {
-    const n = parseInt(part, 10);
+    if (!/^(0|[1-9]\d{0,2})$/.test(part)) return null;
+    const n = Number(part);
     if (isNaN(n) || n < 0 || n > 255) return null;
     result = (result << 8) | n;
   }
@@ -32,7 +33,7 @@ export function isIpAllowed(clientIp: string | null, allowlist: string[] | null)
 
   // Strip IPv6-mapped IPv4 prefix (::ffff:1.2.3.4)
   const normalizedIp = clientIp
-    .replace(/^::ffff:/, "")
+    .replace(/^::ffff:/i, "")
     .split(",")[0]
     .trim();
   const clientInt = ipToInt(normalizedIp);
@@ -47,7 +48,9 @@ export function isIpAllowed(clientIp: string | null, allowlist: string[] | null)
     } else {
       // CIDR match
       const network = entry.slice(0, slashIdx).trim();
-      const prefix = parseInt(entry.slice(slashIdx + 1), 10);
+      const prefixText = entry.slice(slashIdx + 1).trim();
+      if (!/^\d{1,2}$/.test(prefixText)) continue;
+      const prefix = Number(prefixText);
       if (isNaN(prefix) || prefix < 0 || prefix > 32) continue;
       const networkInt = ipToInt(network);
       if (networkInt === null) continue;
@@ -143,10 +146,13 @@ export async function assertIpAllowedForUser(userId: string): Promise<void> {
   }
 }
 
-export async function assertIpAllowedForOrg(organizationId: string): Promise<void> {
+export async function assertIpAllowedForOrg(
+  organizationId: string,
+  requestHeaders?: Headers,
+): Promise<void> {
   const allowlist = await loadOrgIpAllowlist(organizationId);
   if (!allowlist) return;
-  const reqHeaders = await headers();
+  const reqHeaders = requestHeaders ?? (await headers());
   const ip = getClientIp(reqHeaders);
   if (!isIpAllowed(ip, allowlist)) {
     throw new IpAllowlistError();

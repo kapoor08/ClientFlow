@@ -1,27 +1,17 @@
+import { withWorkspaceRequest } from "@/server/auth/workspace-scope";
+import { parsePagePagination } from "@/schemas/pagination";
+import { readJsonBody } from "@/server/api/request";
 import { NextRequest, NextResponse } from "next/server";
-import {
-  listFilesForProject,
-  listAllFilesForUser,
-  saveFileForUser,
-} from "@/server/files";
+import { listFilesForProject, listAllFilesForUser, saveFileForUser } from "@/server/files";
 import { requireAuth, apiErrorResponse, ApiError } from "@/server/api/helpers";
-import { DEFAULT_PAGE_SIZE } from "@/utils/pagination";
-import { z } from "zod";
+import { finalizeProjectFileSchema } from "@/schemas/files";
 
-const saveFileSchema = z.object({
-  projectId: z.string().min(1),
-  storageKey: z.string().min(1),
-  storageUrl: z.string().url(),
-  fileName: z.string().min(1),
-  mimeType: z.string().nullable(),
-  sizeBytes: z.number().int().positive().nullable(),
-});
-
-export async function GET(request: NextRequest) {
+export const GET = withWorkspaceRequest(async function GET(request: NextRequest) {
   try {
-    const { userId } = await requireAuth();
+    const { userId } = await requireAuth({ feature: "files" });
     const { searchParams } = request.nextUrl;
     const projectId = searchParams.get("projectId");
+    const { page, pageSize } = parsePagePagination(searchParams);
 
     if (projectId) {
       const { access, files } = await listFilesForProject(userId, projectId);
@@ -31,11 +21,6 @@ export async function GET(request: NextRequest) {
 
     // Org-wide listing
     const query = searchParams.get("q") ?? "";
-    const page = Math.max(1, Number(searchParams.get("page")) || 1);
-    const pageSize = Math.max(
-      1,
-      Number(searchParams.get("pageSize")) || DEFAULT_PAGE_SIZE,
-    );
 
     const result = await listAllFilesForUser(userId, { query, page, pageSize });
     if (!result.access) throw new ApiError("No active organization found.", 403);
@@ -47,14 +32,14 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = withWorkspaceRequest(async function POST(request: NextRequest) {
   try {
-    const { userId } = await requireAuth();
+    const { userId } = await requireAuth({ feature: "files" });
 
-    const body = await request.json();
-    const parsed = saveFileSchema.safeParse(body);
+    const body = await readJsonBody(request);
+    const parsed = finalizeProjectFileSchema.safeParse(body);
     if (!parsed.success) {
       const firstError = parsed.error.issues[0]?.message ?? "Invalid request.";
       throw new ApiError(firstError, 422);
@@ -66,4 +51,4 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

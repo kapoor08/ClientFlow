@@ -1,3 +1,4 @@
+import { reportDiagnostic } from "@/server/observability/diagnostics";
 const EMAILJS_API_URL = "https://api.emailjs.com/api/v1.0/email/send";
 
 type EmailJsTemplateParams = Record<string, string>;
@@ -18,18 +19,13 @@ function getEmailJsConfig() {
     contactTemplateId,
     transactionalTemplateId,
     contactConfigured: Boolean(publicKey && serviceId && contactTemplateId),
-    transactionalConfigured: Boolean(
-      publicKey && serviceId && transactionalTemplateId,
-    ),
+    transactionalConfigured: Boolean(publicKey && serviceId && transactionalTemplateId),
   };
 }
 
 // ─── Core API call ────────────────────────────────────────────────────────────
 
-async function callEmailJsApi(
-  templateId: string,
-  templateParams: EmailJsTemplateParams,
-) {
+async function callEmailJsApi(templateId: string, templateParams: EmailJsTemplateParams) {
   const config = getEmailJsConfig();
 
   const response = await fetch(EMAILJS_API_URL, {
@@ -47,9 +43,7 @@ async function callEmailJsApi(
 
   if (!response.ok) {
     const errorBody = await response.text();
-    throw new Error(
-      `EmailJS send failed (${response.status}): ${errorBody || "Unknown error"}`,
-    );
+    throw new Error(`EmailJS send failed (${response.status}): ${errorBody || "Unknown error"}`);
   }
 }
 
@@ -66,13 +60,13 @@ type TransactionalEmailInput = {
   html: string;
 };
 
-export async function sendTransactionalEmailViaEmailJs(
-  input: TransactionalEmailInput,
-) {
+export async function sendTransactionalEmailViaEmailJs(input: TransactionalEmailInput) {
   const config = getEmailJsConfig();
 
   if (!config.transactionalConfigured) {
-    console.warn(
+    reportDiagnostic(
+      "warn",
+      "application.server.third.party.emailjs",
       "[EmailJS] EMAILJS_TRANSACTIONAL_TEMPLATE_ID is not set. Skipping transactional email delivery.",
     );
     return { delivered: false, reason: "missing-config" as const };

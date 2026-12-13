@@ -1,7 +1,10 @@
+import { dbForTenant } from "@/server/db/tenant-db";
+import { boundedPaginationOptions } from "@/schemas/pagination";
+import { DomainError } from "@/server/domain-errors";
 import "server-only";
 
-import { writeAuditLog } from "@/server/security/audit";
-import { and, asc, count, desc, eq, gte, ilike, lte } from "drizzle-orm";
+import { commitTenantMutation } from "@/server/outbox/commit";
+import { and, asc, count, desc, eq, gte, ilike, lte, isNull, sql } from "drizzle-orm";
 import { clients, projectFiles, projects } from "@/db/schema";
 import {
   DEFAULT_PAGE_SIZE,
@@ -9,19 +12,27 @@ import {
   paginationOffset,
   type PaginationMeta,
 } from "@/utils/pagination";
-import { db } from "@/server/db/client";
-import { cloudinary } from "@/server/third-party/cloudinary";
-import { getOrganizationSettingsContextForUser } from "@/server/organization-settings";
-import { dispatchNotification, getOrgMemberUserIds } from "@/server/notifications/data";
-import {
-  enforceFilesPerProjectCap,
-  enforceFileUploadLimit,
-} from "@/server/subscription/plan-enforcement";
 
-export type FilesModuleAccess = {
-  organizationId: string;
-  canWrite: boolean;
-};
+import {
+  reserveProjectUpload,
+  verifiedProjectUpload,
+  verifiedFileDeletionTarget,
+  type SignedProjectUpload,
+} from "@/server/files/uploads";
+import { getOrganizationSettingsContextForUser } from "@/server/organization-settings";
+import { finalizeProjectFileSchema, type FinalizeProjectFileInput } from "@/schemas/files";
+import { LOGO_UPLOAD_MAX_BYTES } from "@/config/upload-policy";
+import { ApiError } from "@/server/api/helpers";
+import { UploadIntentError } from "@/server/files/errors";
+import {
+  getAuthorizedFilesAccess,
+  getFilesReadScope,
+  fileProjectScope,
+  activeFileProject,
+  type FilesModuleAccess,
+} from "@/server/files/access";
+
+export type { FilesModuleAccess };
 
 export type ProjectFile = {
   id: string;
@@ -37,7 +48,7 @@ export type ProjectFile = {
 export type OrgFileListItem = {
   id: string;
   projectId: string;
-  projectName: string;
+  projectName: string | null;
   clientId: string | null;
   clientName: string | null;
   storageUrl: string;
@@ -47,24 +58,17 @@ export type OrgFileListItem = {
   createdAt: Date;
 };
 
-export type SaveFileInput = {
-  projectId: string;
-  storageKey: string;
-  storageUrl: string;
-  fileName: string;
-  mimeType: string | null;
-  sizeBytes: number | null;
+export type SaveFileInput = FinalizeProjectFileInput & {
+  /** Compatibility only; these fields are discarded before verification. */
+  storageUrl?: unknown;
+  mimeType?: unknown;
+  sizeBytes?: unknown;
 };
 
 export async function getFilesModuleAccessForUser(
   userId: string,
 ): Promise<FilesModuleAccess | null> {
-  const context = await getOrganizationSettingsContextForUser(userId);
-  if (!context) return null;
-  return {
-    organizationId: context.organizationId,
-    canWrite: context.roleKey !== "client",
-  };
+  return getAuthorizedFilesAccess(userId);
 }
 
 export async function listFilesForProject(
@@ -74,21 +78,10 @@ export async function listFilesForProject(
   const access = await getFilesModuleAccessForUser(userId);
   if (!access) return { access: null, files: [] };
 
-  // Verify the project belongs to this org
-  const [project] = await db
-    .select({ id: projects.id })
-    .from(projects)
-    .where(
-      and(
-        eq(projects.id, projectId),
-        eq(projects.organizationId, access.organizationId),
-      ),
-    )
-    .limit(1);
+  const scope = await getFilesReadScope(userId, access);
 
-  if (!project) return { access, files: [] };
-
-  const rows = await db
+  const tenantDb = dbForTenant(access.organizationId);
+  const rows = await tenantDb
     .select({
       id: projectFiles.id,
       projectId: projectFiles.projectId,
@@ -100,8 +93,14 @@ export async function listFilesForProject(
       createdAt: projectFiles.createdAt,
     })
     .from(projectFiles)
-    .where(eq(projectFiles.projectId, projectId))
-    .orderBy(asc(projectFiles.createdAt));
+    .where(
+      and(
+        eq(projectFiles.organizationId, access.organizationId),
+        eq(projectFiles.projectId, projectId),
+        scope,
+      ),
+    )
+    .orderBy(asc(projectFiles.createdAt), asc(projectFiles.id));
 
   return { access, files: rows };
 }
@@ -117,9 +116,7 @@ type FileSortKey = keyof typeof SORTABLE_FILE_COLUMNS;
 function resolveFileSort(sort: string | undefined, order: "asc" | "desc") {
   const col =
     SORTABLE_FILE_COLUMNS[
-      (sort as FileSortKey) in SORTABLE_FILE_COLUMNS
-        ? (sort as FileSortKey)
-        : "createdAt"
+      (sort as FileSortKey) in SORTABLE_FILE_COLUMNS ? (sort as FileSortKey) : "createdAt"
     ];
   return order === "asc" ? asc(col) : desc(col);
 }
@@ -145,6 +142,7 @@ export async function listAllFilesForUser(
   const emptyPagination = buildPaginationMeta(0, 1, DEFAULT_PAGE_SIZE);
   if (!access) return { access: null, files: [], pagination: emptyPagination };
 
+  options = boundedPaginationOptions(options, DEFAULT_PAGE_SIZE);
   const {
     query = "",
     page = 1,
@@ -156,27 +154,30 @@ export async function listAllFilesForUser(
     projectId,
   } = options;
   const trimmedQuery = query.trim();
+  const scope = await getFilesReadScope(userId, access);
 
   const whereClause = and(
     eq(projectFiles.organizationId, access.organizationId),
+    scope,
     trimmedQuery ? ilike(projectFiles.fileName, `%${trimmedQuery}%`) : undefined,
     dateFrom ? gte(projectFiles.createdAt, dateFrom) : undefined,
     dateTo ? lte(projectFiles.createdAt, dateTo) : undefined,
     projectId ? eq(projectFiles.projectId, projectId) : undefined,
   );
 
-  const [{ total }] = await db
+  const tenantDb = dbForTenant(access.organizationId);
+  const [{ total }] = await tenantDb
     .select({ total: count() })
     .from(projectFiles)
     .where(whereClause);
 
-  const rows = await db
+  const rows = await tenantDb
     .select({
       id: projectFiles.id,
       projectId: projectFiles.projectId,
-      projectName: projects.name,
-      clientId: projects.clientId,
-      clientName: clients.name,
+      projectName: access.canReadProjects ? projects.name : sql<null>`NULL`,
+      clientId: access.canReadClients ? clients.id : sql<null>`NULL`,
+      clientName: access.canReadClients ? clients.name : sql<null>`NULL`,
       storageUrl: projectFiles.storageUrl,
       fileName: projectFiles.fileName,
       mimeType: projectFiles.mimeType,
@@ -184,10 +185,24 @@ export async function listAllFilesForUser(
       createdAt: projectFiles.createdAt,
     })
     .from(projectFiles)
-    .innerJoin(projects, eq(projectFiles.projectId, projects.id))
-    .leftJoin(clients, eq(projects.clientId, clients.id))
+    .innerJoin(
+      projects,
+      and(
+        eq(projectFiles.projectId, projects.id),
+        eq(projectFiles.organizationId, projects.organizationId),
+        isNull(projects.deletedAt),
+      ),
+    )
+    .leftJoin(
+      clients,
+      and(
+        eq(projects.clientId, clients.id),
+        eq(projects.organizationId, clients.organizationId),
+        isNull(clients.deletedAt),
+      ),
+    )
     .where(whereClause)
-    .orderBy(resolveFileSort(sort, order))
+    .orderBy(resolveFileSort(sort, order), asc(projectFiles.id))
     .limit(pageSize)
     .offset(paginationOffset(page, pageSize));
 
@@ -202,135 +217,159 @@ export async function saveFileForUser(
   userId: string,
   input: SaveFileInput,
 ): Promise<{ fileId: string }> {
-  const access = await getFilesModuleAccessForUser(userId);
-  if (!access) throw new Error("No active organization found.");
-  if (!access.canWrite) throw new Error("You do not have permission to upload files.");
+  const access = await getAuthorizedFilesAccess(userId, "create");
+  if (!access) throw DomainError.forbidden("No active organization found.");
+  if (!access.canWrite) throw DomainError.forbidden("You do not have permission to upload files.");
 
-  // Verify project belongs to org and get project name for notification
-  const [project] = await db
-    .select({ id: projects.id, name: projects.name })
+  input = finalizeProjectFileSchema.parse(input);
+
+  // Provider verification and access checks precede the authoritative commit.
+  const tenantDb = dbForTenant(access.organizationId);
+  const [project] = await tenantDb
+    .select({ id: projects.id })
     .from(projects)
-    .where(
-      and(
-        eq(projects.id, input.projectId),
-        eq(projects.organizationId, access.organizationId),
-      ),
-    )
+    .where(activeFileProject(access.organizationId, input.projectId))
     .limit(1);
 
-  if (!project) throw new Error("Project not found.");
+  if (!project) throw DomainError.notFound("Project not found.");
 
-  await enforceFilesPerProjectCap(access.organizationId, input.projectId);
-  await enforceFileUploadLimit(access.organizationId);
+  const upload = await verifiedProjectUpload(
+    access.organizationId,
+    userId,
+    input.projectId,
+    input.uploadIntentId,
+    input.storageKey,
+  );
+  if (upload.existingFileId) return { fileId: upload.existingFileId };
+  if (!upload.asset) throw new Error("Uploaded asset is unavailable.");
 
   const fileId = crypto.randomUUID();
 
-  await db.insert(projectFiles).values({
-    id: fileId,
-    organizationId: access.organizationId,
-    projectId: input.projectId,
-    uploadedByUserId: userId,
-    storageProvider: "cloudinary",
-    storageKey: input.storageKey,
-    storageUrl: input.storageUrl,
-    fileName: input.fileName,
-    mimeType: input.mimeType,
-    sizeBytes: input.sizeBytes,
-  });
+  try {
+    await commitTenantMutation(
+      access.organizationId,
+      userId,
+      tenantDb.insert(projectFiles).values({
+        id: fileId,
+        organizationId: access.organizationId,
+        projectId: input.projectId,
+        uploadedByUserId: userId,
+        storageProvider: "cloudinary",
+        storageKey: input.storageKey,
+        uploadIntentId: input.uploadIntentId,
+        storageUrl: upload.asset.storageUrl,
+        resourceType: upload.asset.resourceType,
+        fileName: input.fileName,
+        mimeType: upload.asset.mimeType,
+        sizeBytes: upload.asset.sizeBytes,
+      }),
+    );
+  } catch (error) {
+    // Concurrent finalization may have committed the same intent already.
+    const [existing] = await tenantDb
+      .select({ id: projectFiles.id })
+      .from(projectFiles)
+      .where(
+        and(
+          eq(projectFiles.uploadIntentId, input.uploadIntentId),
+          eq(projectFiles.organizationId, access.organizationId),
+          eq(projectFiles.uploadedByUserId, userId),
+        ),
+      )
+      .limit(1);
+    if (existing) return { fileId: existing.id };
+    throw error;
+  }
 
-  writeAuditLog({
-    organizationId: access.organizationId,
-    actorUserId: userId,
-    action: "file.uploaded",
-    entityType: "file",
-    entityId: fileId,
-    metadata: { name: input.fileName },
-  }).catch(console.error);
-
-  // Notify all org members about the upload (awaited so notification is in DB before response)
-  const memberIdsForFile = await getOrgMemberUserIds(access.organizationId);
-  await dispatchNotification({
-    organizationId: access.organizationId,
-    recipientUserIds: memberIdsForFile,
-    eventKey: "shared_file_uploaded",
-    title: `New file uploaded to "${project.name}"`,
-    body: input.fileName,
-    url: `/projects/${input.projectId}`,
-  });
-
+  // PostgreSQL captured audit and delivery intents with the file/quota/intent
+  // transaction. Provider work must never run after this commit in the request.
   return { fileId };
 }
 
-export async function deleteFileForUser(
-  userId: string,
-  fileId: string,
-): Promise<void> {
-  const access = await getFilesModuleAccessForUser(userId);
-  if (!access) throw new Error("No active organization found.");
-  if (!access.canWrite) throw new Error("You do not have permission to delete files.");
+export async function deleteFileForUser(userId: string, fileId: string): Promise<void> {
+  const access = await getAuthorizedFilesAccess(userId, "delete");
+  if (!access) throw DomainError.forbidden("No active organization found.");
+  if (!access.canDelete) throw DomainError.forbidden("You do not have permission to delete files.");
 
-  const [file] = await db
-    .select({ id: projectFiles.id, storageKey: projectFiles.storageKey, mimeType: projectFiles.mimeType, fileName: projectFiles.fileName })
+  const tenantDb = dbForTenant(access.organizationId);
+  const [file] = await tenantDb
+    .select({
+      id: projectFiles.id,
+      storageKey: projectFiles.storageKey,
+      mimeType: projectFiles.mimeType,
+      fileName: projectFiles.fileName,
+      projectId: projectFiles.projectId,
+      organizationId: projectFiles.organizationId,
+      uploadedByUserId: projectFiles.uploadedByUserId,
+      uploadIntentId: projectFiles.uploadIntentId,
+      storageProvider: projectFiles.storageProvider,
+      resourceType: projectFiles.resourceType,
+    })
     .from(projectFiles)
     .where(
       and(
         eq(projectFiles.id, fileId),
         eq(projectFiles.organizationId, access.organizationId),
+        fileProjectScope(access.organizationId),
       ),
     )
     .limit(1);
 
-  if (!file) throw new Error("File not found.");
+  if (!file) throw DomainError.notFound("File not found.");
 
-  // Determine Cloudinary resource type from mime type
-  const resourceType = file.mimeType?.startsWith("image/")
-    ? "image"
-    : file.mimeType?.startsWith("video/")
-      ? "video"
-      : "raw";
-
-  await cloudinary.uploader.destroy(file.storageKey, { resource_type: resourceType });
-  await db.delete(projectFiles).where(eq(projectFiles.id, fileId));
-
-  writeAuditLog({
-    organizationId: access.organizationId,
-    actorUserId: userId,
-    action: "file.deleted",
-    entityType: "file",
-    entityId: fileId,
-    metadata: { name: file.fileName },
-  }).catch(console.error);
+  await verifiedFileDeletionTarget(file);
+  // The deletion trigger retires the receipt and captures audit in this same
+  // transaction. Provider deletion runs only from the durable cleanup worker.
+  const removed = await commitTenantMutation(
+    access.organizationId,
+    userId,
+    tenantDb
+      .delete(projectFiles)
+      .where(
+        and(
+          eq(projectFiles.id, fileId),
+          eq(projectFiles.organizationId, access.organizationId),
+          fileProjectScope(access.organizationId),
+          eq(projectFiles.storageKey, file.storageKey),
+          eq(projectFiles.projectId, file.projectId),
+          eq(projectFiles.uploadedByUserId, file.uploadedByUserId!),
+          eq(projectFiles.storageProvider, file.storageProvider),
+          eq(projectFiles.uploadIntentId, file.uploadIntentId!),
+          eq(projectFiles.resourceType, file.resourceType!),
+        ),
+      )
+      .returning({ id: projectFiles.id }),
+  );
+  if (!removed.length) throw new ApiError("File changed. Refresh and try again.", 409);
 }
 
 export async function getSignedUploadParams(
   userId: string,
   projectId: string,
-): Promise<{
-  signature: string;
-  timestamp: number;
-  cloudName: string;
-  apiKey: string;
-  folder: string;
-}> {
-  const access = await getFilesModuleAccessForUser(userId);
-  if (!access) throw new Error("No active organization found.");
-  if (!access.canWrite) throw new Error("You do not have permission to upload files.");
+  fileName = "upload.bin",
+  mimeType: string | null = null,
+  sizeBytes?: number,
+): Promise<SignedProjectUpload> {
+  const access = await getAuthorizedFilesAccess(userId, "create");
+  if (!access) throw DomainError.forbidden("No active organization found.");
+  if (!access.canWrite) throw DomainError.forbidden("You do not have permission to upload files.");
 
-  const timestamp = Math.round(Date.now() / 1000);
-  const folder = `clientflow/${access.organizationId}/projects/${projectId}`;
-
-  const signature = cloudinary.utils.api_sign_request(
-    { timestamp, folder },
-    process.env.CLOUDINARY_API_SECRET!,
+  const tenantDb = dbForTenant(access.organizationId);
+  const [project] = await tenantDb
+    .select({ id: projects.id })
+    .from(projects)
+    .where(activeFileProject(access.organizationId, projectId))
+    .limit(1);
+  // Preserve the reservation endpoint's existing unavailable-intent contract.
+  if (!project) throw new UploadIntentError();
+  return reserveProjectUpload(
+    access.organizationId,
+    projectId,
+    userId,
+    fileName,
+    mimeType,
+    sizeBytes,
   );
-
-  return {
-    signature,
-    timestamp,
-    cloudName: process.env.CLOUDINARY_CLOUD_NAME!,
-    apiKey: process.env.CLOUDINARY_API_KEY!,
-    folder,
-  };
 }
 
 /**
@@ -340,30 +379,10 @@ export async function getSignedUploadParams(
 export async function getSignedUploadParamsForFolder(
   userId: string,
   folderName: string,
-): Promise<{
-  signature: string;
-  timestamp: number;
-  cloudName: string;
-  apiKey: string;
-  folder: string;
-}> {
-  const access = await getFilesModuleAccessForUser(userId);
-  if (!access) throw new Error("No active organization found.");
-  if (!access.canWrite) throw new Error("You do not have permission to upload files.");
-
-  const timestamp = Math.round(Date.now() / 1000);
-  const folder = `clientflow/${access.organizationId}/${folderName}`;
-
-  const signature = cloudinary.utils.api_sign_request(
-    { timestamp, folder },
-    process.env.CLOUDINARY_API_SECRET!,
-  );
-
-  return {
-    signature,
-    timestamp,
-    cloudName: process.env.CLOUDINARY_CLOUD_NAME!,
-    apiKey: process.env.CLOUDINARY_API_KEY!,
-    folder,
-  };
+): Promise<{ uploadUrl: string; maxBytes: number }> {
+  const context = await getOrganizationSettingsContextForUser(userId);
+  if (!context?.canManageSettings)
+    throw new ApiError("Only administrators can upload branding.", 403);
+  if (folderName !== "org-logos") throw new ApiError("Unsupported upload scope.", 422);
+  return { uploadUrl: "/api/files/branding-content", maxBytes: LOGO_UPLOAD_MAX_BYTES };
 }

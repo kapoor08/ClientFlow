@@ -1,28 +1,15 @@
 "use client";
 
+import { workspaceFetch } from "@/core/infrastructure/workspace-fetch";
+
 import { useState } from "react";
 import { Shield, Loader2, Check, ExternalLink, Info } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-
-type SsoConfig = {
-  enabled: boolean;
-  providerType: string;
-  discoveryUrl: string;
-  clientId: string;
-  clientSecret: string;
-  entityId: string;
-};
+import { parseStoredSsoConfig, OIDC_ONLY_MESSAGE, type SsoConfig } from "@/schemas/sso";
 
 const DEFAULT_CONFIG: SsoConfig = {
   enabled: false,
@@ -30,32 +17,43 @@ const DEFAULT_CONFIG: SsoConfig = {
   discoveryUrl: "",
   clientId: "",
   clientSecret: "",
-  entityId: "",
 };
 
 export default function SsoPage() {
   const qc = useQueryClient();
   const [config, setConfig] = useState<SsoConfig>(DEFAULT_CONFIG);
   const [initialized, setInitialized] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const { data: ssoData } = useQuery<{ ssoConfig: SsoConfig | null }>({
+  const {
+    data: ssoData,
+    isPending: loadingSettings,
+    isError: settingsFailed,
+  } = useQuery<{ ssoConfig: Record<string, unknown> | null; callbackUrl: string }>({
     queryKey: ["sso-config"],
-    queryFn: () => fetch("/api/settings/sso").then((r) => r.json()),
+    queryFn: async ({ signal }) => {
+      const response = await workspaceFetch("/api/settings/sso", { signal });
+      if (!response.ok) throw new Error("Could not load SSO settings.");
+      return response.json();
+    },
   });
 
   // Hydrate local state once when remote config loads
   if (ssoData?.ssoConfig && !initialized) {
-    setConfig({ ...DEFAULT_CONFIG, ...ssoData.ssoConfig });
+    const stored = parseStoredSsoConfig(ssoData.ssoConfig);
+    if (stored.success) setConfig(stored.data);
+    else
+      setError(
+        `${OIDC_ONLY_MESSAGE} The saved configuration could not be loaded. Replace it with a valid OIDC configuration before enabling SSO.`,
+      );
     setInitialized(true);
   }
 
   // We'll use the mutation for save
   const saveMutation = useMutation({
     mutationFn: async () => {
-      const res = await fetch("/api/settings/sso", {
+      const res = await workspaceFetch("/api/settings/sso", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ssoConfig: config }),
@@ -67,6 +65,7 @@ export default function SsoPage() {
       return res.json();
     },
     onSuccess: () => {
+      setError(null);
       qc.invalidateQueries({ queryKey: ["sso-config"] });
       setSaved(true);
       setTimeout(() => setSaved(false), 2500);
@@ -79,63 +78,66 @@ export default function SsoPage() {
     },
   });
 
-  function update(key: keyof SsoConfig, value: string | boolean) {
+  function update<K extends keyof SsoConfig>(key: K, value: SsoConfig[K]) {
     setConfig((prev) => ({ ...prev, [key]: value }));
   }
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="font-display text-2xl font-semibold text-foreground">
-          Single Sign-On
-        </h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Configure OIDC or SAML-based SSO for your organization.
+        <h1 className="font-display text-foreground text-2xl font-semibold">Single Sign-On</h1>
+        <p className="text-muted-foreground mt-1 text-sm">
+          Configure OpenID Connect (OIDC) single sign-on for your organization.
         </p>
       </div>
 
       {/* Enterprise notice */}
-      <div className="rounded-card border border-info/30 bg-info/5 p-4">
+      <div className="rounded-card border-info/30 bg-info/5 border p-4">
         <div className="flex items-start gap-3">
-          <Info size={15} className="mt-0.5 shrink-0 text-info" />
+          <Info size={15} className="text-info mt-0.5 shrink-0" />
           <div>
-            <p className="text-sm font-medium text-foreground">
-              Enterprise Feature
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              SSO enforcement requires server-side middleware configuration.
-              Save your settings here and contact support to activate
-              enforcement on your domain.
+            <p className="text-foreground text-sm font-medium">Enterprise Feature</p>
+            <p className="text-muted-foreground mt-1 text-xs">
+              Enabling SSO requires provider verification for workspace data access, including
+              existing sessions. Members can use /auth/sso/enroll to link and verify their identity.
+              Changes to the provider URL or client ID require verification again.
             </p>
           </div>
         </div>
       </div>
 
+      {settingsFailed && (
+        <p role="alert">Could not load SSO settings. Reload this page before saving.</p>
+      )}
       {error && (
-        <div className="rounded-card border border-danger/20 bg-danger/5 px-4 py-3 text-sm text-danger">
+        <div
+          role="alert"
+          className="rounded-card border-danger/20 bg-danger/5 text-danger border px-4 py-3 text-sm"
+        >
           {error}
         </div>
       )}
 
       {/* Config form */}
-      <div className="rounded-card border border-border bg-card p-6 shadow-cf-1 space-y-5">
-        <div className="flex items-center gap-2 mb-2">
+      <div className="rounded-card border-border bg-card shadow-cf-1 space-y-5 border p-6">
+        <div className="mb-2 flex items-center gap-2">
           <Shield size={16} className="text-muted-foreground" />
-          <h2 className="text-sm font-semibold text-foreground">
-            SSO Configuration
-          </h2>
+          <h2 className="text-foreground text-sm font-semibold">SSO Configuration</h2>
         </div>
 
         {/* Enable toggle */}
-        <div className="flex items-center justify-between rounded-lg border border-border p-3">
+        <div className="border-border flex items-center justify-between rounded-lg border p-3">
           <div>
-            <p className="text-sm font-medium text-foreground">Enable SSO</p>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-foreground text-sm font-medium">Enable SSO</p>
+            <p className="text-muted-foreground text-xs">
               Require organization members to sign in via SSO.
             </p>
           </div>
           <button
             type="button"
+            role="switch"
+            aria-label="Require SSO for this workspace"
+            aria-checked={config.enabled}
             onClick={() => update("enabled", !config.enabled)}
             className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${config.enabled ? "bg-primary" : "bg-secondary"}`}
           >
@@ -145,104 +147,62 @@ export default function SsoPage() {
           </button>
         </div>
 
-        {/* Provider type */}
+        {/* Supported protocol */}
         <div className="space-y-2">
-          <Label>Provider Type</Label>
-          <Select
-            value={config.providerType}
-            onValueChange={(v) => update("providerType", v)}
-          >
-            <SelectTrigger className="cursor-pointer">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="oidc">OpenID Connect (OIDC)</SelectItem>
-              <SelectItem value="saml">SAML 2.0</SelectItem>
-              <SelectItem value="google">Google Workspace</SelectItem>
-              <SelectItem value="azure">Azure Active Directory</SelectItem>
-              <SelectItem value="okta">Okta</SelectItem>
-            </SelectContent>
-          </Select>
+          <Label>Protocol</Label>
+          <p className="text-sm">OpenID Connect (OIDC)</p>
+          <p className="text-muted-foreground text-xs">
+            SAML is not supported. Use your provider&apos;s OIDC discovery URL and client
+            credentials.
+          </p>
         </div>
 
-        {config.providerType === "oidc" ||
-        config.providerType === "google" ||
-        config.providerType === "azure" ||
-        config.providerType === "okta" ? (
-          <>
-            <div className="space-y-2">
-              <Label htmlFor="discovery-url">Discovery / Well-Known URL</Label>
-              <Input
-                id="discovery-url"
-                value={config.discoveryUrl}
-                onChange={(e) => update("discoveryUrl", e.target.value)}
-                placeholder="https://your-provider/.well-known/openid-configuration"
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label htmlFor="client-id">Client ID</Label>
-                <Input
-                  id="client-id"
-                  value={config.clientId}
-                  onChange={(e) => update("clientId", e.target.value)}
-                  placeholder="your-client-id"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="client-secret">Client Secret</Label>
-                <Input
-                  id="client-secret"
-                  type="password"
-                  value={config.clientSecret}
-                  onChange={(e) => update("clientSecret", e.target.value)}
-                  placeholder="your-client-secret"
-                />
-              </div>
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="space-y-2">
-              <Label htmlFor="entity-id">SP Entity ID</Label>
-              <Input
-                id="entity-id"
-                value={config.entityId}
-                readOnly
-                placeholder="Will be generated after save"
-                className="bg-secondary/50"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="idp-url">Identity Provider SSO URL</Label>
-              <Input
-                id="idp-url"
-                value={config.discoveryUrl}
-                onChange={(e) => update("discoveryUrl", e.target.value)}
-                placeholder="https://idp.example.com/sso/saml"
-              />
-            </div>
-          </>
-        )}
+        <div className="space-y-2">
+          <Label htmlFor="discovery-url">Discovery / Well-Known URL</Label>
+          <Input
+            id="discovery-url"
+            value={config.discoveryUrl}
+            onChange={(e) => update("discoveryUrl", e.target.value)}
+            placeholder="https://your-provider/.well-known/openid-configuration"
+          />
+        </div>
+        <div className="grid grid-cols-2 gap-4">
+          <div className="space-y-2">
+            <Label htmlFor="client-id">Client ID</Label>
+            <Input
+              id="client-id"
+              value={config.clientId}
+              onChange={(e) => update("clientId", e.target.value)}
+              placeholder="your-client-id"
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="client-secret">Client Secret</Label>
+            <Input
+              id="client-secret"
+              type="password"
+              value={config.clientSecret}
+              onChange={(e) => update("clientSecret", e.target.value)}
+              placeholder="your-client-secret"
+            />
+          </div>
+        </div>
 
         {/* Callback URL display */}
         <div className="space-y-2">
           <Label>Callback URL (for your Identity Provider)</Label>
-          <div className="flex items-center gap-2 rounded-md border border-border bg-secondary/50 px-3 py-2 font-mono text-xs text-muted-foreground">
+          <div className="border-border bg-secondary/50 text-muted-foreground flex items-center gap-2 rounded-md border px-3 py-2 font-mono text-xs">
             <span className="flex-1 truncate">
-              {typeof window !== "undefined"
-                ? window.location.origin
-                : "https://your-app.com"}
-              /api/auth/callback/sso
+              {ssoData?.callbackUrl ?? "Loading callback URL…"}
             </span>
             <ExternalLink size={12} />
           </div>
         </div>
 
-        <div className="flex items-center gap-3 flex-wrap">
+        <div className="flex flex-wrap items-center gap-3">
           <Button
             onClick={() => saveMutation.mutate()}
-            disabled={saveMutation.isPending}
+            disabled={saveMutation.isPending || loadingSettings || settingsFailed}
             className="cursor-pointer"
           >
             {saveMutation.isPending ? (
@@ -260,8 +220,8 @@ export default function SsoPage() {
 
           {config.enabled && config.clientId && config.discoveryUrl && (
             <a
-              href={`/api/auth/sso/initiate?org=${encodeURIComponent(typeof window !== "undefined" ? window.location.hostname : "")}`}
-              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-2 text-sm text-muted-foreground hover:text-foreground transition-colors"
+              href="/auth/sso"
+              className="border-border bg-card text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 rounded-md border px-3 py-2 text-sm transition-colors"
               target="_blank"
               rel="noopener noreferrer"
             >
@@ -272,11 +232,10 @@ export default function SsoPage() {
         </div>
 
         {config.enabled && (
-          <div className="flex items-center gap-2 rounded-lg border border-success/30 bg-success/5 px-3 py-2">
-            <span className="h-2 w-2 rounded-full bg-success" />
-            <span className="text-xs text-success font-medium">
-              SSO enforcement active - members will be redirected to your IdP on
-              sign-in
+          <div className="border-success/30 bg-success/5 flex items-center gap-2 rounded-lg border px-3 py-2">
+            <span className="bg-success h-2 w-2 rounded-full" />
+            <span className="text-success text-xs font-medium">
+              SSO enforcement active - workspace access requires provider verification
             </span>
           </div>
         )}

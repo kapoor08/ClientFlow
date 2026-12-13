@@ -2,9 +2,9 @@ import { buildMetadata } from "@/lib/seo";
 import { softwareApplicationSchema } from "@/lib/jsonLd";
 import { getPublicPlans } from "@/server/public/plans";
 import PricingPage from ".";
+import { headers } from "next/headers";
 
-// ISR - pricing rarely changes more than once a day; serve from cache and
-// regenerate in the background.
+// Data refresh interval; the root nonce layout renders HTML per request.
 export const revalidate = 86_400;
 
 export const metadata = buildMetadata({
@@ -15,6 +15,7 @@ export const metadata = buildMetadata({
 });
 
 export default async function Page() {
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   const plans = await getPublicPlans();
 
   const pricedPlans = plans
@@ -27,6 +28,7 @@ export default async function Page() {
   return (
     <>
       <script
+        nonce={nonce}
         type="application/ld+json"
         dangerouslySetInnerHTML={{
           __html: softwareApplicationSchema({ lowPriceUsd: lowPrice, highPriceUsd: highPrice }),

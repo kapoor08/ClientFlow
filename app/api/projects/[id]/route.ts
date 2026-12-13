@@ -1,3 +1,5 @@
+import { withWorkspaceRequest } from "@/server/auth/workspace-scope";
+import { readJsonBody } from "@/server/api/request";
 import { NextRequest, NextResponse } from "next/server";
 import {
   getProjectDetailForUser,
@@ -11,9 +13,12 @@ type RouteContext = {
   params: Promise<{ id: string }>;
 };
 
-export async function GET(_request: NextRequest, { params }: RouteContext) {
+export const GET = withWorkspaceRequest(async function GET(
+  _request: NextRequest,
+  { params }: RouteContext,
+) {
   try {
-    const { userId } = await requireAuth();
+    const { userId } = await requireAuth({ feature: "projects" });
     const { id } = await params;
 
     const result = await getProjectDetailForUser(userId, id);
@@ -29,21 +34,23 @@ export async function GET(_request: NextRequest, { params }: RouteContext) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});
 
-export async function PATCH(request: NextRequest, { params }: RouteContext) {
+export const PATCH = withWorkspaceRequest(async function PATCH(
+  request: NextRequest,
+  { params }: RouteContext,
+) {
   try {
-    const { userId } = await requireAuth();
+    const { userId } = await requireAuth({ feature: "projects" });
     const { id } = await params;
 
-    const body = await request.json();
-    if (body.startDate) body.startDate = new Date(body.startDate);
-    if (body.dueDate) body.dueDate = new Date(body.dueDate);
+    const body = await readJsonBody(request);
+    if (typeof body.startDate === "string") body.startDate = new Date(body.startDate);
+    if (typeof body.dueDate === "string") body.dueDate = new Date(body.dueDate);
     const parsed = projectFormSchema.safeParse(body);
 
     if (!parsed.success) {
-      const firstError =
-        parsed.error.issues[0]?.message ?? "Invalid request body.";
+      const firstError = parsed.error.issues[0]?.message ?? "Invalid request body.";
       throw new ApiError(firstError, 422);
     }
 
@@ -53,11 +60,14 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});
 
-export async function DELETE(_request: NextRequest, { params }: RouteContext) {
+export const DELETE = withWorkspaceRequest(async function DELETE(
+  _request: NextRequest,
+  { params }: RouteContext,
+) {
   try {
-    const { userId } = await requireAuth();
+    const { userId } = await requireAuth({ feature: "projects" });
     const { id } = await params;
 
     await deleteProjectForUser(userId, id);
@@ -66,4 +76,4 @@ export async function DELETE(_request: NextRequest, { params }: RouteContext) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

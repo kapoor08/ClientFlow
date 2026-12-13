@@ -1,3 +1,4 @@
+import { businessChecks } from "./business-checks";
 import {
   boolean,
   index,
@@ -72,7 +73,10 @@ export const statusComponents = pgTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (table) => [uniqueIndex("status_components_slug_unique").on(table.slug)],
+  (table) => [
+    ...businessChecks("status_components"),
+    uniqueIndex("status_components_slug_unique").on(table.slug),
+  ],
 );
 
 // ─── Probe results (raw, 90-day retention) ────────────────────────────────────
@@ -128,6 +132,7 @@ export const statusCheckDailyRollups = pgTable(
     updatedAt: updatedAt(),
   },
   (table) => [
+    ...businessChecks("status_check_daily_rollups"),
     uniqueIndex("status_check_daily_rollups_component_date_unique").on(
       table.componentId,
       table.date,
@@ -189,6 +194,7 @@ export const statusIncidents = pgTable(
     updatedAt: updatedAt(),
   },
   (table) => [
+    ...businessChecks("status_incidents"),
     uniqueIndex("status_incidents_slug_unique").on(table.slug),
     index("status_incidents_state_idx").on(table.currentState),
     index("status_incidents_started_idx").on(table.startedAt),
@@ -215,7 +221,10 @@ export const statusIncidentUpdates = pgTable(
     }),
     createdAt: createdAt(),
   },
-  (table) => [index("status_incident_updates_incident_idx").on(table.incidentId, table.createdAt)],
+  (table) => [
+    ...businessChecks("status_incident_updates"),
+    index("status_incident_updates_incident_idx").on(table.incidentId, table.createdAt),
+  ],
 );
 
 // ─── Incident ↔ component join ────────────────────────────────────────────────

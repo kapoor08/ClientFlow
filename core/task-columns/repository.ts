@@ -1,8 +1,11 @@
+import type { HttpOptions } from "@/core/infrastructure/http";
 import { http } from "@/core/infrastructure";
 import type { BoardColumnsResponse, CreateColumnData, UpdateColumnData } from "./entity";
 
-export async function listColumns(): Promise<BoardColumnsResponse> {
-  return http<BoardColumnsResponse>("/api/task-columns");
+export async function listColumns(
+  request: Pick<HttpOptions, "signal"> = {},
+): Promise<BoardColumnsResponse> {
+  return http<BoardColumnsResponse>("/api/task-columns", request);
 }
 
 export async function createColumn(data: CreateColumnData): Promise<{ columnId: string }> {

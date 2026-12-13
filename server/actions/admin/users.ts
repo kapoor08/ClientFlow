@@ -3,17 +3,14 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getServerSession } from "@/server/auth/session";
-import {
-  bulkRevokeUserSessions,
-  bulkDeleteUsers,
-} from "@/server/admin/users";
+import { bulkRevokeUserSessions, bulkDeleteUsers } from "@/server/admin/users";
 
 function unauthorized() {
   return { error: "Unauthorized." };
 }
 
 async function requirePlatformAdmin() {
-  const session = await getServerSession();
+  const session = await getServerSession({ action: "platform-admin" });
   if (!session?.user?.isPlatformAdmin) return null;
   return session;
 }

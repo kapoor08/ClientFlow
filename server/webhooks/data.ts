@@ -1,17 +1,20 @@
+import { dbForTenant } from "@/server/db/tenant-db";
+import { reportDiagnostic } from "@/server/observability/diagnostics";
 import "server-only";
 
-import { createHash, randomBytes } from "crypto";
+import { randomBytes } from "crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { outboundWebhooks } from "@/db/schema";
-import { db } from "@/server/db/client";
-import { getOrganizationSettingsContextForUser } from "@/server/organization-settings";
+import { getWebhookAdminContext } from "./access";
+import { WebhookNotFoundError } from "./errors";
 import { writeAuditLog } from "@/server/security/audit";
+import { resolvePublicHttpsUrl } from "@/server/security/outbound-http";
+import { createWebhookSchema, updateWebhookSchema } from "@/schemas/webhooks";
 
 export type WebhookItem = {
   id: string;
   name: string;
   url: string;
-  secret: string;
   events: string[];
   isActive: boolean;
   lastTriggeredAt: Date | null;
@@ -24,21 +27,21 @@ function generateSecret(): string {
   return `wh_${randomBytes(32).toString("hex")}`;
 }
 
-export async function listWebhooksForUser(userId: string): Promise<WebhookItem[] | null> {
-  const ctx = await getOrganizationSettingsContextForUser(userId);
-  if (!ctx) return null;
+const webhookMetadata = {
+  id: outboundWebhooks.id,
+  name: outboundWebhooks.name,
+  url: outboundWebhooks.url,
+  events: outboundWebhooks.events,
+  isActive: outboundWebhooks.isActive,
+  lastTriggeredAt: outboundWebhooks.lastTriggeredAt,
+  createdAt: outboundWebhooks.createdAt,
+};
 
-  const rows = await db
-    .select({
-      id: outboundWebhooks.id,
-      name: outboundWebhooks.name,
-      url: outboundWebhooks.url,
-      secret: outboundWebhooks.secret,
-      events: outboundWebhooks.events,
-      isActive: outboundWebhooks.isActive,
-      lastTriggeredAt: outboundWebhooks.lastTriggeredAt,
-      createdAt: outboundWebhooks.createdAt,
-    })
+export async function listWebhooksForUser(userId: string): Promise<WebhookItem[]> {
+  const ctx = await getWebhookAdminContext(userId);
+
+  const rows = await dbForTenant(ctx.organizationId)
+    .select(webhookMetadata)
     .from(outboundWebhooks)
     .where(eq(outboundWebhooks.organizationId, ctx.organizationId))
     .orderBy(desc(outboundWebhooks.createdAt));
@@ -46,29 +49,29 @@ export async function listWebhooksForUser(userId: string): Promise<WebhookItem[]
   return rows.map((r) => ({ ...r, events: (r.events as string[]) ?? [] }));
 }
 
-export async function createWebhookForUser(
-  userId: string,
-  data: { name: string; url: string; events: string[] },
-): Promise<WebhookItem> {
-  const ctx = await getOrganizationSettingsContextForUser(userId);
-  if (!ctx) throw new Error("No active organization found.");
-  if (!ctx.canManageSettings) throw new Error("Only admins can create webhooks.");
+export async function createWebhookForUser(userId: string, input: unknown): Promise<WebhookItem> {
+  const ctx = await getWebhookAdminContext(userId);
 
+  const data = createWebhookSchema.parse(input);
   const id = crypto.randomUUID();
+  const target = await resolvePublicHttpsUrl(data.url);
   const secret = generateSecret();
 
-  const [row] = await db
+  const [row] = await dbForTenant(ctx.organizationId)
     .insert(outboundWebhooks)
     .values({
       id,
       organizationId: ctx.organizationId,
-      name: data.name.trim(),
-      url: data.url.trim(),
+      name: data.name,
+      url: target.url.href,
       secret,
       events: data.events,
       createdByUserId: userId,
     })
-    .returning();
+    .returning(webhookMetadata)
+    .catch(() => {
+      throw new Error("Failed to create webhook.");
+    });
 
   writeAuditLog({
     organizationId: ctx.organizationId,
@@ -77,7 +80,9 @@ export async function createWebhookForUser(
     entityType: "webhook",
     entityId: id,
     metadata: { name: row.name, url: row.url, events: data.events },
-  }).catch(console.error);
+  }).catch((error: unknown) =>
+    reportDiagnostic("error", "application.server.webhooks.data", error),
+  );
 
   return { ...row, events: (row.events as string[]) ?? [] };
 }
@@ -85,24 +90,29 @@ export async function createWebhookForUser(
 export async function updateWebhookForUser(
   userId: string,
   webhookId: string,
-  data: Partial<{ name: string; url: string; events: string[]; isActive: boolean }>,
+  input: unknown,
 ): Promise<void> {
-  const ctx = await getOrganizationSettingsContextForUser(userId);
-  if (!ctx) throw new Error("No active organization found.");
-  if (!ctx.canManageSettings) throw new Error("Only admins can update webhooks.");
+  const ctx = await getWebhookAdminContext(userId);
+  const data = updateWebhookSchema.parse(input);
+  const target = data.url !== undefined ? await resolvePublicHttpsUrl(data.url) : undefined;
+  const changes = {
+    ...(data.name !== undefined && { name: data.name }),
+    ...(target !== undefined && { url: target.url.href }),
+    ...(data.events !== undefined && { events: data.events }),
+    ...(data.isActive !== undefined && { isActive: data.isActive }),
+  };
 
-  const [existing] = await db
-    .select({ id: outboundWebhooks.id, name: outboundWebhooks.name })
-    .from(outboundWebhooks)
-    .where(and(eq(outboundWebhooks.id, webhookId), eq(outboundWebhooks.organizationId, ctx.organizationId)))
-    .limit(1);
-
-  if (!existing) throw new Error("Webhook not found.");
-
-  await db
+  const [existing] = await dbForTenant(ctx.organizationId)
     .update(outboundWebhooks)
-    .set({ ...data, updatedAt: new Date() })
-    .where(eq(outboundWebhooks.id, webhookId));
+    .set({ ...changes, updatedAt: new Date() })
+    .where(
+      and(
+        eq(outboundWebhooks.id, webhookId),
+        eq(outboundWebhooks.organizationId, ctx.organizationId),
+      ),
+    )
+    .returning({ name: outboundWebhooks.name });
+  if (!existing) throw new WebhookNotFoundError();
 
   writeAuditLog({
     organizationId: ctx.organizationId,
@@ -110,24 +120,24 @@ export async function updateWebhookForUser(
     action: "webhook.updated",
     entityType: "webhook",
     entityId: webhookId,
-    metadata: { name: existing.name, changes: Object.keys(data) },
-  }).catch(console.error);
+    metadata: { name: existing.name, changes: Object.keys(changes) },
+  }).catch((error: unknown) =>
+    reportDiagnostic("error", "application.server.webhooks.data", error),
+  );
 }
 
 export async function deleteWebhookForUser(userId: string, webhookId: string): Promise<void> {
-  const ctx = await getOrganizationSettingsContextForUser(userId);
-  if (!ctx) throw new Error("No active organization found.");
-  if (!ctx.canManageSettings) throw new Error("Only admins can delete webhooks.");
-
-  const [existing] = await db
-    .select({ id: outboundWebhooks.id, name: outboundWebhooks.name, url: outboundWebhooks.url })
-    .from(outboundWebhooks)
-    .where(and(eq(outboundWebhooks.id, webhookId), eq(outboundWebhooks.organizationId, ctx.organizationId)))
-    .limit(1);
-
-  if (!existing) throw new Error("Webhook not found.");
-
-  await db.delete(outboundWebhooks).where(eq(outboundWebhooks.id, webhookId));
+  const ctx = await getWebhookAdminContext(userId);
+  const [existing] = await dbForTenant(ctx.organizationId)
+    .delete(outboundWebhooks)
+    .where(
+      and(
+        eq(outboundWebhooks.id, webhookId),
+        eq(outboundWebhooks.organizationId, ctx.organizationId),
+      ),
+    )
+    .returning({ name: outboundWebhooks.name, url: outboundWebhooks.url });
+  if (!existing) throw new WebhookNotFoundError();
 
   writeAuditLog({
     organizationId: ctx.organizationId,
@@ -136,5 +146,38 @@ export async function deleteWebhookForUser(userId: string, webhookId: string): P
     entityType: "webhook",
     entityId: webhookId,
     metadata: { name: existing.name, url: existing.url },
-  }).catch(console.error);
+  }).catch((error: unknown) =>
+    reportDiagnostic("error", "application.server.webhooks.data", error),
+  );
+}
+
+export async function revealWebhookSecretForUser(
+  userId: string,
+  webhookId: string,
+): Promise<{ secret: string }> {
+  const ctx = await getWebhookAdminContext(userId);
+  try {
+    const [hook] = await dbForTenant(ctx.organizationId)
+      .select({ secret: outboundWebhooks.secret })
+      .from(outboundWebhooks)
+      .where(
+        and(
+          eq(outboundWebhooks.id, webhookId),
+          eq(outboundWebhooks.organizationId, ctx.organizationId),
+        ),
+      )
+      .limit(1);
+    if (!hook) throw new WebhookNotFoundError();
+    await writeAuditLog({
+      organizationId: ctx.organizationId,
+      actorUserId: userId,
+      action: "webhook.secret_revealed",
+      entityType: "webhook",
+      entityId: webhookId,
+    });
+    return { secret: hook.secret };
+  } catch (error) {
+    if (error instanceof WebhookNotFoundError) throw error;
+    throw new Error("Failed to reveal webhook signing secret.");
+  }
 }

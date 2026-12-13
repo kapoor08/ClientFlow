@@ -1,6 +1,9 @@
+import { historyWindow } from "@/server/db/history-pagination";
+import type { HistoryOptions, HistoryPageInfo } from "@/schemas/history-pagination";
+import { boundedPaginationOptions } from "@/schemas/pagination";
 import "server-only";
 
-import { and, asc, count, desc, eq, ilike, sql } from "drizzle-orm";
+import { and, count, desc, eq, ilike, sql } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import {
   contactSubmissions,
@@ -10,11 +13,7 @@ import {
   supportTicketEvents,
 } from "@/db/schema";
 import { user } from "@/db/auth-schema";
-import {
-  buildPaginationMeta,
-  paginationOffset,
-  type PaginatedResult,
-} from "@/utils/pagination";
+import { buildPaginationMeta, paginationOffset, type PaginatedResult } from "@/utils/pagination";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -75,6 +74,7 @@ export type AdminTicketDetail = {
   lastActivityAt: Date;
   createdAt: Date;
   messages: AdminTicketMessage[];
+  messagePageInfo?: HistoryPageInfo;
   events: AdminTicketEvent[];
 };
 
@@ -107,6 +107,7 @@ type ListAdminTicketsOptions = {
 export async function listAdminTickets(
   opts: ListAdminTicketsOptions = {},
 ): Promise<PaginatedResult<AdminTicketRow>> {
+  opts = boundedPaginationOptions(opts, 20);
   const { query, page = 1, pageSize = 20, status, priority, category } = opts;
 
   const conditions = [];
@@ -149,16 +150,13 @@ export async function listAdminTickets(
       })
       .from(supportTickets)
       .leftJoin(organizations, eq(organizations.id, supportTickets.organizationId))
-      .leftJoin(
-        sql`"user" AS creator`,
-        sql`creator.id = ${supportTickets.createdByUserId}`,
-      )
+      .leftJoin(sql`"user" AS creator`, sql`creator.id = ${supportTickets.createdByUserId}`)
       .leftJoin(
         sql`"user" AS assigned_admin`,
         sql`assigned_admin.id = ${supportTickets.assignedPlatformAdminUserId}`,
       )
       .where(where)
-      .orderBy(desc(supportTickets.lastActivityAt))
+      .orderBy(desc(supportTickets.lastActivityAt), desc(supportTickets.id))
       .limit(pageSize)
       .offset(paginationOffset(page, pageSize)),
   ]);
@@ -173,6 +171,7 @@ export async function listAdminTickets(
 
 export async function getAdminTicketDetail(
   ticketId: string,
+  options: HistoryOptions = {},
 ): Promise<AdminTicketDetail | null> {
   const [ticketRow] = await db
     .select({
@@ -198,10 +197,7 @@ export async function getAdminTicketDetail(
     })
     .from(supportTickets)
     .leftJoin(organizations, eq(organizations.id, supportTickets.organizationId))
-    .leftJoin(
-      sql`"user" AS creator`,
-      sql`creator.id = ${supportTickets.createdByUserId}`,
-    )
+    .leftJoin(sql`"user" AS creator`, sql`creator.id = ${supportTickets.createdByUserId}`)
     .leftJoin(
       sql`"user" AS assigned_admin`,
       sql`assigned_admin.id = ${supportTickets.assignedPlatformAdminUserId}`,
@@ -209,6 +205,15 @@ export async function getAdminTicketDetail(
     .where(eq(supportTickets.id, ticketId));
 
   if (!ticketRow) return null;
+  const window = historyWindow(
+    ["support-messages", "admin", ticketId],
+    {
+      at: supportTicketMessages.createdAt,
+      id: supportTicketMessages.id,
+      createdAt: supportTicketMessages.createdAt,
+    },
+    options,
+  );
 
   const [messages, events] = await Promise.all([
     db
@@ -220,11 +225,13 @@ export async function getAdminTicketDetail(
         body: supportTicketMessages.body,
         isInternal: supportTicketMessages.isInternal,
         createdAt: supportTicketMessages.createdAt,
+        ...window.fields,
       })
       .from(supportTicketMessages)
       .leftJoin(user, eq(user.id, supportTicketMessages.authorUserId))
-      .where(eq(supportTicketMessages.ticketId, ticketId))
-      .orderBy(asc(supportTicketMessages.createdAt)),
+      .where(and(eq(supportTicketMessages.ticketId, ticketId), window.where))
+      .orderBy(...window.orderBy)
+      .limit(window.limit),
 
     db
       .select({
@@ -237,7 +244,7 @@ export async function getAdminTicketDetail(
       .from(supportTicketEvents)
       .leftJoin(user, eq(user.id, supportTicketEvents.actorUserId))
       .where(eq(supportTicketEvents.ticketId, ticketId))
-      .orderBy(desc(supportTicketEvents.createdAt))
+      .orderBy(desc(supportTicketEvents.createdAt), desc(supportTicketEvents.id))
       .limit(20)
       .then((rows) =>
         rows.map((r) => ({
@@ -247,9 +254,11 @@ export async function getAdminTicketDetail(
       ),
   ]);
 
+  const messagePage = window.page(messages);
   return {
     ...(ticketRow as Omit<AdminTicketDetail, "messages" | "events">),
-    messages,
+    messages: messagePage.items.reverse(),
+    messagePageInfo: messagePage.pageInfo,
     events,
   };
 }
@@ -266,6 +275,7 @@ type ListContactSubmissionsOptions = {
 export async function listAdminContactSubmissions(
   opts: ListContactSubmissionsOptions = {},
 ): Promise<PaginatedResult<AdminContactSubmissionRow>> {
+  opts = boundedPaginationOptions(opts, 20);
   const { query, page = 1, pageSize = 20, status } = opts;
 
   const conditions = [];
@@ -301,7 +311,7 @@ export async function listAdminContactSubmissions(
       .from(contactSubmissions)
       .leftJoin(user, eq(user.id, contactSubmissions.processedByUserId))
       .where(where)
-      .orderBy(desc(contactSubmissions.createdAt))
+      .orderBy(desc(contactSubmissions.createdAt), desc(contactSubmissions.id))
       .limit(pageSize)
       .offset(paginationOffset(page, pageSize)),
   ]);

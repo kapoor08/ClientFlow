@@ -37,16 +37,14 @@ export const API_SECTIONS: ApiSection[] = [
         method: "GET",
         path: "/api/api-keys",
         summary: "List API keys",
-        description:
-          "Returns all API keys for the authenticated user's organization.",
+        description: "Returns all API keys for the authenticated user's organization.",
         responseExample: `{\n  "keys": [\n    {\n      "id": "key_01j...",\n      "name": "Production Key",\n      "prefix": "cf_abc",\n      "createdAt": "2025-01-01T00:00:00.000Z",\n      "lastUsedAt": "2025-06-01T12:00:00.000Z",\n      "expiresAt": null,\n      "revokedAt": null\n    }\n  ]\n}`,
       },
       {
         method: "POST",
         path: "/api/api-keys",
         summary: "Create API key",
-        description:
-          "Creates a new API key. The full key is only returned once at creation.",
+        description: "Creates a new API key. The full key is only returned once at creation.",
         body: [
           {
             name: "name",
@@ -67,8 +65,7 @@ export const API_SECTIONS: ApiSection[] = [
         method: "PATCH",
         path: "/api/api-keys/{keyId}",
         summary: "Revoke API key",
-        description:
-          "Revokes an API key, preventing it from being used for further requests.",
+        description: "Revokes an API key, preventing it from being used for further requests.",
         body: [
           {
             name: "action",
@@ -91,15 +88,13 @@ export const API_SECTIONS: ApiSection[] = [
   {
     id: "clients",
     title: "Clients",
-    description:
-      "Manage clients (companies or individuals) within your organization.",
+    description: "Manage clients (companies or individuals) within your organization.",
     endpoints: [
       {
         method: "GET",
         path: "/api/clients",
         summary: "List clients",
-        description:
-          "Returns a paginated list of clients for the authenticated organization.",
+        description: "Returns a paginated list of clients for the authenticated organization.",
         params: [
           {
             name: "q",
@@ -213,8 +208,7 @@ export const API_SECTIONS: ApiSection[] = [
   {
     id: "projects",
     title: "Projects",
-    description:
-      "Create and manage projects linked to clients within your organization.",
+    description: "Create and manage projects linked to clients within your organization.",
     endpoints: [
       {
         method: "GET",
@@ -298,8 +292,7 @@ export const API_SECTIONS: ApiSection[] = [
         method: "GET",
         path: "/api/projects/{id}",
         summary: "Get project",
-        description:
-          "Retrieves full details for a specific project including tasks.",
+        description: "Retrieves full details for a specific project including tasks.",
         responseExample: `{\n  "id": "prj_01j...",\n  "name": "New Website",\n  "tasks": [...]\n}`,
       },
       {
@@ -353,8 +346,7 @@ export const API_SECTIONS: ApiSection[] = [
         method: "GET",
         path: "/api/tasks",
         summary: "List tasks",
-        description:
-          "Returns a paginated list of tasks, with optional filters.",
+        description: "Returns a paginated list of tasks, with optional filters.",
         params: [
           {
             name: "q",
@@ -505,19 +497,21 @@ export const API_SECTIONS: ApiSection[] = [
         method: "GET",
         path: "/api/invoices",
         summary: "List invoices",
-        description: "Returns a paginated list of invoices for the organization.",
+        description:
+          "Returns authorized invoices and nested pagination metadata. Invalid or duplicate filter/paging values return 422. Responses are private and not cached.",
         params: [
           {
             name: "q",
             type: "string",
             required: false,
-            description: "Search query to filter invoices by number or title.",
+            description: "Search number, title or available client name (up to 500 characters).",
           },
           {
             name: "status",
             type: "string",
             required: false,
-            description: "Filter by status: draft, sent, paid, payment_failed.",
+            description:
+              "Exact status filter, including draft, sent, paid, payment_failed, void, open or uncollectible.",
           },
           {
             name: "clientId",
@@ -535,10 +529,37 @@ export const API_SECTIONS: ApiSection[] = [
             name: "pageSize",
             type: "number",
             required: false,
-            description: "Results per page (default: 20).",
+            description: "Results per page (default: 10, maximum: 200; maximum offset: 10000).",
+          },
+          {
+            name: "sort",
+            type: "string",
+            required: false,
+            description:
+              "number, amountDueCents, createdAt (default), subtotalCents, taxBreakdown, gstinAtInvoice, hsnSacCode or dueAt. Ties sort by ID ascending.",
+          },
+          {
+            name: "order",
+            type: "string",
+            required: false,
+            description: "asc or desc (default: desc).",
+          },
+          {
+            name: "dateFrom",
+            type: "string",
+            required: false,
+            description:
+              "Inclusive creation-time lower bound: ISO date or timestamp with timezone.",
+          },
+          {
+            name: "dateTo",
+            type: "string",
+            required: false,
+            description:
+              "Inclusive creation-time upper bound. A date-only value means midnight UTC; must be on or after dateFrom.",
           },
         ],
-        responseExample: `{\n  "invoices": [...],\n  "total": 25,\n  "page": 1,\n  "pageSize": 20\n}`,
+        responseExample: `{\n  "invoices": [...],\n  "pagination": {\n    "page": 1, "pageSize": 10, "total": 25, "pageCount": 3,\n    "hasNextPage": true, "hasPreviousPage": false\n  }\n}`,
       },
       {
         method: "POST",
@@ -619,8 +640,7 @@ export const API_SECTIONS: ApiSection[] = [
   {
     id: "webhooks",
     title: "Webhooks",
-    description:
-      "Register and manage webhook endpoints to receive real-time event notifications.",
+    description: "Register and manage webhook endpoints to receive real-time event notifications.",
     endpoints: [
       {
         method: "GET",
@@ -633,8 +653,7 @@ export const API_SECTIONS: ApiSection[] = [
         method: "POST",
         path: "/api/webhooks",
         summary: "Create webhook",
-        description:
-          "Registers a new webhook endpoint for one or more event types.",
+        description: "Registers a new webhook endpoint for one or more event types.",
         body: [
           {
             name: "name",

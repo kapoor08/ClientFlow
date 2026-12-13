@@ -1,3 +1,4 @@
+import type { HttpOptions } from "@/core/infrastructure/http";
 import { http } from "@/core/infrastructure";
 import type {
   NotificationListResponse,
@@ -6,14 +7,13 @@ import type {
 } from "./entity";
 import type { NotificationEventKey } from "@/schemas/notifications";
 
-export async function fetchNotifications(): Promise<NotificationListResponse> {
-  return http<NotificationListResponse>("/api/notifications");
+export async function fetchNotifications(
+  request: Pick<HttpOptions, "signal"> = {},
+): Promise<NotificationListResponse> {
+  return http<NotificationListResponse>("/api/notifications", request);
 }
 
-export async function markNotificationRead(
-  id: string,
-  isRead: boolean,
-): Promise<void> {
+export async function markNotificationRead(id: string, isRead: boolean): Promise<void> {
   return http<void>(`/api/notifications/${id}`, {
     method: "PATCH",
     body: { isRead },
@@ -32,8 +32,10 @@ export async function deleteAllNotifications(): Promise<void> {
   return http<void>("/api/notifications", { method: "DELETE" });
 }
 
-export async function fetchPreferences(): Promise<NotificationPreferencesResponse> {
-  return http<NotificationPreferencesResponse>("/api/notifications/preferences");
+export async function fetchPreferences(
+  request: Pick<HttpOptions, "signal"> = {},
+): Promise<NotificationPreferencesResponse> {
+  return http<NotificationPreferencesResponse>("/api/notifications/preferences", request);
 }
 
 export async function updatePreference(
@@ -46,9 +48,10 @@ export async function updatePreference(
   });
 }
 
-export async function bulkUpdatePreferences(
-  patch: { inAppEnabled?: boolean; emailEnabled?: boolean },
-): Promise<void> {
+export async function bulkUpdatePreferences(patch: {
+  inAppEnabled?: boolean;
+  emailEnabled?: boolean;
+}): Promise<void> {
   return http<void>("/api/notifications/preferences/bulk", {
     method: "POST",
     body: patch,

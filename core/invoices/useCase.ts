@@ -2,17 +2,17 @@
 
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { fetchInvoices } from "./repository";
-import type { InvoiceListItem } from "./entity";
+import type { InvoiceListResponse, ListInvoicesParams } from "./entity";
 
 export const invoiceKeys = {
   all: ["invoices"] as const,
-  list: () => [...invoiceKeys.all, "list"] as const,
+  list: (params: ListInvoicesParams = {}) => [...invoiceKeys.all, "list", params] as const,
 };
 
-export function useInvoices(): UseQueryResult<InvoiceListItem[]> {
+export function useInvoices(params: ListInvoicesParams = {}): UseQueryResult<InvoiceListResponse> {
   return useQuery({
-    queryKey: invoiceKeys.list(),
-    queryFn: fetchInvoices,
+    queryKey: invoiceKeys.list(params),
+    queryFn: ({ signal }) => fetchInvoices(params, { signal }),
     staleTime: 0,
     refetchOnWindowFocus: true,
     refetchOnMount: true,

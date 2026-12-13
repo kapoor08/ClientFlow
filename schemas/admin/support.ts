@@ -1,10 +1,11 @@
+import { parsePageNumber, parsePageSize } from "@/utils/pagination-search";
 import { z } from "zod";
-import { createSearchParamsCache, parseAsInteger, parseAsString } from "nuqs/server";
+import { createSearchParamsCache, parseAsString } from "nuqs/server";
 
 export const adminSupportSearchParamsCache = createSearchParamsCache({
   q: parseAsString.withDefault(""),
-  page: parseAsInteger.withDefault(1),
-  pageSize: parseAsInteger.withDefault(20),
+  page: parsePageNumber.withDefault(1),
+  pageSize: parsePageSize.withDefault(20),
   status: parseAsString.withDefault(""),
   priority: parseAsString.withDefault(""),
   category: parseAsString.withDefault(""),
@@ -12,14 +13,14 @@ export const adminSupportSearchParamsCache = createSearchParamsCache({
 
 export const adminContactSearchParamsCache = createSearchParamsCache({
   q: parseAsString.withDefault(""),
-  page: parseAsInteger.withDefault(1),
-  pageSize: parseAsInteger.withDefault(20),
+  page: parsePageNumber.withDefault(1),
+  pageSize: parsePageSize.withDefault(20),
   status: parseAsString.withDefault(""),
 });
 
 export const adminReplySchema = z.object({
-  ticketId: z.string().min(1),
-  body: z.string().min(1, "Reply cannot be empty.").max(5000),
+  ticketId: z.string().trim().min(1),
+  body: z.string().trim().min(1, "Reply cannot be empty.").max(5000),
   isInternal: z.boolean().default(false),
 });
 export type AdminReplyValues = z.infer<typeof adminReplySchema>;

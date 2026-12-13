@@ -10,10 +10,7 @@ import {
   bulkSuspendOrganizations,
   bulkRestoreOrganizations,
 } from "@/server/admin/organizations";
-import {
-  suspendOrgSchema,
-  deleteOrgSchema,
-} from "@/schemas/admin/organizations";
+import { suspendOrgSchema, deleteOrgSchema } from "@/schemas/admin/organizations";
 import { z } from "zod";
 
 const bulkSuspendSchema = z.object({
@@ -30,15 +27,12 @@ function unauthorized() {
 }
 
 async function requirePlatformAdmin() {
-  const session = await getServerSession();
+  const session = await getServerSession({ action: "platform-admin" });
   if (!session?.user?.isPlatformAdmin) return null;
   return session;
 }
 
-export async function suspendOrgAction(
-  orgId: string,
-  reason: string,
-): Promise<{ error?: string }> {
+export async function suspendOrgAction(orgId: string, reason: string): Promise<{ error?: string }> {
   const session = await requirePlatformAdmin();
   if (!session) return unauthorized();
 

@@ -1,39 +1,62 @@
+import { DomainError } from "@/server/domain-errors";
 import "server-only";
-import { eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { user, session, account } from "@/db/auth-schema";
 import { organizationMemberships, apiKeys } from "@/db/schemas/access";
-import { taskComments, taskAssignees, timeEntries } from "@/db/schemas/work";
+import { taskComments, taskAssignees, timeEntries, clientNotes } from "@/db/schemas/work";
+import { supportTickets, supportTicketMessages } from "@/db/schemas/support";
 import {
   auditLogs,
   notifications,
   notificationPreferences,
   pushSubscriptions,
   emailSuppressions,
+  emailCategoryPreferences,
 } from "@/db/schemas/platform";
 
 /**
- * Builds a JSON dump of every row in the database keyed to the given user -
- * satisfying GDPR Article 20 (right to data portability).
- *
- * Intentionally excluded from each table:
- *
- *   - `session.token`                    - bearer; would hand a session on a plate
- *   - `account.accessToken / refreshToken / idToken / password` - OAuth tokens and pw hash
- *   - `two_factor.secret / backupCodes`  - compromise the user's own 2FA
- *   - `api_keys.keyHash`                 - lets the key be reconstructed offline
- *   - `push_subscriptions.p256dh / auth` - push encryption keys
- *
- * Everything else that references the user (`user_id`, `actor_user_id`,
- * `author_user_id`, `created_by_user_id`, `assignee_user_id`) is returned.
+ * Versioned, allowlisted personal-data export. This is not a database dump
+ * or a legal-compliance certification. See docs/PERSONAL_DATA_EXPORT.md for
+ * ownership rules, category inventory and deliberate exclusions. New columns
+ * must be reviewed before inclusion; never replace projections with select().
  */
+
+export const PERSONAL_EXPORT_SCOPE = {
+  included: [
+    "account.user",
+    "account.sessions",
+    "account.connectedAccounts",
+    "account.organizationMemberships",
+    "preferences.notificationPreferences",
+    "preferences.pushSubscriptions",
+    "preferences.emailSuppression",
+    "preferences.emailCategoryPreferences",
+    "activity.notifications",
+    "activity.auditLogEntries",
+    "activity.apiKeys",
+    "work.taskAssignments",
+    "work.taskComments",
+    "work.timeEntries",
+    "work.clientNotes",
+    "support.tickets",
+    "support.messages",
+  ],
+  excluded: [
+    "Authentication tokens, passwords/hashes, verification artifacts, factor secrets and push endpoints/encryption keys.",
+    "Unstructured audit/notification/suppression metadata and internal support messages, including those authored by the requester.",
+    "Other users' rows and whole shared business records merely referenced by or created by the requester; project/file/upload metadata, invitation history, platform administration and delivery/event records.",
+    "Independent public status/contact submissions, old-email records, provider copies, file binaries, operational logs and backups; request a scoped support review.",
+  ],
+} as const;
 
 export type PersonalDataExport = {
   exportInfo: {
-    version: 1;
+    version: 2;
     generatedAt: string;
     userId: string;
     note: string;
+    scope: typeof PERSONAL_EXPORT_SCOPE;
   };
   account: {
     user: unknown;
@@ -46,6 +69,7 @@ export type PersonalDataExport = {
     notificationPreferences: unknown[];
     pushSubscriptions: unknown[];
     emailSuppression: unknown | null;
+    emailCategoryPreferences: unknown | null;
   };
   activity: {
     notifications: unknown[];
@@ -56,13 +80,32 @@ export type PersonalDataExport = {
     taskAssignments: unknown[];
     taskComments: unknown[];
     timeEntries: unknown[];
+    clientNotes: unknown[];
   };
+  support: { tickets: unknown[]; messages: unknown[] };
 };
 
 export async function buildPersonalDataExport(userId: string): Promise<PersonalDataExport> {
-  const [userRow] = await db.select().from(user).where(eq(user.id, userId));
+  const [userRow] = await db
+    .select({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      emailVerified: user.emailVerified,
+      image: user.image,
+      twoFactorEnabled: user.twoFactorEnabled,
+      isPlatformAdmin: user.isPlatformAdmin,
+      isSuspended: user.isSuspended,
+      lastLoginAt: user.lastLoginAt,
+      deletionScheduledAt: user.deletionScheduledAt,
+      deletedAt: user.deletedAt,
+      createdAt: user.createdAt,
+      updatedAt: user.updatedAt,
+    })
+    .from(user)
+    .where(eq(user.id, userId));
   if (!userRow) {
-    throw new Error(`User ${userId} not found.`);
+    throw DomainError.notFound("User not found.");
   }
 
   const [
@@ -78,6 +121,10 @@ export async function buildPersonalDataExport(userId: string): Promise<PersonalD
     assignments,
     comments,
     timeRows,
+    categoryRows,
+    notes,
+    tickets,
+    messages,
   ] = await Promise.all([
     db
       .select({
@@ -103,24 +150,80 @@ export async function buildPersonalDataExport(userId: string): Promise<PersonalD
       })
       .from(account)
       .where(eq(account.userId, userId)),
-    db.select().from(organizationMemberships).where(eq(organizationMemberships.userId, userId)),
-    db.select().from(notificationPreferences).where(eq(notificationPreferences.userId, userId)),
+    db
+      .select({
+        id: organizationMemberships.id,
+        organizationId: organizationMemberships.organizationId,
+        userId: organizationMemberships.userId,
+        roleId: organizationMemberships.roleId,
+        status: organizationMemberships.status,
+        joinedAt: organizationMemberships.joinedAt,
+        createdAt: organizationMemberships.createdAt,
+        updatedAt: organizationMemberships.updatedAt,
+      })
+      .from(organizationMemberships)
+      .where(eq(organizationMemberships.userId, userId)),
+    db
+      .select({
+        id: notificationPreferences.id,
+        organizationId: notificationPreferences.organizationId,
+        eventKey: notificationPreferences.eventKey,
+        inAppEnabled: notificationPreferences.inAppEnabled,
+        emailEnabled: notificationPreferences.emailEnabled,
+        createdAt: notificationPreferences.createdAt,
+        updatedAt: notificationPreferences.updatedAt,
+      })
+      .from(notificationPreferences)
+      .where(eq(notificationPreferences.userId, userId)),
     db
       .select({
         id: pushSubscriptions.id,
         organizationId: pushSubscriptions.organizationId,
-        endpoint: pushSubscriptions.endpoint,
         createdAt: pushSubscriptions.createdAt,
       })
       .from(pushSubscriptions)
       .where(eq(pushSubscriptions.userId, userId)),
     db
-      .select()
+      .select({
+        email: emailSuppressions.email,
+        reason: emailSuppressions.reason,
+        source: emailSuppressions.source,
+        createdAt: emailSuppressions.createdAt,
+      })
       .from(emailSuppressions)
-      .where(eq(emailSuppressions.email, userRow.email.toLowerCase()))
+      .where(
+        and(
+          eq(emailSuppressions.email, userRow.email.toLowerCase()),
+          sql`${userRow.emailVerified} = true`,
+        ),
+      )
       .limit(1),
-    db.select().from(notifications).where(eq(notifications.userId, userId)),
-    db.select().from(auditLogs).where(eq(auditLogs.actorUserId, userId)),
+    db
+      .select({
+        id: notifications.id,
+        organizationId: notifications.organizationId,
+        type: notifications.type,
+        title: notifications.title,
+        body: notifications.body,
+        isRead: notifications.isRead,
+        readAt: notifications.readAt,
+        createdAt: notifications.createdAt,
+      })
+      .from(notifications)
+      .where(eq(notifications.userId, userId)),
+    db
+      .select({
+        id: auditLogs.id,
+        organizationId: auditLogs.organizationId,
+        action: auditLogs.action,
+        entityType: auditLogs.entityType,
+        entityId: auditLogs.entityId,
+        ipAddress: auditLogs.ipAddress,
+        userAgent: auditLogs.userAgent,
+        createdAt: auditLogs.createdAt,
+      })
+      .from(auditLogs)
+      .where(eq(auditLogs.actorUserId, userId)),
     db
       .select({
         id: apiKeys.id,
@@ -135,17 +238,108 @@ export async function buildPersonalDataExport(userId: string): Promise<PersonalD
       })
       .from(apiKeys)
       .where(eq(apiKeys.createdByUserId, userId)),
-    db.select().from(taskAssignees).where(eq(taskAssignees.userId, userId)),
-    db.select().from(taskComments).where(eq(taskComments.authorUserId, userId)),
-    db.select().from(timeEntries).where(eq(timeEntries.userId, userId)),
+    db
+      .select({
+        id: taskAssignees.id,
+        taskId: taskAssignees.taskId,
+        userId: taskAssignees.userId,
+        assignedAt: taskAssignees.assignedAt,
+      })
+      .from(taskAssignees)
+      .where(eq(taskAssignees.userId, userId)),
+    db
+      .select({
+        id: taskComments.id,
+        organizationId: taskComments.organizationId,
+        taskId: taskComments.taskId,
+        body: taskComments.body,
+        isInternal: taskComments.isInternal,
+        createdAt: taskComments.createdAt,
+        updatedAt: taskComments.updatedAt,
+        deletedAt: taskComments.deletedAt,
+      })
+      .from(taskComments)
+      .where(eq(taskComments.authorUserId, userId)),
+    db
+      .select({
+        id: timeEntries.id,
+        organizationId: timeEntries.organizationId,
+        projectId: timeEntries.projectId,
+        taskId: timeEntries.taskId,
+        minutes: timeEntries.minutes,
+        description: timeEntries.description,
+        loggedAt: timeEntries.loggedAt,
+        createdAt: timeEntries.createdAt,
+        updatedAt: timeEntries.updatedAt,
+      })
+      .from(timeEntries)
+      .where(eq(timeEntries.userId, userId)),
+    db
+      .select({
+        email: emailCategoryPreferences.email,
+        productOptIn: emailCategoryPreferences.productOptIn,
+        billingOptIn: emailCategoryPreferences.billingOptIn,
+        marketingOptIn: emailCategoryPreferences.marketingOptIn,
+        updatedAt: emailCategoryPreferences.updatedAt,
+      })
+      .from(emailCategoryPreferences)
+      .where(
+        and(
+          eq(emailCategoryPreferences.email, userRow.email.toLowerCase()),
+          sql`${userRow.emailVerified} = true`,
+        ),
+      )
+      .limit(1),
+    db
+      .select({
+        id: clientNotes.id,
+        organizationId: clientNotes.organizationId,
+        clientId: clientNotes.clientId,
+        type: clientNotes.type,
+        content: clientNotes.content,
+        createdAt: clientNotes.createdAt,
+        updatedAt: clientNotes.updatedAt,
+      })
+      .from(clientNotes)
+      .where(eq(clientNotes.createdByUserId, userId)),
+    db
+      .select({
+        id: supportTickets.id,
+        organizationId: supportTickets.organizationId,
+        subject: supportTickets.subject,
+        description: supportTickets.description,
+        category: supportTickets.category,
+        priority: supportTickets.priority,
+        status: supportTickets.status,
+        createdAt: supportTickets.createdAt,
+        updatedAt: supportTickets.updatedAt,
+      })
+      .from(supportTickets)
+      .where(eq(supportTickets.createdByUserId, userId)),
+    db
+      .select({
+        id: supportTicketMessages.id,
+        ticketId: supportTicketMessages.ticketId,
+        body: supportTicketMessages.body,
+        createdAt: supportTicketMessages.createdAt,
+        updatedAt: supportTicketMessages.updatedAt,
+      })
+      .from(supportTicketMessages)
+      .where(
+        and(
+          eq(supportTicketMessages.authorUserId, userId),
+          eq(supportTicketMessages.isInternal, false),
+        ),
+      ),
   ]);
 
   return {
     exportInfo: {
-      version: 1,
+      version: 2,
       generatedAt: new Date().toISOString(),
       userId,
-      note: "Security-sensitive fields (session tokens, OAuth tokens, 2FA secrets, API-key hashes, push-encryption keys) are intentionally omitted. Contact support if you need those for a specific purpose.",
+      note: "Selected account, preference, activity and authored-content fields only. See scope for exclusions. Stored text is included as authored and may contain personal data; protect this download. Contact support for a scoped review of excluded categories, never for credential disclosure.",
+      scope: PERSONAL_EXPORT_SCOPE,
     },
     account: {
       user: userRow,
@@ -158,6 +352,7 @@ export async function buildPersonalDataExport(userId: string): Promise<PersonalD
       notificationPreferences: userNotificationPrefs,
       pushSubscriptions: userPushSubs,
       emailSuppression: suppressionRows[0] ?? null,
+      emailCategoryPreferences: categoryRows[0] ?? null,
     },
     activity: {
       notifications: userNotifications,
@@ -168,6 +363,8 @@ export async function buildPersonalDataExport(userId: string): Promise<PersonalD
       taskAssignments: assignments,
       taskComments: comments,
       timeEntries: timeRows,
+      clientNotes: notes,
     },
+    support: { tickets, messages },
   };
 }

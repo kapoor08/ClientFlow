@@ -16,10 +16,9 @@ import type { ComponentState, IncidentImpact, IncidentState } from "@/db/schemas
 
 /**
  * Public status page. Reads from the prober's cached `currentState` plus the
- * incidents tables - one indexed SELECT per section, no recomputation. ISR
- * with revalidate=60 means each unique URL is rendered at most once per
- * minute (admin posts also call `revalidatePath('/status')` for instant
- * cache busts).
+ * incidents tables - one indexed SELECT per section, no recomputation.
+ * The nonce-bearing root layout renders HTML per request; revalidate is a
+ * data-cache interval, not an HTML ISR guarantee.
  */
 export const revalidate = 60;
 

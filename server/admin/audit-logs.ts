@@ -1,3 +1,4 @@
+import { boundedPaginationOptions } from "@/schemas/pagination";
 import "server-only";
 
 import { and, count, desc, eq, gte, ilike, lte, or } from "drizzle-orm";
@@ -33,6 +34,7 @@ type ListAdminAuditLogsOptions = {
 export async function listAdminAuditLogs(
   opts: ListAdminAuditLogsOptions = {},
 ): Promise<PaginatedResult<AdminAuditLogRow>> {
+  opts = boundedPaginationOptions(opts, 20);
   const { query, page = 1, pageSize = 20, entityType, actor, dateFrom, dateTo } = opts;
 
   // ── WHERE conditions ────────────────────────────────────────────────────────

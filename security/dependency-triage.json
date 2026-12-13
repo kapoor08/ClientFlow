@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "package": "@electron/asar",
+      "firstSeen": "2026-12-08",
+      "owner": "repository-maintainer",
+      "tracking": "DEPENDENCY_SECURITY.md#cf-090-audit-triage"
+    },
+    {
+      "package": "@electron/universal",
+      "firstSeen": "2026-12-08",
+      "owner": "repository-maintainer",
+      "tracking": "DEPENDENCY_SECURITY.md#cf-090-audit-triage"
+    },
+    {
+      "package": "app-builder-lib",
+      "firstSeen": "2026-12-08",
+      "owner": "repository-maintainer",
+      "tracking": "DEPENDENCY_SECURITY.md#cf-090-audit-triage"
+    },
+    {
+      "package": "dmg-builder",
+      "firstSeen": "2026-12-08",
+      "owner": "repository-maintainer",
+      "tracking": "DEPENDENCY_SECURITY.md#cf-090-audit-triage"
+    },
+    {
+      "package": "electron-builder",
+      "firstSeen": "2026-12-08",
+      "owner": "repository-maintainer",
+      "tracking": "DEPENDENCY_SECURITY.md#cf-090-audit-triage"
+    },
+    {
+      "package": "electron-builder-squirrel-windows",
+      "firstSeen": "2026-12-08",
+      "owner": "repository-maintainer",
+      "tracking": "DEPENDENCY_SECURITY.md#cf-090-audit-triage"
+    },
+    {
+      "package": "electron-winstaller",
+      "firstSeen": "2026-12-08",
+      "owner": "repository-maintainer",
+      "tracking": "DEPENDENCY_SECURITY.md#cf-090-audit-triage"
+    },
+    {
+      "package": "glob",
+      "firstSeen": "2026-12-08",
+      "owner": "repository-maintainer",
+      "tracking": "DEPENDENCY_SECURITY.md#cf-090-audit-triage"
+    },
+    {
+      "package": "rimraf",
+      "firstSeen": "2026-12-08",
+      "owner": "repository-maintainer",
+      "tracking": "DEPENDENCY_SECURITY.md#cf-090-audit-triage"
+    },
+    {
+      "package": "tar",
+      "firstSeen": "2026-12-08",
+      "owner": "repository-maintainer",
+      "tracking": "DEPENDENCY_SECURITY.md#cf-090-audit-triage"
+    },
+    {
+      "package": "temp",
+      "firstSeen": "2026-12-08",
+      "owner": "repository-maintainer",
+      "tracking": "DEPENDENCY_SECURITY.md#cf-090-audit-triage"
+    }
+  ]
+}

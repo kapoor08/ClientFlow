@@ -1,12 +1,11 @@
+import type { HttpOptions } from "@/core/infrastructure/http";
 import { http } from "@/core/infrastructure";
-import type {
-  ProjectTemplate,
-  ProjectTemplateInput,
-  ProjectTemplateListResponse,
-} from "./entity";
+import type { ProjectTemplate, ProjectTemplateInput, ProjectTemplateListResponse } from "./entity";
 
-export async function listProjectTemplates(): Promise<ProjectTemplateListResponse> {
-  return http<ProjectTemplateListResponse>("/api/project-templates");
+export async function listProjectTemplates(
+  request: Pick<HttpOptions, "signal"> = {},
+): Promise<ProjectTemplateListResponse> {
+  return http<ProjectTemplateListResponse>("/api/project-templates", request);
 }
 
 export async function createProjectTemplate(
@@ -18,10 +17,7 @@ export async function createProjectTemplate(
   });
 }
 
-export async function updateProjectTemplate(
-  id: string,
-  data: ProjectTemplateInput,
-): Promise<void> {
+export async function updateProjectTemplate(id: string, data: ProjectTemplateInput): Promise<void> {
   return http<void>(`/api/project-templates/${id}`, {
     method: "PATCH",
     body: data,

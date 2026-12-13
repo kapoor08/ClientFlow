@@ -1,3 +1,4 @@
+import { readModuleForPage } from "@/server/auth/page-access";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Breadcrumbs } from "@/components/common/Breadcrumbs";
@@ -6,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { ListPageLayout } from "@/components/layout/templates/ListPageLayout";
 import { getServerSession } from "@/server/auth/session";
 import { getClientDetailForUser } from "@/server/clients";
+import { toClientDetailResponse, toClientNoteDto } from "@/server/clients/transport";
 import { getClientNotes } from "@/server/client-notes";
 import { ClientDetailCard, ClientLinkedProjects, ClientNotesSection } from "@/components/clients";
 import { formatDate } from "@/utils/date";
@@ -21,9 +23,9 @@ const statusBadge: Record<string, string> = {
 };
 
 const ClientDetailsPage = async ({ params }: ClientDetailPageProps) => {
-  const session = await getServerSession();
+  const session = await getServerSession({ feature: "clients" });
   const { id } = await params;
-  const result = await getClientDetailForUser(session!.user.id, id);
+  const result = await readModuleForPage(() => getClientDetailForUser(session!.user.id, id));
 
   if (!result.access) {
     return (
@@ -36,7 +38,10 @@ const ClientDetailsPage = async ({ params }: ClientDetailPageProps) => {
   }
 
   if (!result.client) notFound();
-  const client = result.client;
+  const { client, linkedProjects } = toClientDetailResponse({
+    client: result.client,
+    linkedProjects: result.linkedProjects,
+  });
   const notes = await getClientNotes(client.id, result.access.organizationId);
 
   return (
@@ -59,7 +64,7 @@ const ClientDetailsPage = async ({ params }: ClientDetailPageProps) => {
         }
         description={client.company || "No company linked"}
         action={
-          result.access.canWrite ? (
+          result.access.canEdit ? (
             <Button variant="default" size="sm" asChild>
               <Link href={`/clients/${client.id}/edit`}>
                 <Edit size={14} /> Edit Client
@@ -110,7 +115,7 @@ const ClientDetailsPage = async ({ params }: ClientDetailPageProps) => {
               <FolderKanban size={16} /> Linked Projects
             </div>
             <div className="font-display text-foreground mt-3 text-3xl font-bold">
-              {client.projectCount}
+              {client.projectCount ?? "—"}
             </div>
             <p className="text-muted-foreground text-xs">
               Active and archived projects associated with this client.
@@ -120,15 +125,21 @@ const ClientDetailsPage = async ({ params }: ClientDetailPageProps) => {
 
         <ClientNotesSection
           clientId={client.id}
-          initialNotes={notes}
-          canWrite={result.access.canWrite}
+          initialNotes={notes.map(toClientNoteDto)}
+          canWrite={result.access.canEdit}
         />
 
         <div>
           <h2 className="font-display text-foreground mb-4 text-lg font-semibold">
             Linked Projects
           </h2>
-          <ClientLinkedProjects linkedProjects={result.linkedProjects} />
+          {result.access.canReadProjects ? (
+            <ClientLinkedProjects linkedProjects={linkedProjects} />
+          ) : (
+            <p className="text-muted-foreground text-sm">
+              Projects are hidden by your workspace permissions.
+            </p>
+          )}
         </div>
       </ListPageLayout>
     </div>

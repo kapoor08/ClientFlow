@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
-import { useForm, type Resolver, type SubmitHandler } from "react-hook-form";
+import { useEffect, useRef, useTransition } from "react";
+import { useWatch, useForm, type Resolver, type SubmitHandler } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
   Dialog,
@@ -51,9 +51,7 @@ function defaultProbeConfig(kind: ProbeConfig["kind"]): ProbeConfig {
 export function ComponentFormDialog({ open, onOpenChange, component }: Props) {
   const isEdit = !!component;
   const [isPending, startTransition] = useTransition();
-  const [probeKind, setProbeKind] = useState<ProbeConfig["kind"]>(
-    component?.probeConfig.kind ?? "http",
-  );
+  const previousProbeKind = useRef<ProbeConfig["kind"]>(component?.probeConfig.kind ?? "http");
 
   const form = useForm<ComponentFormValues>({
     // Cast matches the existing PlanFormDialog pattern: zodResolver returns
@@ -71,18 +69,18 @@ export function ComponentFormDialog({ open, onOpenChange, component }: Props) {
     },
   });
 
-  const { control, handleSubmit, reset, setValue, watch } = form;
-  const watchKind = watch("probeConfig.kind");
+  const { control, handleSubmit, reset, setValue } = form;
+  const watchKind = useWatch({ control, name: "probeConfig.kind" });
 
   // When the user changes probe kind, swap in the default config for that
   // kind so old kind-specific fields don't leak in as undefined and break
   // the discriminated-union validator.
   useEffect(() => {
-    if (watchKind !== probeKind) {
-      setProbeKind(watchKind);
+    if (watchKind !== previousProbeKind.current) {
+      previousProbeKind.current = watchKind;
       setValue("probeConfig", defaultProbeConfig(watchKind));
     }
-  }, [watchKind, probeKind, setValue]);
+  }, [watchKind, setValue]);
 
   const onSubmit: SubmitHandler<ComponentFormValues> = (values) => {
     startTransition(async () => {

@@ -1,7 +1,7 @@
 import "server-only";
 
 import { createHash } from "crypto";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, or, gt } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { apiKeys } from "@/db/schema";
 
@@ -15,11 +15,10 @@ export type ApiKeyAuthResult = {
  * Returns the associated organizationId and keyId on success,
  * or null if the key is invalid, revoked, or expired.
  *
- * Updates `lastUsedAt` fire-and-forget on success.
+ * Credential validation only; accepted-request accounting happens after access policy checks.
  */
-export async function validateApiKey(
-  raw: string,
-): Promise<ApiKeyAuthResult | null> {
+export async function validateApiKey(raw: string): Promise<ApiKeyAuthResult | null> {
+  if (!raw || raw.length > 1024) return null;
   const hash = createHash("sha256").update(raw).digest("hex");
   const now = new Date();
 
@@ -34,13 +33,23 @@ export async function validateApiKey(
     .limit(1);
 
   if (!row) return null;
-  if (row.expiresAt && row.expiresAt < now) return null;
-
-  // Update lastUsedAt without blocking the response
-  db.update(apiKeys)
-    .set({ lastUsedAt: now, updatedAt: now })
-    .where(eq(apiKeys.id, row.id))
-    .catch(console.error);
+  if (row.expiresAt && (!Number.isFinite(row.expiresAt.getTime()) || row.expiresAt <= now))
+    return null;
 
   return { organizationId: row.organizationId, keyId: row.id };
+}
+
+export async function markApiKeyUsed(identity: ApiKeyAuthResult): Promise<void> {
+  const now = new Date();
+  await db
+    .update(apiKeys)
+    .set({ lastUsedAt: now, updatedAt: now })
+    .where(
+      and(
+        eq(apiKeys.id, identity.keyId),
+        eq(apiKeys.organizationId, identity.organizationId),
+        isNull(apiKeys.revokedAt),
+        or(isNull(apiKeys.expiresAt), gt(apiKeys.expiresAt, now)),
+      ),
+    );
 }

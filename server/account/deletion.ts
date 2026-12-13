@@ -1,7 +1,9 @@
+import { DomainError } from "@/server/domain-errors";
 import "server-only";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, or, sql } from "drizzle-orm";
 import { db } from "@/server/db/client";
-import { user, session, account } from "@/db/auth-schema";
+import { user, session, account, twoFactorTable, verification } from "@/db/auth-schema";
+import { userVerificationArtifacts } from "./auth-artifacts";
 import {
   organizations,
   organizationMemberships,
@@ -17,7 +19,7 @@ import {
 } from "@/db/schemas/platform";
 
 /**
- * Self-service account deletion - GDPR Article 17 (right to erasure).
+ * Self-service account deletion with a 30-day grace period.
  *
  * Flow:
  *   1. User requests deletion from `/settings/security` UI.
@@ -32,9 +34,10 @@ import {
  *
  * We anonymize rather than hard-delete the user row to preserve referential
  * integrity (many tables have `NO ACTION` FK constraints on user.id -
- * `apiKeys.createdByUserId`, `auditLogs.actorUserId`, etc.). Anonymization is
- * GDPR-compliant as long as no PII remains, which it doesn't once email/name
- * are scrubbed and sessions/accounts/2FA/push subs are hard-deleted.
+ * `apiKeys.createdByUserId`, `auditLogs.actorUserId`, etc.). This function's
+ * profile/authentication erasure scope and retained history are documented in
+ * docs/ACCOUNT_ERASURE.md; it is not an assertion that every stored PII field
+ * or backup has been erased.
  */
 
 export const GRACE_PERIOD_DAYS = 30;
@@ -104,11 +107,15 @@ export async function getDeletionBlockers(userId: string): Promise<DeletionBlock
       .select({ c: sql<number>`count(*)::int` })
       .from(organizationMemberships)
       .innerJoin(roles, eq(roles.id, organizationMemberships.roleId))
+      .innerJoin(user, eq(user.id, organizationMemberships.userId))
       .where(
         and(
           eq(organizationMemberships.organizationId, org.organizationId),
           eq(organizationMemberships.status, "active"),
           eq(roles.key, "owner"),
+          eq(user.isSuspended, false),
+          isNull(user.deletedAt),
+          isNull(user.deletionScheduledAt),
           sql`${organizationMemberships.userId} <> ${userId}`,
         ),
       );
@@ -136,8 +143,8 @@ export async function getDeletionBlockers(userId: string): Promise<DeletionBlock
         memberCount,
       });
     }
-    // Else: sole owner AND sole member - allowed. The org becomes orphaned
-    // on anonymization; housekeeping can clean empty orphaned orgs later.
+    // A sole-member workspace is allowed: finalization suspends it while
+    // retaining its business records. A scheduled owner is not a successor.
   }
 
   return blockers;
@@ -146,61 +153,144 @@ export async function getDeletionBlockers(userId: string): Promise<DeletionBlock
 export async function scheduleDeletion(userId: string): Promise<{
   scheduledFor: Date;
 }> {
-  const scheduledFor = new Date(Date.now() + GRACE_PERIOD_DAYS * MS_PER_DAY);
-  await db.update(user).set({ deletionScheduledAt: scheduledFor }).where(eq(user.id, userId));
+  if ((await getDeletionBlockers(userId)).length) {
+    throw DomainError.conflict("Transfer workspace ownership before deleting your account.");
+  }
+  const now = new Date();
+  const scheduledFor = new Date(now.getTime() + GRACE_PERIOD_DAYS * MS_PER_DAY);
+  const [updated] = await db.batch([
+    db
+      .update(user)
+      .set({ deletionScheduledAt: sql`coalesce(${user.deletionScheduledAt}, ${scheduledFor})` })
+      .where(
+        and(
+          eq(user.id, userId),
+          eq(user.isSuspended, false),
+          isNull(user.deletedAt),
+          or(isNull(user.deletionScheduledAt), gt(user.deletionScheduledAt, now)),
+        ),
+      )
+      .returning({ scheduledFor: user.deletionScheduledAt }),
+    db.delete(session).where(eq(session.userId, userId)),
+  ]);
   // Invalidate every session immediately - the user is effectively signed out
   // on the next request. They can sign in again during the grace period to
   // cancel or finish up.
-  await db.delete(session).where(eq(session.userId, userId));
-  return { scheduledFor };
+  if (!updated[0]?.scheduledFor) throw DomainError.unauthorized("Account access is unavailable.");
+  return { scheduledFor: updated[0].scheduledFor };
 }
 
 export async function cancelDeletion(userId: string): Promise<void> {
-  await db.update(user).set({ deletionScheduledAt: null }).where(eq(user.id, userId));
+  const updated = await db
+    .update(user)
+    .set({ deletionScheduledAt: null })
+    .where(
+      and(
+        eq(user.id, userId),
+        eq(user.isSuspended, false),
+        isNull(user.deletedAt),
+        or(isNull(user.deletionScheduledAt), gt(user.deletionScheduledAt, new Date())),
+      ),
+    )
+    .returning({ id: user.id });
+  if (!updated.length) throw DomainError.unauthorized("Account access is unavailable.");
 }
 
 /**
- * Hard-delete or null-out every reference to the user and anonymize the
- * user row. Called by nightly housekeeping on users whose grace period has
- * elapsed.
+ * Erase authentication/profile data and end workspace access. Retain shared
+ * business history under docs/ACCOUNT_ERASURE.md. Called by housekeeping.
  *
- * Wrapped in a transaction so a partial failure leaves the account untouched
- * for retry on the next cron tick.
+ * Neon HTTP's batch executes these statements atomically in a PostgreSQL
+ * transaction. Its interactive transaction callback API is unsupported.
  */
 export async function anonymizeUser(userId: string): Promise<void> {
-  await db.transaction(async (tx) => {
+  await db.batch([
+    // Serialize concurrent account finalizations sharing a workspace. Lock
+    // in stable order before changing memberships; subsequent statements see
+    // the preceding finalizer's committed lifecycle changes.
+    db
+      .select({ id: organizations.id })
+      .from(organizations)
+      .where(
+        sql`exists (
+      select 1 from ${organizationMemberships} m
+      where m.organization_id = ${organizations.id} and m.user_id = ${userId}
+    )`,
+      )
+      .orderBy(organizations.id)
+      .for("update"),
+    // Must precede email rewriting and session deletion: those fields identify
+    // email OTPs, authenticated MFA OTPs and pending challenge child records.
+    db.delete(verification).where(userVerificationArtifacts(userId)),
     // 1. Cascade-safe: deleting these children removes rows outright.
-    await tx.delete(session).where(eq(session.userId, userId));
-    await tx.delete(account).where(eq(account.userId, userId));
-    await tx.delete(notifications).where(eq(notifications.userId, userId));
-    await tx.delete(notificationPreferences).where(eq(notificationPreferences.userId, userId));
-    await tx.delete(pushSubscriptions).where(eq(pushSubscriptions.userId, userId));
+    db.delete(session).where(eq(session.userId, userId)),
+    db.delete(account).where(eq(account.userId, userId)),
+    db.delete(twoFactorTable).where(eq(twoFactorTable.userId, userId)),
+    db.delete(notifications).where(eq(notifications.userId, userId)),
+    db.delete(notificationPreferences).where(eq(notificationPreferences.userId, userId)),
+    db.delete(pushSubscriptions).where(eq(pushSubscriptions.userId, userId)),
+
+    // Retain membership identity for history, but remove every grant in every
+    // workspace, including client and already-suspended memberships.
+    db
+      .update(organizationMemberships)
+      .set({ status: "suspended", permissionOverrides: null })
+      .where(eq(organizationMemberships.userId, userId)),
+    // Re-evaluate at finalization, not just at request time: owners can leave
+    // during the grace period. Never silently promote another member. Setting
+    // both lifecycle fields blocks session and organization API-key access.
+    db
+      .update(organizations)
+      .set({
+        status: "suspended",
+        isActive: false,
+        suspendedAt: new Date(),
+        suspendedReason:
+          "Account deletion left this workspace without an eligible owner. Transfer ownership before restoring access.",
+        suspendedByAdminUserId: null,
+      })
+      .where(
+        and(
+          eq(organizations.status, "active"),
+          isNull(organizations.deletedAt),
+          sql`exists (
+      select 1 from ${organizationMemberships} affected
+      where affected.organization_id = ${organizations.id} and affected.user_id = ${userId}
+    )`,
+          sql`not exists (
+      select 1 from ${organizationMemberships} remaining
+      join ${roles} owner_role on owner_role.id = remaining.role_id
+      join ${user} owner_user on owner_user.id = remaining.user_id
+      where remaining.organization_id = ${organizations.id}
+        and remaining.status = 'active' and owner_role.key = 'owner'
+        and owner_user.id <> ${userId} and owner_user.is_suspended = false
+        and owner_user.deleted_at is null and owner_user.deletion_scheduled_at is null
+    )`,
+        ),
+      ),
 
     // 2. NULL-out references on tables that retain the row but shouldn't
     //    continue pointing at a user who no longer exists as a person.
-    await tx
-      .update(apiKeys)
-      .set({ createdByUserId: null })
-      .where(eq(apiKeys.createdByUserId, userId));
-    await tx
+    db.update(apiKeys).set({ createdByUserId: null }).where(eq(apiKeys.createdByUserId, userId)),
+    db
       .update(outboundWebhooks)
       .set({ createdByUserId: null })
-      .where(eq(outboundWebhooks.createdByUserId, userId));
-    await tx.update(auditLogs).set({ actorUserId: null }).where(eq(auditLogs.actorUserId, userId));
-    await tx
+      .where(eq(outboundWebhooks.createdByUserId, userId)),
+    db.update(auditLogs).set({ actorUserId: null }).where(eq(auditLogs.actorUserId, userId)),
+    db
       .update(organizationMemberships)
       .set({ invitedByUserId: null })
-      .where(eq(organizationMemberships.invitedByUserId, userId));
-    await tx
+      .where(eq(organizationMemberships.invitedByUserId, userId)),
+    db
       .update(organizations)
       .set({ suspendedByAdminUserId: null })
-      .where(eq(organizations.suspendedByAdminUserId, userId));
+      .where(eq(organizations.suspendedByAdminUserId, userId)),
 
     // 3. Anonymize the user row itself. Preserving the row keeps remaining
     //    FK references (memberships, task authorship, time entries) valid.
     //    The email is rewritten to a unique sentinel so it can be reused by
     //    a new signup later.
-    await tx
+    db
       .update(user)
       .set({
         email: `deleted-${userId}@deleted.clientflow.local`,
@@ -208,10 +298,13 @@ export async function anonymizeUser(userId: string): Promise<void> {
         image: null,
         twoFactorEnabled: false,
         isSuspended: true,
+        isPlatformAdmin: false,
+        emailVerified: false,
+        deletionScheduledAt: null,
         deletedAt: new Date(),
       })
-      .where(eq(user.id, userId));
-  });
+      .where(eq(user.id, userId)),
+  ]);
 }
 
 /**
@@ -246,7 +339,5 @@ export async function anonymizeExpiredUsers(): Promise<{
       errors += 1;
     }
   }
-  // Defensive: make sure future queries for `isNullDeletedAt` exclude these.
-  void inArray;
   return { processed, errors };
 }

@@ -1,12 +1,16 @@
-import { app, BrowserWindow, shell, ipcMain, nativeTheme } from "electron";
+import { app, BrowserWindow, shell, ipcMain, nativeTheme, dialog } from "electron";
 import * as path from "node:path";
 import * as crypto from "node:crypto";
+import { createDesktopNavigationPolicy } from "./navigation-policy";
+import { installNavigationGuards } from "./navigation-guards";
+import { createExternalOpener, isTrustedDesktopSender } from "./external-open";
 
 // ─── Config ──────────────────────────────────────────────────────────────────
 
 const PROTOCOL = "clientflow";
 const isDev = process.env.ELECTRON_ENV === "development";
-const WEB_URL = isDev ? "http://localhost:3000" : "https://client-flow.in";
+const navigationPolicy = createDesktopNavigationPolicy(isDev);
+const WEB_URL = navigationPolicy.origin;
 
 /**
  * Per-launch nonce. Bound to the exchange token minted during desktop sign-in
@@ -19,6 +23,7 @@ const desktopNonce = crypto.randomBytes(16).toString("hex");
 // ─── Window ───────────────────────────────────────────────────────────────────
 
 let mainWindow: BrowserWindow | null = null;
+let requestExternalOpen: ReturnType<typeof createExternalOpener> | null = null;
 
 function createWindow(initialPath = "/") {
   mainWindow = new BrowserWindow({
@@ -30,7 +35,11 @@ function createWindow(initialPath = "/") {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
       nodeIntegration: false,
+      nodeIntegrationInSubFrames: false,
+      nodeIntegrationInWorker: false,
       sandbox: true,
+      webSecurity: true,
+      webviewTag: false,
     },
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
     icon: path.join(__dirname, "..", "assets", "icon.png"),
@@ -38,7 +47,31 @@ function createWindow(initialPath = "/") {
     show: false,
   });
 
-  void mainWindow.loadURL(`${WEB_URL}${initialPath}`);
+  const window = mainWindow;
+  requestExternalOpen = createExternalOpener({
+    policy: navigationPolicy,
+    canOpen: () =>
+      mainWindow === window &&
+      !window.isDestroyed() &&
+      !window.webContents.isDestroyed() &&
+      !!navigationPolicy.trustedURL(window.webContents.getURL()),
+    confirm: async (origin) => {
+      const result = await dialog.showMessageBox(window, {
+        type: "question",
+        title: "Open browser?",
+        message: "Open this website in your browser?",
+        detail: origin,
+        buttons: ["Open browser", "Cancel"],
+        defaultId: 1,
+        cancelId: 1,
+        noLink: true,
+      });
+      return result.response === 0;
+    },
+    open: (url) => shell.openExternal(url),
+  });
+  installNavigationGuards(window.webContents, navigationPolicy, requestExternalOpen);
+  void mainWindow.loadURL(navigationPolicy.internalURL(initialPath));
 
   mainWindow.webContents.once("did-finish-load", () => {
     mainWindow?.show();
@@ -48,32 +81,9 @@ function createWindow(initialPath = "/") {
     if (mainWindow && !mainWindow.isVisible()) mainWindow.show();
   }, 3000);
 
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith(WEB_URL)) return { action: "allow" };
-    void shell.openExternal(url);
-    return { action: "deny" };
-  });
-
-  mainWindow.webContents.on("will-navigate", (event, url) => {
-    if (!url.startsWith(WEB_URL)) {
-      event.preventDefault();
-      void shell.openExternal(url);
-    }
-  });
-
-  // Cover server-side redirects too. will-navigate doesn't fire when the
-  // server returns a 3xx mid-flow (e.g. Better Auth -> Google), so a Google
-  // OAuth URL would otherwise load inside the BrowserWindow and trip the
-  // disallowed-user-agent block.
-  mainWindow.webContents.on("will-redirect", (event, url) => {
-    if (!url.startsWith(WEB_URL)) {
-      event.preventDefault();
-      void shell.openExternal(url);
-    }
-  });
-
   mainWindow.on("closed", () => {
     mainWindow = null;
+    requestExternalOpen = null;
   });
 }
 
@@ -141,7 +151,7 @@ function handleAuthExchange(parsed: URL) {
 
 function navigateToWindow(internalPath: string) {
   if (mainWindow) {
-    void mainWindow.loadURL(`${WEB_URL}${internalPath}`);
+    void mainWindow.loadURL(navigationPolicy.internalURL(internalPath));
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.focus();
   } else {
@@ -185,10 +195,10 @@ app.on("open-url", (event, url) => {
 
 // ─── IPC ──────────────────────────────────────────────────────────────────────
 
-ipcMain.handle("open-external", (_event, url: string) => {
-  if (/^https?:\/\//.test(url) || /^mailto:/.test(url)) {
-    void shell.openExternal(url);
-  }
+ipcMain.handle("open-external", async (event, url: unknown) => {
+  const window = mainWindow;
+  if (!window || !isTrustedDesktopSender(event, window.webContents, navigationPolicy)) return false;
+  return (await requestExternalOpen?.(url)) ?? false;
 });
 
 /**
@@ -196,9 +206,11 @@ ipcMain.handle("open-external", (_event, url: string) => {
  * window.electronAPI) calls this from the "Sign in with Google" handler so
  * Google OAuth happens in the user's real browser, not the Electron shell.
  */
-ipcMain.handle("start-desktop-login", () => {
+ipcMain.handle("start-desktop-login", async (event) => {
+  const window = mainWindow;
+  if (!window || !isTrustedDesktopSender(event, window.webContents, navigationPolicy)) return false;
   const url = `${WEB_URL}/desktop/login?nonce=${desktopNonce}`;
-  void shell.openExternal(url);
+  return (await requestExternalOpen?.(url)) ?? false;
 });
 
 // ─── App Lifecycle ────────────────────────────────────────────────────────────

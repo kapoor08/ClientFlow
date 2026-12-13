@@ -1,12 +1,15 @@
+import { withWorkspaceRequest } from "@/server/auth/workspace-scope";
+import { readJsonBody } from "@/server/api/request";
+import { brandingRequestSchema } from "@/schemas/http-requests";
 import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { requireAuth, apiErrorResponse } from "@/server/api/helpers";
 import { updateOrganizationBrandingForUser } from "@/server/organization-settings";
 
-export async function PATCH(request: NextRequest) {
+export const PATCH = withWorkspaceRequest(async function PATCH(request: NextRequest) {
   try {
-    const { userId } = await requireAuth();
-    const body = await request.json();
+    const { userId } = await requireAuth({ feature: "settings" });
+    const body = await readJsonBody(request, brandingRequestSchema);
 
     const saved = await updateOrganizationBrandingForUser(userId, {
       logoUrl: typeof body.logoUrl === "string" ? body.logoUrl || null : undefined,
@@ -20,4 +23,4 @@ export async function PATCH(request: NextRequest) {
   } catch (err) {
     return apiErrorResponse(err);
   }
-}
+});

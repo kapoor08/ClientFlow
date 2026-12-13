@@ -1,9 +1,10 @@
-import { createSearchParamsCache, parseAsInteger, parseAsString } from "nuqs/server";
+import { parsePageNumber, parsePageSize } from "@/utils/pagination-search";
+import { createSearchParamsCache, parseAsString } from "nuqs/server";
 
 export const adminAuditLogsSearchParamsCache = createSearchParamsCache({
   q: parseAsString.withDefault(""),
-  page: parseAsInteger.withDefault(1),
-  pageSize: parseAsInteger.withDefault(20),
+  page: parsePageNumber.withDefault(1),
+  pageSize: parsePageSize.withDefault(20),
   entityType: parseAsString.withDefault(""),
   actor: parseAsString.withDefault(""),
   dateFrom: parseAsString.withDefault(""),

@@ -1,3 +1,4 @@
+import { paginationForPage } from "@/schemas/pagination";
 import { adminWebhooksSearchParamsCache } from "@/schemas/admin/webhooks";
 import { listAdminWebhooks } from "@/server/admin/webhooks";
 import AdminWebhooksPage from "./index";
@@ -7,8 +8,13 @@ export default async function Page({
 }: {
   searchParams: Promise<Record<string, string | string[]>>;
 }) {
-  const { q, page, pageSize, status } =
-    adminWebhooksSearchParamsCache.parse(await searchParams);
+  const {
+    q,
+    page: requestedPage,
+    pageSize: requestedPageSize,
+    status,
+  } = adminWebhooksSearchParamsCache.parse(await searchParams);
+  const { page, pageSize } = paginationForPage(requestedPage, requestedPageSize);
 
   const result = await listAdminWebhooks({
     query: q || undefined,

@@ -1,6 +1,14 @@
 "use client";
 
-import { forwardRef, useCallback, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  forwardRef,
+  useCallback,
+  useContext,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type {
   Control,
   ControllerRenderProps,
@@ -15,14 +23,32 @@ import { AsYouType, parsePhoneNumber } from "libphonenumber-js/min";
 import { ChevronsUpDown, Search } from "lucide-react";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/utils/cn";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
+
+const PhoneInputConfig = createContext<{
+  maxLength: number;
+  trackRawInput: (event: React.ChangeEvent<HTMLInputElement>) => void;
+}>({ maxLength: 20, trackRawInput: () => {} });
+const PhoneInputField = forwardRef<HTMLInputElement, React.ComponentProps<"input">>(
+  function PhoneInputField({ className, onChange, ...props }, ref) {
+    const { maxLength, trackRawInput } = useContext(PhoneInputConfig);
+    return (
+      <Input
+        ref={ref}
+        className={cn("rounded-l-none border-l-0 focus-visible:z-10", className)}
+        {...props}
+        maxLength={maxLength}
+        onChange={(event) => {
+          trackRawInput(event);
+          onChange?.(event);
+        }}
+      />
+    );
+  },
+);
 
 function getFlagEmoji(code: string): string {
   return [...code.toUpperCase()]
@@ -77,10 +103,7 @@ function CountryList({
   onSelect: (code: Country) => void;
 }) {
   return (
-    <div
-      className="overflow-y-auto"
-      style={{ maxHeight: VISIBLE_ITEMS * ITEM_HEIGHT }}
-    >
+    <div className="overflow-y-auto" style={{ maxHeight: VISIBLE_ITEMS * ITEM_HEIGHT }}>
       {filtered.map((opt) => {
         const code = opt.value!;
         const calling = getCountryCallingCode(code);
@@ -93,14 +116,14 @@ function CountryList({
             onClick={() => onSelect(code)}
             style={{ height: ITEM_HEIGHT }}
             className={cn(
-              "flex w-full items-center gap-2 px-3 text-sm cursor-pointer",
-              "transition-colors hover:bg-accent",
+              "flex w-full cursor-pointer items-center gap-2 px-3 text-sm",
+              "hover:bg-accent transition-colors",
               isSelected && "bg-accent font-medium",
             )}
           >
             <span className="text-base">{getFlagEmoji(code)}</span>
             <span className="flex-1 text-left">{opt.label}</span>
-            <span className="text-xs text-muted-foreground">+{calling}</span>
+            <span className="text-muted-foreground text-xs">+{calling}</span>
           </button>
         );
       })}
@@ -144,22 +167,19 @@ function PhoneCountrySelect({
       <PopoverTrigger asChild>
         <button
           type="button"
-          role="combobox"
           aria-expanded={open}
           aria-label="Select country"
           disabled={disabled}
           className={cn(
             "flex h-8 shrink-0 items-center gap-1 rounded-l-lg rounded-r-none",
-            "border border-r-0 border-input bg-transparent px-2.5",
-            "text-sm text-foreground transition-colors outline-none",
-            "hover:bg-muted/50 focus-visible:z-10 focus-visible:border-ring",
-            "focus-visible:ring-3 focus-visible:ring-ring/50 cursor-pointer",
+            "border-input border border-r-0 bg-transparent px-2.5",
+            "text-foreground text-sm transition-colors outline-none",
+            "hover:bg-muted/50 focus-visible:border-ring focus-visible:z-10",
+            "focus-visible:ring-ring/50 cursor-pointer focus-visible:ring-3",
             "disabled:cursor-not-allowed disabled:opacity-50",
           )}
         >
-          <span className="text-base leading-none">
-            {value ? getFlagEmoji(value) : "🌐"}
-          </span>
+          <span className="text-base leading-none">{value ? getFlagEmoji(value) : "🌐"}</span>
           <span className="text-xs font-medium tabular-nums">
             {value ? `+${getCountryCallingCode(value)}` : "-"}
           </span>
@@ -167,26 +187,20 @@ function PhoneCountrySelect({
         </button>
       </PopoverTrigger>
 
-      <PopoverContent
-        className="w-72 p-0 overflow-hidden"
-        align="start"
-        sideOffset={4}
-      >
-        <div className="flex items-center gap-2 border-b border-border px-3 py-2">
-          <Search size={13} className="shrink-0 text-muted-foreground" />
+      <PopoverContent className="w-72 overflow-hidden p-0" align="start" sideOffset={4}>
+        <div className="border-border flex items-center gap-2 border-b px-3 py-2">
+          <Search size={13} className="text-muted-foreground shrink-0" />
           <input
             autoFocus
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search country..."
-            className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+            className="placeholder:text-muted-foreground flex-1 bg-transparent text-sm outline-none"
           />
         </div>
 
         {filtered.length === 0 ? (
-          <p className="py-6 text-center text-sm text-muted-foreground">
-            No country found.
-          </p>
+          <p className="text-muted-foreground py-6 text-center text-sm">No country found.</p>
         ) : (
           <CountryList
             filtered={filtered}
@@ -253,82 +267,55 @@ function PhoneField({
   });
 
   // maxLength for the HTML input - computed per country via AsYouType template.
-  const maxLengthRef = useRef(getMaxLength(defaultCountry));
+  const [maxLength, setMaxLength] = useState(() => getMaxLength(defaultCountry));
 
-  const trackRawInput = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      hasRawInputRef.current = e.target.value.replace(/\D/g, "").length > 0;
-    },
-    [],
-  );
-
-  const handleCountryChange = useCallback((country: Country | undefined) => {
-    if (country) maxLengthRef.current = getMaxLength(country);
+  const trackRawInput = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    hasRawInputRef.current = e.target.value.replace(/\D/g, "").length > 0;
   }, []);
 
-  // useMemo keeps the component reference stable (redefining forwardRef inside
-  // render creates a new type → React unmounts the input on every render).
-  const PhoneInputField = useMemo(
-    () =>
-      forwardRef<HTMLInputElement, React.ComponentProps<"input">>(
-        ({ className, onChange, ...props }, ref) => (
-          <Input
-            ref={ref}
-            className={cn(
-              "rounded-l-none border-l-0 focus-visible:z-10",
-              className,
-            )}
-            {...props}
-            // Set maxLength after spread so our value always wins.
-            maxLength={maxLengthRef.current}
-            onChange={(e) => {
-              trackRawInput(e);
-              onChange?.(e);
-            }}
-          />
-        ),
-      ),
-    [trackRawInput],
-  );
+  const handleCountryChange = useCallback((country: Country | undefined) => {
+    if (country) setMaxLength(getMaxLength(country));
+  }, []);
 
   return (
-    <PhoneInput
-      id={name}
-      value={displayValue}
-      onChange={(val) => {
-        if (val) {
-          // Valid E.164 - keep library and field in sync.
-          setDisplayValue(val);
-          field.onChange(val);
-        } else if (hasRawInputRef.current) {
-          // Library returned undefined: user typed digits but the number is
-          // incomplete or invalid.  Do NOT update displayValue - the library's
-          // own input state still shows the partial text, so leaving displayValue
-          // unchanged prevents a controlled-value reset on re-render.
-          // Store "_invalid_" so Zod's refine() rejects the field.
-          field.onChange("_invalid_");
-        } else {
-          // Truly empty - user cleared the field.
-          setDisplayValue("");
-          field.onChange("");
-        }
-        // Trigger onBlur so validation fires immediately
-        // (requires mode: "onBlur" or "onTouched" in the parent useForm).
-        setTimeout(field.onBlur, 0);
-      }}
-      onBlur={field.onBlur}
-      onCountryChange={handleCountryChange}
-      disabled={disabled}
-      placeholder={placeholder}
-      defaultCountry={defaultCountry}
-      inputComponent={PhoneInputField}
-      countrySelectComponent={PhoneCountrySelect}
-      className={cn(
-        "flex w-full",
-        error &&
-          "[&_input]:border-destructive [&_input]:focus-visible:ring-destructive",
-      )}
-    />
+    <PhoneInputConfig.Provider value={{ maxLength, trackRawInput }}>
+      <PhoneInput
+        id={name}
+        value={displayValue}
+        onChange={(val) => {
+          if (val) {
+            // Valid E.164 - keep library and field in sync.
+            setDisplayValue(val);
+            field.onChange(val);
+          } else if (hasRawInputRef.current) {
+            // Library returned undefined: user typed digits but the number is
+            // incomplete or invalid.  Do NOT update displayValue - the library's
+            // own input state still shows the partial text, so leaving displayValue
+            // unchanged prevents a controlled-value reset on re-render.
+            // Store "_invalid_" so Zod's refine() rejects the field.
+            field.onChange("_invalid_");
+          } else {
+            // Truly empty - user cleared the field.
+            setDisplayValue("");
+            field.onChange("");
+          }
+          // Trigger onBlur so validation fires immediately
+          // (requires mode: "onBlur" or "onTouched" in the parent useForm).
+          setTimeout(field.onBlur, 0);
+        }}
+        onBlur={field.onBlur}
+        onCountryChange={handleCountryChange}
+        disabled={disabled}
+        placeholder={placeholder}
+        defaultCountry={defaultCountry}
+        inputComponent={PhoneInputField}
+        countrySelectComponent={PhoneCountrySelect}
+        className={cn(
+          "flex w-full",
+          error && "[&_input]:border-destructive [&_input]:focus-visible:ring-destructive",
+        )}
+      />
+    </PhoneInputConfig.Provider>
   );
 }
 

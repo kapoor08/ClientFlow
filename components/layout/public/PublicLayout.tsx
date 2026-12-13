@@ -1,4 +1,7 @@
 import type { ReactNode } from "react";
+import { headers } from "next/headers";
+import landingStyles from "@/components/homepage/Landing.module.css";
+import typography from "./PublicTypography.module.css";
 import PublicHeader from "./PublicHeader";
 import PublicFooter from "./PublicFooter";
 import { getServerSession } from "@/server/auth/session";
@@ -13,6 +16,7 @@ type PublicLayoutProps = {
 };
 
 const PublicLayout = async ({ children }: PublicLayoutProps) => {
+  const home = (await headers()).get("x-pathname") === "/";
   const session = await getServerSession();
   const organizationContext = session?.user
     ? await getOrganizationSettingsContextForUser(session.user.id)
@@ -32,10 +36,12 @@ const PublicLayout = async ({ children }: PublicLayoutProps) => {
     : null;
 
   return (
-    <div className="flex min-h-screen flex-col">
-      <PublicHeader viewer={viewer} />
-      <main className="flex-1">{children}</main>
-      <PublicFooter />
+    <div
+      className={`flex min-h-screen flex-col ${typography.publicPages} ${home ? landingStyles.shell : ""}`}
+    >
+      <PublicHeader viewer={viewer} home={home} />
+      <main className={`flex-1 ${home ? "" : typography.editorial}`}>{children}</main>
+      <PublicFooter home={home} />
     </div>
   );
 };

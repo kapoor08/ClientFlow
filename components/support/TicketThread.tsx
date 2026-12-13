@@ -1,42 +1,90 @@
 "use client";
+import { bindWorkspaceAction } from "@/core/infrastructure/workspace-fetch";
+import { workspaceUrl } from "@/core/infrastructure/workspace-fetch";
+import { registerTransitionCleanup } from "@/core/infrastructure/query-transition";
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import { formatDistanceToNow } from "date-fns";
 import { Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
-import { replyToTicketAction } from "@/server/actions/support";
+import { replyToTicketAction as unbound_replyToTicketAction } from "@/server/actions/support";
 import type { PortalTicketMessage } from "@/server/support";
+import { useRouter } from "next/navigation";
+import { DEFAULT_HISTORY_PAGE_SIZE, type TicketStreamPosition } from "@/schemas/history-pagination";
+const replyToTicketAction = bindWorkspaceAction(unbound_replyToTicketAction);
 
 type Props = {
   ticketId: string;
   initialMessages: PortalTicketMessage[];
   isClosed: boolean;
+  historyCursor?: string | null;
+  streamPosition?: TicketStreamPosition;
 };
 
-export function TicketThread({ ticketId, initialMessages, isClosed }: Props) {
-  const [messages, setMessages] = useState<PortalTicketMessage[]>(initialMessages);
+export function TicketThread({
+  ticketId,
+  initialMessages,
+  isClosed,
+  historyCursor = null,
+  streamPosition,
+}: Props) {
+  const router = useRouter();
+  const historyKey = JSON.stringify([ticketId, historyCursor, initialMessages.map((m) => m.id)]);
+  const [window, setWindow] = useState({
+    key: historyKey,
+    messages: initialMessages,
+    refreshNeeded: false,
+  });
+  if (window.key !== historyKey)
+    setWindow({ key: historyKey, messages: initialMessages, refreshNeeded: false });
+  const messages = window.key === historyKey ? window.messages : initialMessages;
   const [body, setBody] = useState("");
   const [isPending, startTransition] = useTransition();
   const bottomRef = useRef<HTMLDivElement>(null);
 
   // SSE subscription for real-time new messages
   useEffect(() => {
+    if (historyCursor || window.refreshNeeded) return;
+    let active = true;
+    let es: EventSource | undefined;
+    const dispose = registerTransitionCleanup(() => {
+      active = false;
+      if (!es) return;
+      es.onmessage = null;
+      es.onerror = null;
+      es.close();
+    });
+    if (!active) return dispose;
     const lastMsg = messages[messages.length - 1];
-    const since = lastMsg
-      ? new Date(lastMsg.createdAt).toISOString()
-      : new Date(0).toISOString();
+    const since = streamPosition
+      ? streamPosition.at + "Z"
+      : lastMsg
+        ? new Date(lastMsg.createdAt).toISOString()
+        : new Date(0).toISOString();
 
-    const es = new EventSource(
-      `/api/support/tickets/${ticketId}/stream?since=${encodeURIComponent(since)}`,
-    );
+    try {
+      es = new EventSource(
+        workspaceUrl(
+          `/api/support/tickets/${ticketId}/stream?since=${encodeURIComponent(since)}${streamPosition ? `&afterAt=${encodeURIComponent(streamPosition.at)}&afterId=${encodeURIComponent(streamPosition.id)}` : ""}`,
+        ),
+      );
+    } catch {
+      dispose();
+      return dispose;
+    }
 
     es.onmessage = (e) => {
+      if (!active) return;
       try {
         const msg = JSON.parse(e.data) as PortalTicketMessage;
-        setMessages((prev) => {
-          if (prev.some((m) => m.id === msg.id)) return prev;
-          return [...prev, msg];
+        setWindow((prev) => {
+          if (!active || prev.key !== historyKey || prev.messages.some((m) => m.id === msg.id))
+            return prev;
+          if (prev.messages.length >= DEFAULT_HISTORY_PAGE_SIZE * 2) {
+            return { ...prev, refreshNeeded: true };
+          }
+          return { ...prev, messages: [...prev.messages, msg] };
         });
       } catch {
         // ignore parse errors
@@ -44,11 +92,11 @@ export function TicketThread({ ticketId, initialMessages, isClosed }: Props) {
     };
 
     es.onerror = () => {
-      es.close();
+      dispose();
     };
 
-    return () => es.close();
-  }, [ticketId]); // eslint-disable-line react-hooks/exhaustive-deps
+    return dispose;
+  }, [ticketId, historyKey, historyCursor, window.refreshNeeded]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Scroll to bottom on new messages
   useEffect(() => {
@@ -63,6 +111,8 @@ export function TicketThread({ ticketId, initialMessages, isClosed }: Props) {
         toast.error(result.error);
       } else {
         setBody("");
+        if (historyCursor) router.push(`/client-portal/support/${ticketId}`);
+        else router.refresh();
       }
     });
   }
@@ -88,31 +138,36 @@ export function TicketThread({ ticketId, initialMessages, isClosed }: Props) {
               >
                 {msg.authorRole === "admin" ? "Support Team" : (msg.authorName ?? "You")}
               </span>
-              <span className="text-[10px] text-muted-foreground">
+              <span className="text-muted-foreground text-[10px]">
                 {formatDistanceToNow(new Date(msg.createdAt), { addSuffix: true })}
               </span>
             </div>
-            <p className="text-sm text-foreground whitespace-pre-wrap">{msg.body}</p>
+            <p className="text-foreground text-sm whitespace-pre-wrap">{msg.body}</p>
           </div>
         ))}
         <div ref={bottomRef} />
       </div>
 
       {/* Reply form */}
+      {window.refreshNeeded && (
+        <Button variant="outline" onClick={() => router.refresh()}>
+          Refresh messages
+        </Button>
+      )}
       {!isClosed && (
-        <div className="rounded-xl border border-border bg-card p-4">
+        <div className="border-border bg-card rounded-xl border p-4">
           <textarea
             value={body}
             onChange={(e) => setBody(e.target.value)}
             placeholder="Type your reply…"
             rows={3}
-            className="w-full resize-none rounded-lg border border-border bg-background px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+            className="border-border bg-background text-foreground placeholder:text-muted-foreground focus:ring-ring w-full resize-none rounded-lg border px-3 py-2.5 text-sm focus:ring-2 focus:outline-none"
             onKeyDown={(e) => {
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) handleReply();
             }}
           />
           <div className="mt-2 flex items-center justify-between">
-            <p className="text-[10px] text-muted-foreground">⌘Enter to send</p>
+            <p className="text-muted-foreground text-[10px]">⌘Enter to send</p>
             <Button
               size="sm"
               onClick={handleReply}
@@ -127,7 +182,7 @@ export function TicketThread({ ticketId, initialMessages, isClosed }: Props) {
       )}
 
       {isClosed && (
-        <p className="rounded-xl border border-border bg-secondary/30 px-4 py-3 text-center text-sm text-muted-foreground">
+        <p className="border-border bg-secondary/30 text-muted-foreground rounded-xl border px-4 py-3 text-center text-sm">
           This ticket is closed. Create a new ticket if you need further help.
         </p>
       )}

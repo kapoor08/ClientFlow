@@ -1,9 +1,12 @@
+import { dbForTenant } from "@/server/db/tenant-db";
+import { reportDiagnostic } from "@/server/observability/diagnostics";
+import { DomainError } from "@/server/domain-errors";
 import "server-only";
 
 import { and, asc, count, eq, ne } from "drizzle-orm";
 import { user } from "@/db/auth-schema";
 import { organizationMemberships, projectMembers, roles } from "@/db/schema";
-import { db } from "@/server/db/client";
+
 import { getOrganizationSettingsContextForUser } from "@/server/organization-settings";
 import { writeAuditLog } from "@/server/security/audit";
 import { dispatchWebhookEvent } from "@/server/webhooks/dispatch";
@@ -55,8 +58,9 @@ export async function listTeamMembersForUser(userId: string): Promise<{
   const access = await getTeamAccessForUser(userId);
   if (!access) return { access: null, members: [], assignableRoles: [] };
 
+  const tenantDb = dbForTenant(access.organizationId);
   const [rows, roleRows] = await Promise.all([
-    db
+    tenantDb
       .select({
         membershipId: organizationMemberships.id,
         userId: user.id,
@@ -80,7 +84,7 @@ export async function listTeamMembersForUser(userId: string): Promise<{
       )
       .orderBy(asc(user.name)),
 
-    db
+    tenantDb
       .select({ id: roles.id, key: roles.key, name: roles.name })
       .from(roles)
       .where(eq(roles.scope, "organization"))
@@ -88,7 +92,7 @@ export async function listTeamMembersForUser(userId: string): Promise<{
   ]);
 
   // Count projects each member belongs to in this org
-  const projectCounts = await db
+  const projectCounts = await tenantDb
     .select({
       userId: projectMembers.userId,
       total: count(projectMembers.projectId),
@@ -116,22 +120,23 @@ export async function updateMemberRoleForUser(
   newRoleKey: string,
 ): Promise<void> {
   const access = await getTeamAccessForUser(userId);
-  if (!access) throw new Error("No active organization found.");
-  if (!access.canManage) throw new Error("You do not have permission to change roles.");
+  if (!access) throw DomainError.forbidden("No active organization found.");
+  if (!access.canManage) throw DomainError.forbidden("You do not have permission to change roles.");
 
-  const roleRows = await db
+  const tenantDb = dbForTenant(access.organizationId);
+  const roleRows = await tenantDb
     .select({ id: roles.id, key: roles.key })
     .from(roles)
     .where(and(eq(roles.scope, "organization"), eq(roles.key, newRoleKey)))
     .limit(1);
 
   const role = roleRows[0];
-  if (!role) throw new Error("Invalid role.");
+  if (!role) throw DomainError.validation("Invalid role.");
   if (newRoleKey === "owner" && access.roleKey !== "owner") {
-    throw new Error("Only an owner can assign the Owner role.");
+    throw DomainError.forbidden("Only an owner can assign the Owner role.");
   }
 
-  const existing = await db
+  const existing = await tenantDb
     .select({ id: organizationMemberships.id, userId: organizationMemberships.userId })
     .from(organizationMemberships)
     .where(
@@ -142,10 +147,11 @@ export async function updateMemberRoleForUser(
     )
     .limit(1);
 
-  if (!existing[0]) throw new Error("Member not found.");
-  if (existing[0].userId === userId) throw new Error("You cannot change your own role.");
+  if (!existing[0]) throw DomainError.notFound("Member not found.");
+  if (existing[0].userId === userId)
+    throw DomainError.forbidden("You cannot change your own role.");
 
-  await db
+  await tenantDb
     .update(organizationMemberships)
     .set({ roleId: role.id, updatedAt: new Date() })
     .where(eq(organizationMemberships.id, targetMembershipId));
@@ -157,10 +163,12 @@ export async function updateMemberStatusForUser(
   newStatus: "active" | "suspended",
 ): Promise<void> {
   const access = await getTeamAccessForUser(userId);
-  if (!access) throw new Error("No active organization found.");
-  if (!access.canManage) throw new Error("You do not have permission to manage members.");
+  if (!access) throw DomainError.forbidden("No active organization found.");
+  if (!access.canManage)
+    throw DomainError.forbidden("You do not have permission to manage members.");
 
-  const existing = await db
+  const tenantDb = dbForTenant(access.organizationId);
+  const existing = await tenantDb
     .select({ id: organizationMemberships.id, userId: organizationMemberships.userId })
     .from(organizationMemberships)
     .where(
@@ -171,10 +179,11 @@ export async function updateMemberStatusForUser(
     )
     .limit(1);
 
-  if (!existing[0]) throw new Error("Member not found.");
-  if (existing[0].userId === userId) throw new Error("You cannot change your own status.");
+  if (!existing[0]) throw DomainError.notFound("Member not found.");
+  if (existing[0].userId === userId)
+    throw DomainError.forbidden("You cannot change your own status.");
 
-  await db
+  await tenantDb
     .update(organizationMemberships)
     .set({ status: newStatus, updatedAt: new Date() })
     .where(eq(organizationMemberships.id, targetMembershipId));
@@ -185,7 +194,7 @@ export async function updateMemberStatusForUser(
     action: newStatus === "suspended" ? "member.suspended" : "member.reactivated",
     entityType: "membership",
     entityId: targetMembershipId,
-  }).catch(console.error);
+  }).catch((error: unknown) => reportDiagnostic("error", "application.server.team", error));
 }
 
 export async function updateMemberPermissionOverridesForUser(
@@ -194,10 +203,12 @@ export async function updateMemberPermissionOverridesForUser(
   overrides: MemberPermissionOverrides | null,
 ): Promise<void> {
   const access = await getTeamAccessForUser(userId);
-  if (!access) throw new Error("No active organization found.");
-  if (!access.canManage) throw new Error("You do not have permission to manage member permissions.");
+  if (!access) throw DomainError.forbidden("No active organization found.");
+  if (!access.canManage)
+    throw DomainError.forbidden("You do not have permission to manage member permissions.");
 
-  const existing = await db
+  const tenantDb = dbForTenant(access.organizationId);
+  const existing = await tenantDb
     .select({ id: organizationMemberships.id, userId: organizationMemberships.userId })
     .from(organizationMemberships)
     .where(
@@ -208,9 +219,9 @@ export async function updateMemberPermissionOverridesForUser(
     )
     .limit(1);
 
-  if (!existing[0]) throw new Error("Member not found.");
+  if (!existing[0]) throw DomainError.notFound("Member not found.");
 
-  await db
+  await tenantDb
     .update(organizationMemberships)
     .set({ permissionOverrides: overrides, updatedAt: new Date() })
     .where(eq(organizationMemberships.id, targetMembershipId));
@@ -222,7 +233,7 @@ export async function updateMemberPermissionOverridesForUser(
     entityType: "membership",
     entityId: targetMembershipId,
     metadata: { overrides },
-  }).catch(console.error);
+  }).catch((error: unknown) => reportDiagnostic("error", "application.server.team", error));
 }
 
 export async function removeMemberForUser(
@@ -230,10 +241,12 @@ export async function removeMemberForUser(
   targetMembershipId: string,
 ): Promise<void> {
   const access = await getTeamAccessForUser(userId);
-  if (!access) throw new Error("No active organization found.");
-  if (!access.canManage) throw new Error("You do not have permission to remove members.");
+  if (!access) throw DomainError.forbidden("No active organization found.");
+  if (!access.canManage)
+    throw DomainError.forbidden("You do not have permission to remove members.");
 
-  const existing = await db
+  const tenantDb = dbForTenant(access.organizationId);
+  const existing = await tenantDb
     .select({ id: organizationMemberships.id, userId: organizationMemberships.userId })
     .from(organizationMemberships)
     .where(
@@ -244,10 +257,10 @@ export async function removeMemberForUser(
     )
     .limit(1);
 
-  if (!existing[0]) throw new Error("Member not found.");
-  if (existing[0].userId === userId) throw new Error("You cannot remove yourself.");
+  if (!existing[0]) throw DomainError.notFound("Member not found.");
+  if (existing[0].userId === userId) throw DomainError.forbidden("You cannot remove yourself.");
 
-  await db
+  await tenantDb
     .delete(organizationMemberships)
     .where(eq(organizationMemberships.id, targetMembershipId));
 
@@ -257,10 +270,10 @@ export async function removeMemberForUser(
     action: "member.removed",
     entityType: "membership",
     entityId: targetMembershipId,
-  }).catch(console.error);
+  }).catch((error: unknown) => reportDiagnostic("error", "application.server.team", error));
 
   dispatchWebhookEvent(access.organizationId, "team.member_removed", {
     membershipId: targetMembershipId,
     userId: existing[0].userId,
-  }).catch(console.error);
+  }).catch((error: unknown) => reportDiagnostic("error", "application.server.team", error));
 }

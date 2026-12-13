@@ -2,9 +2,10 @@ import "server-only";
 
 import { createHmac } from "crypto";
 import { and, eq, sql } from "drizzle-orm";
-import { db } from "@/server/db/client";
+import { dbForTenant } from "@/server/db/tenant-db";
 import { outboundWebhooks, outboundWebhookDeliveries } from "@/db/schema";
 import type { WebhookEvent } from "@/schemas/webhooks";
+import { safeOutboundRequest, UnsafeOutboundUrlError } from "@/server/security/outbound-http";
 
 type DispatchOptions = {
   /** When set, the resulting delivery row records this as a replay-of pointer. */
@@ -44,11 +45,12 @@ async function deliverOne(
       await new Promise((r) => setTimeout(r, 1_000 * Math.pow(2, attempt - 1)));
     }
     try {
-      const res = await fetch(hook.url, {
+      const res = await safeOutboundRequest(hook.url, {
         method: "POST",
         headers,
         body,
-        signal: AbortSignal.timeout(10_000),
+        timeoutMs: 10_000,
+        discardBody: true,
       });
       lastResponseStatus = res.status;
       lastError = null;
@@ -67,7 +69,14 @@ async function deliverOne(
       }
       // 5xx - fall through to retry
     } catch (err) {
-      lastError = err instanceof Error ? err.message : String(err);
+      if (err instanceof UnsafeOutboundUrlError)
+        return {
+          status: "permanent_fail",
+          attempts,
+          responseStatus: err.responseStatus,
+          error: "Outbound destination blocked by network policy.",
+        };
+      lastError = "Outbound HTTPS request failed.";
     }
   }
 
@@ -97,6 +106,7 @@ export async function dispatchWebhookEvent(
   payload: Record<string, unknown>,
   options: DispatchOptions = {},
 ): Promise<void> {
+  const db = dbForTenant(organizationId);
   // Filter by org + active flag + subscribed event (jsonb array containment).
   // When replaying a single delivery we narrow to that exact webhook id.
   const whereParts = [

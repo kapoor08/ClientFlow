@@ -43,8 +43,8 @@ const DocsPage = () => (
                 <s.icon size={18} />
               </div>
               <div className="flex-1">
-                <h3 className="font-display text-foreground text-sm font-semibold">{s.title}</h3>
-                <p className="text-muted-foreground mt-1 text-[13px]">{s.desc}</p>
+                <h3 className="font-display text-foreground text-base font-semibold">{s.title}</h3>
+                <p className="text-muted-foreground mt-1 text-base">{s.desc}</p>
               </div>
               <Button variant="ghost" size="sm" asChild>
                 <Link href={s.link}>

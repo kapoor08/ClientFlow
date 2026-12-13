@@ -1,0 +1,40 @@
+# Desktop external-browser policy (CF-077)
+
+All desktop browser handoffs use `createExternalOpener` in `desktop/external-open.ts`. The single `shell.openExternal` adapter lives in `main.ts`; navigation, redirects, popups, renderer `open-external` IPC and desktop-login IPC all delegate to the same broker. No renderer argument is passed directly to the OS.
+
+## URL and intent rules
+
+The broker reuses CF-076's bounded absolute HTTP/HTTPS URL parser. It accepts canonical web URLs, including ordinary HTTP and localhost development links, but rejects credentials/userinfo, controls/whitespace/backslashes, malformed/relative/network-path URLs and values exceeding 8192 characters. Non-string IPC values are rejected without coercion. `mailto`, `file`, `tel`, `ftp`, `javascript`, `data`, `blob`, `clientflow` and other OS/custom schemes are not external-open capabilities. The registered incoming `clientflow://` authentication/deep-link flow remains a separate inbound feature.
+
+Every external handoff requires an explicit **native dialog confirmation** from the main process. A renderer assertion that a link was clicked, a popup disposition, or a server redirect is not sufficient user intent. The dialog is attached to the requesting window, defaults to **Cancel**, treats closing/Escape as cancellation, and displays only the canonical destination **origin**, including effective port and ASCII hostname. Paths, query strings and fragments are not displayed because OAuth URLs may contain secrets. No remembered approval or silent-open origin exception is introduced, including for desktop sign-in.
+
+Only one request can wait for confirmation/handoff per window. Overlapping requests return `false`; they are not queued as successive dialogs. Before prompting and again after approval, the broker verifies that the same app window and its web contents are still alive and its current page is on the trusted application origin. Cancellation, stale trust, destruction, invalid input and dialog/OS errors return `false` without logging URL/provider details. `true` means the shell accepted handoff; it does not establish browser/provider completion.
+
+## IPC and navigation behavior
+
+| Entry point                                | Enforcement                                                                                                                                                                                                                                                                                                                                                                       |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `open-external` IPC                        | The sender must be the exact live main window's web contents, and `senderFrame` must be that web contents' actual main frame. Both frame URL and current document URL must pass the configured exact-origin policy. Other windows, same-origin subframes, missing/stale frames and lookalike origins are rejected before prompting. Then the shared URL/confirmation policy runs. |
+| `start-desktop-login` IPC                  | Same sender rules and native confirmation. The main process builds `/desktop/login?nonce=...` itself; renderer URL/nonce arguments cannot replace it.                                                                                                                                                                                                                             |
+| External main-window navigation / redirect | Prevent the Electron navigation and invoke the broker. A redirect does not auto-launch a browser. Embedded-frame redirects neither open a dialog nor hand off to the OS.                                                                                                                                                                                                          |
+| New-window/popup request                   | Every child window is denied. Same-origin destinations still reuse the secured main window without a browser handoff; external destinations require the broker's native confirmation.                                                                                                                                                                                             |
+
+The shared preload contract now returns `Promise<boolean>` for both browser operations. The sign-in renderer sets its “browser opened” message only after a successful result; a cancellation leaves the user able to retry, and clears a previous handoff message. Authentication failures and the nonce-bound return/exchange remain separate operations. Deploy the updated desktop bridge with the corresponding renderer contract; this boolean result is a behavior change from the former void promise.
+
+The HTTP(S) allowlist controls the initial OS handoff, not subsequent navigation within the user's browser, DNS ownership, the security of a third-party website or a full compromise of the trusted application. Native confirmation establishes intent for this operation; it is not a substitute for server permissions, CSP, release signing or safe third-party content. Source checks ensure the navigation handlers/preload have no independent shell adapter; this is not a claim that arbitrary future application code cannot bypass review.
+
+## Verification and release checks
+
+`desktop-external-open.test.ts` exercises malformed/non-web/non-string inputs, confirmed canonical URLs, origin-only prompts, cancellation/retry, concurrent request suppression, trust changes, dialog/OS failures, IPC window/frame identity and identical rules across navigation/redirect/popup callbacks. `desktop-main-navigation.test.ts` imports the actual main entrypoint with mocked Electron APIs to test both IPC channels, main-generated login URL, modal defaults, cancellation, sender rejection and CF-076 startup/security behavior. `desktop-navigation.test.ts` retains exact-origin regressions through the shared broker. Sign-in navigation tests check both accepted and canceled native results.
+
+```powershell
+npm test -- tests/unit/desktop-external-open.test.ts tests/unit/desktop-main-navigation.test.ts tests/unit/desktop-navigation.test.ts tests/unit/sign-in-navigation.test.tsx
+npm run typecheck
+npm run desktop:build
+```
+
+Before release, use a real packaged Electron window to verify modal placement, default/Escape cancellation, external links, HTTP development links, popup handling, OAuth sign-in and nonce return, repeated requests and window closure while confirmation is pending. Mocked tests do not prove actual OS/browser focus, platform-specific native dialog behavior, signed installation or provider login. No database migration is required.
+
+References: [Electron external-open security guidance](https://www.electronjs.org/docs/latest/tutorial/security#15-do-not-use-shellopenexternal-with-untrusted-content), [IPC sender validation](https://www.electronjs.org/docs/latest/tutorial/security#17-validate-the-sender-of-all-ipc-messages), and [native message-box options](https://www.electronjs.org/docs/latest/api/dialog#dialogshowmessageboxbrowserwindow-options). Installed Electron type declarations were also checked for sender/frame and dialog APIs.
+
+On 2026-12-07, all **118 tests across four files passed**, along with application/desktop typechecks, the desktop TypeScript build, changed-source/test ESLint, formatting and whitespace checks. The compiled broker module was verified in the existing package output layout. No live OS dialog/browser, OAuth/provider flow, installer packaging/signing, deployment or dependency update was performed.

@@ -48,7 +48,8 @@ export function MoveToProjectDialog({ open, task, onClose }: MoveToProjectDialog
 
   const { data: projectsData } = useQuery({
     queryKey: ["projects-list-move"],
-    queryFn: () => http<{ projects: ProjectOption[] }>("/api/projects?pageSize=100"),
+    queryFn: ({ signal }) =>
+      http<{ projects: ProjectOption[] }>("/api/projects?pageSize=100", { signal }),
     enabled: open,
     staleTime: 60 * 1000,
   });
@@ -66,7 +67,6 @@ export function MoveToProjectDialog({ open, task, onClose }: MoveToProjectDialog
           description: "",
           status: task.status,
           priority: task.priority ?? null,
-          assigneeUserId: task.assigneeUserId ?? null,
           dueDate: task.dueDate ?? null,
           estimateMinutes: task.estimateMinutes ?? null,
           columnId: task.columnId ?? null,

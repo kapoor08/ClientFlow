@@ -1,0 +1,50 @@
+# Human session access policy
+
+CF-022 implementation, 2026-11-23.
+
+`server/auth/session-policy.ts` owns workspace eligibility. `getSessionAccess` loads a Better Auth identity and evaluates this policy; `getServerSession` returns the permitted identity. Its default purpose is `workspace`. A caller cannot obtain an identity-only session by omitting options.
+
+The protected layout uses the same context as APIs and Server Actions. APIs pass a fixed `feature` to `requireAuth` or `getServerSession`; actions bind their feature in server code. Domain services retain membership, module/action permissions, client scope, resource ownership and tenant predicates. Passing this policy does not authorize an arbitrary resource ID or an internal service that accepts a user ID.
+
+## Workspace checks
+
+For an authenticated identity, the guard reads the current user record. Missing, suspended or deleted accounts, and accounts at or beyond their scheduled deletion deadline, are denied. Email, verification and platform-administrator flags come from that read rather than cached cookie fields. Platform administrators use their separate purpose and cannot enter workspace operations.
+
+Workspace requests resolve the active organization through the existing membership/selected-organization resolver, including its SSO provenance check. The selected organization must exist, have both an active flag and active status, and be undeleted. The guard enforces its IP allowlist, required email verification and configured absolute session age. A timeout is measured from session creation, not activity; the exact expiry instant is denied. Null disables the timeout; invalid, zero or negative configured values fail closed.
+
+Current subscription access uses `server/subscription/access.ts`, also used by the machine-credential policy. Workspace operations require subscription access and completed onboarding, with the existing client-role onboarding exemption. Non-client operations require the feature on the current plan. Client scope/permissions remain enforced by their domain boundaries; the existing client exemption from navigation plan-feature gates is preserved. Unknown/missing features fail closed for non-clients.
+
+Global search binds to dashboard access and searches the existing clients/projects/tasks modules, which are available on all current plans; their module read restrictions still apply. CSV exports bind to the requested entity through a server-owned allowlist, so an invoice/team export cannot use files access. Webhook administration and Slack/Teams integration management bind to settings. Provider callbacks/webhooks, cron and API-key endpoints keep their own credential boundaries.
+
+Page feature inference uses `x-pathname`, which middleware overwrites with `request.nextUrl.pathname`. Keep that contract when changing ingress or middleware. API/action features are explicit and cannot be weakened by their source page, submitted form fields, query parameters or JSON options. IP header authenticity still depends on trusted ingress sanitizing forwarded headers; this change does not configure the hosting proxy.
+
+## Explicit purposes and recovery
+
+Purpose names are a fixed allowlist. Callers choose them in server code; they are never forwarded from request input.
+
+| Purpose               | Policy retained                                                                                                       | Narrowly permitted callers/effects                                                                                                                   |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `workspace` (default) | All workspace checks                                                                                                  | Ordinary application data and actions                                                                                                                |
+| `billing`             | Current eligible account, membership/SSO, organization state, IP, verification, session age, settings-management role | Billing page/success and billing API handlers; subscription, feature and onboarding gates are waived for recovery                                    |
+| `onboarding`          | Current eligible account; when an organization exists, SSO/state/IP/verification/session checks                       | Onboarding pages/actions and plans page; permits no organization; waives subscription/feature/onboarding completion                                  |
+| `data-rights`         | Same base checks as onboarding                                                                                        | Personal data export and account-deletion request/status/cancel API; their existing self-service and owner restrictions remain                       |
+| `session-controls`    | Current eligible account                                                                                              | Listing/revoking the caller's sessions; independent of the currently selected workspace                                                              |
+| `workspace-switch`    | Current eligible account                                                                                              | Active-organization switch endpoint; target membership/IP checks remain, and subsequent resource access must pass full workspace policy              |
+| `invitation`          | Current eligible account                                                                                              | Invitation acceptance action; existing token/email/target checks remain; does not grant workspace data access                                        |
+| `authentication`      | Current eligible account                                                                                              | Auth layout, SSO initiation/callback/enrollment and the internal SSO identity check, invitation landing, IP-blocked landing, desktop sign-in handoff |
+| `platform-admin`      | Current eligible account and fresh platform-admin flag                                                                | Platform admin layout/actions/guard and probe endpoint; workspace settings roles grant no platform authority                                         |
+| `sign-out`            | Identity only                                                                                                         | Reserved for explicit sign-out; no business caller currently uses it. Better Auth's native sign-out remains available without workspace eligibility  |
+
+Billing is now restricted to workspace settings managers even with an accessible subscription; ordinary members cannot use billing APIs or pages. Recovery does not waive required email verification, SSO, IP restrictions or an expired organization session. Session controls/switching/invitation/authentication intentionally do not load the current workspace: they support authenticating, leaving or recovering from an inaccessible selected workspace, without authorizing its resources. A fresh account read still applies. For authentication/platform purposes, `getServerSession` maps policy denials to null to preserve their existing missing-session behavior.
+
+The organization SSO resolver explicitly asks for `authentication` when checking session provenance; asking for a workspace session there would recursively invoke the organization resolver. Do not use that identity-only purpose to fetch business data.
+
+## Responses and verification
+
+`SessionAccessError` carries a fixed code, HTTP status, safe application redirect and message. `apiErrorResponse` returns those fields with `Cache-Control: private, no-store`. Workspace layout redirects to the policy destination; SSO denials retain their existing sign-in destination. Server Actions deny before domain effects. Actions that do not catch a policy error use the existing Next error handling; a consistent client-side recovery UI is separate work.
+
+`tests/unit/session-policy.test.ts` exercises the real shared guard, protected layout, Teams connect API and settings action with mocked identity, database execution, organization settings and business effects. It covers equal denials and accepted operations, current account flags, account/org state, IP, verification, absolute age, subscription, onboarding, feature binding, SSO propagation, recovery boundaries, malformed purposes/features, database failure and the alternate API helper. SQL generation uses the real Neon HTTP Drizzle adapter with mocked query execution. `session-policy-wiring.test.ts` inventories direct guards and limits relaxed purposes to reviewed callers; it does not prove every internal data service is safe to expose.
+
+No migration or dependency change is needed. No live account, billing, provider, proxy or browser test is implied by these unit checks. Checks occur at request admission, not under a lock with later business writes. Existing streams are checked when opened, without continuous reauthorization. CF-023 adds authoritative auth-session reads and account lifecycle revocation; see `ACCOUNT_LIFECYCLE_POLICY.md`. Extra account/organization/subscription reads may require future request-scoped optimization; never cache authorization across users or requests.
+
+CF-023 now extends account eligibility to authentication/session creation, native auth requests, revocation and the scheduled-deletion lifecycle; see `ACCOUNT_LIFECYCLE_POLICY.md`. Pending deletion permits normal access only before its deadline. Native auth requests use authoritative session reads, and direct get-session account errors are mapped into this policy's response contract. API-key policy remains separate; no new key scopes, module ACLs, billing grace periods, historical data repair or atomic revocation guarantees are claimed.

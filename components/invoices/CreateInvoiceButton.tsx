@@ -6,9 +6,18 @@ import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CreateInvoiceDialog } from "./CreateInvoiceDialog";
 
-type ClientOption = { id: string; name: string };
-
-export function CreateInvoiceButton({ clients }: { clients: ClientOption[] }) {
+export function CreateInvoiceButton({
+  currencyCode = "USD",
+  taxSeller,
+}: {
+  currencyCode?: string;
+  taxSeller?: {
+    name: string;
+    gstin: string | null;
+    gstStateCode: string | null;
+    gstLegalName: string | null;
+  };
+}) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
 
@@ -25,7 +34,8 @@ export function CreateInvoiceButton({ clients }: { clients: ClientOption[] }) {
           setOpen(false);
           router.refresh();
         }}
-        clients={clients}
+        defaultCurrencyCode={currencyCode}
+        taxSeller={taxSeller}
       />
     </>
   );

@@ -1,6 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { workspaceFetch } from "@/core/infrastructure/workspace-fetch";
+
+import { useCallback, useEffect, useState } from "react";
+import { useSearchHistory, type SearchHistoryItem } from "@/core/search/history";
+import { registerTransitionCleanup } from "@/core/infrastructure/query-transition";
 import { useRouter } from "next/navigation";
 import {
   Search,
@@ -27,29 +31,7 @@ import { cn } from "@/utils/cn";
 
 // ─── History ─────────────────────────────────────────────────────────────────
 
-const HISTORY_KEY = "cf_search_history";
-const MAX_HISTORY = 6;
-
-type HistoryItem = {
-  label: string;
-  subtitle?: string;
-  href: string;
-  type: "client" | "project" | "task" | "nav";
-};
-
-function loadHistory(): HistoryItem[] {
-  if (typeof window === "undefined") return [];
-  try {
-    return JSON.parse(localStorage.getItem(HISTORY_KEY) ?? "[]");
-  } catch {
-    return [];
-  }
-}
-
-function pushHistory(item: HistoryItem) {
-  const prev = loadHistory().filter((h) => h.href !== item.href);
-  localStorage.setItem(HISTORY_KEY, JSON.stringify([item, ...prev].slice(0, MAX_HISTORY)));
-}
+type HistoryItem = SearchHistoryItem;
 
 // ─── Type config ──────────────────────────────────────────────────────────────
 
@@ -112,19 +94,31 @@ function SectionHeader({ children }: { children: React.ReactNode }) {
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
-export function GlobalSearch() {
+type SearchScope = { userId: string; organizationId?: string };
+export function GlobalSearch(props: SearchScope) {
+  return (
+    <ScopedGlobalSearch
+      key={JSON.stringify([props.userId, props.organizationId ?? null])}
+      {...props}
+    />
+  );
+}
+function ScopedGlobalSearch({ userId, organizationId }: SearchScope) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<SearchResult | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [history, setHistory] = useState<HistoryItem[]>([]);
+  const [response, setResponse] = useState<{ term: string; data: SearchResult | null } | null>(
+    null,
+  );
+  const term = query.trim();
+  const searchEnabled = open && term.length >= 2;
+  const results = searchEnabled && response?.term === term ? response.data : null;
+  const loading = searchEnabled && response?.term !== term;
+  const {
+    history,
+    push: pushHistory,
+    remove: removeHistoryItem,
+  } = useSearchHistory(userId, organizationId);
   const router = useRouter();
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // Load history when dialog opens
-  useEffect(() => {
-    if (open) setHistory(loadHistory());
-  }, [open]);
 
   // Ctrl+K shortcut
   useEffect(() => {
@@ -140,51 +134,46 @@ export function GlobalSearch() {
 
   // Debounced search
   useEffect(() => {
-    if (debounceRef.current) clearTimeout(debounceRef.current);
+    if (!searchEnabled) return;
 
-    if (!query || query.trim().length < 2) {
-      setResults(null);
-      setLoading(false);
-      return;
-    }
-
-    setLoading(true);
-    debounceRef.current = setTimeout(async () => {
+    let active = true;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
       try {
-        const res = await fetch(`/api/search?q=${encodeURIComponent(query.trim())}`);
-        if (res.ok) setResults((await res.json()) as SearchResult);
-      } finally {
-        setLoading(false);
+        const res = await workspaceFetch(`/api/search?q=${encodeURIComponent(term)}`, {
+          signal: controller.signal,
+        });
+        if (!active) return;
+        const next = res.ok ? ((await res.json()) as SearchResult) : null;
+        if (active) setResponse({ term, data: next });
+      } catch {
+        if (active) setResponse({ term, data: null });
       }
     }, 300);
 
-    return () => {
-      if (debounceRef.current) clearTimeout(debounceRef.current);
-    };
-  }, [query]);
+    return registerTransitionCleanup(() => {
+      active = false;
+      clearTimeout(timer);
+      controller.abort();
+    });
+  }, [term, searchEnabled]);
 
   const navigate = useCallback(
     (href: string, item: HistoryItem) => {
       pushHistory(item);
       setOpen(false);
       setQuery("");
-      setResults(null);
+      setResponse(null);
       router.push(href);
     },
-    [router],
+    [router, pushHistory],
   );
-
-  function removeHistoryItem(href: string) {
-    const updated = loadHistory().filter((h) => h.href !== href);
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(updated));
-    setHistory(updated);
-  }
 
   function handleClose(val: boolean) {
     setOpen(val);
     if (!val) {
       setQuery("");
-      setResults(null);
+      setResponse(null);
     }
   }
 
@@ -192,8 +181,8 @@ export function GlobalSearch() {
     results &&
     (results.clients.length > 0 || results.projects.length > 0 || results.tasks.length > 0);
 
-  const showEmpty = query.length >= 2 && !loading && !hasResults;
-  const showQuickNav = !query;
+  const showEmpty = searchEnabled && !loading && !hasResults;
+  const showQuickNav = !term;
 
   // Flatten all result items to identify the first one
   const allResults = results
@@ -287,7 +276,6 @@ export function GlobalSearch() {
                             onSelect={() =>
                               navigate(`/clients/${c.id}`, {
                                 label: c.name,
-                                subtitle: c.company ?? undefined,
                                 href: `/clients/${c.id}`,
                                 type: "client",
                               })
@@ -334,7 +322,6 @@ export function GlobalSearch() {
                               onSelect={() =>
                                 navigate(`/projects/${p.id}`, {
                                   label: p.name,
-                                  subtitle: p.clientName,
                                   href: `/projects/${p.id}`,
                                   type: "project",
                                 })
@@ -383,10 +370,9 @@ export function GlobalSearch() {
                             <CommandItem
                               key={t.id}
                               onSelect={() =>
-                                navigate(`/tasks?task=${t.refNumber ?? t.id}`, {
+                                navigate(`/tasks?task=${encodeURIComponent(t.refNumber ?? t.id)}`, {
                                   label: t.title,
-                                  subtitle: t.projectName ?? undefined,
-                                  href: `/tasks?task=${t.refNumber ?? t.id}`,
+                                  href: `/tasks?task=${encodeURIComponent(t.refNumber ?? t.id)}`,
                                   type: "task",
                                 })
                               }
@@ -487,15 +473,11 @@ export function GlobalSearch() {
                           </div>
                           <div className="min-w-0 flex-1">
                             <p className="truncate text-sm font-medium">{item.label}</p>
-                            {item.subtitle && (
-                              <p className="text-muted-foreground truncate text-xs">
-                                {item.subtitle}
-                              </p>
-                            )}
                           </div>
                           <TypeBadge type={item.type} />
                           <button
                             type="button"
+                            aria-label={`Remove ${item.label} from recent items`}
                             onClick={(e) => {
                               e.stopPropagation();
                               removeHistoryItem(item.href);

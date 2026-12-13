@@ -44,7 +44,7 @@ export async function resubscribeAction(token: string): Promise<ActionResult> {
 
 /**
  * Log only a short hash of the email - we don't want raw addresses in Vercel
- * logs / Sentry breadcrumbs, but we do want enough to correlate support tickets.
+ * application logs, but we do want enough to correlate support tickets.
  */
 function hashEmail(email: string): string {
   let h = 5381;

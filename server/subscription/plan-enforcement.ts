@@ -1,7 +1,8 @@
+import { dbForTenant } from "@/server/db/tenant-db";
 import "server-only";
 
 import { and, count, eq, isNull } from "drizzle-orm";
-import { db } from "@/server/db/client";
+
 import {
   clients,
   projects,
@@ -12,7 +13,7 @@ import {
   organizationCurrentSubscriptions,
 } from "@/db/schema";
 import { getPlanLimits } from "@/config/plan-limits";
-import { checkMonthlyUsage, incrementMonthlyUsage } from "@/server/subscription/usage";
+import { checkMonthlyUsage } from "@/server/subscription/usage";
 
 // ─── Error ────────────────────────────────────────────────────────────────────
 
@@ -38,7 +39,8 @@ export class PlanLimitError extends Error {
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 async function getOrgPlanCode(organizationId: string): Promise<string> {
-  const [row] = await db
+  const tenantDb = dbForTenant(organizationId);
+  const [row] = await tenantDb
     .select({ code: plans.code })
     .from(organizationCurrentSubscriptions)
     .innerJoin(subscriptions, eq(organizationCurrentSubscriptions.subscriptionId, subscriptions.id))
@@ -60,7 +62,8 @@ export type CapStatus = {
 const UNLIMITED: CapStatus = { used: 0, limit: null, atLimit: false };
 
 async function countActiveClients(organizationId: string): Promise<number> {
-  const [{ total }] = await db
+  const tenantDb = dbForTenant(organizationId);
+  const [{ total }] = await tenantDb
     .select({ total: count() })
     .from(clients)
     .where(and(eq(clients.organizationId, organizationId), isNull(clients.deletedAt)));
@@ -68,7 +71,8 @@ async function countActiveClients(organizationId: string): Promise<number> {
 }
 
 async function countActiveProjects(organizationId: string): Promise<number> {
-  const [{ total }] = await db
+  const tenantDb = dbForTenant(organizationId);
+  const [{ total }] = await tenantDb
     .select({ total: count() })
     .from(projects)
     .where(and(eq(projects.organizationId, organizationId), isNull(projects.deletedAt)));
@@ -76,7 +80,8 @@ async function countActiveProjects(organizationId: string): Promise<number> {
 }
 
 async function countActiveMembers(organizationId: string): Promise<number> {
-  const [{ total }] = await db
+  const tenantDb = dbForTenant(organizationId);
+  const [{ total }] = await tenantDb
     .select({ total: count() })
     .from(organizationMemberships)
     .where(
@@ -119,7 +124,8 @@ export async function enforceClientCap(organizationId: string): Promise<void> {
   const limit = getPlanLimits(planCode).clients;
   if (limit === null) return;
 
-  const [{ total }] = await db
+  const tenantDb = dbForTenant(organizationId);
+  const [{ total }] = await tenantDb
     .select({ total: count() })
     .from(clients)
     .where(and(eq(clients.organizationId, organizationId), isNull(clients.deletedAt)));
@@ -137,7 +143,8 @@ export async function enforceProjectCap(organizationId: string): Promise<void> {
   const limit = getPlanLimits(planCode).projects;
   if (limit === null) return;
 
-  const [{ total }] = await db
+  const tenantDb = dbForTenant(organizationId);
+  const [{ total }] = await tenantDb
     .select({ total: count() })
     .from(projects)
     .where(and(eq(projects.organizationId, organizationId), isNull(projects.deletedAt)));
@@ -158,7 +165,8 @@ export async function enforceFilesPerProjectCap(
   const limit = getPlanLimits(planCode).filesPerProject;
   if (limit === null) return;
 
-  const [{ total }] = await db
+  const tenantDb = dbForTenant(organizationId);
+  const [{ total }] = await tenantDb
     .select({ total: count() })
     .from(projectFiles)
     .where(eq(projectFiles.projectId, projectId));
@@ -176,7 +184,8 @@ export async function enforceMemberCap(organizationId: string): Promise<void> {
   const limit = getPlanLimits(planCode).teamMembers;
   if (limit === null) return;
 
-  const [{ total }] = await db
+  const tenantDb = dbForTenant(organizationId);
+  const [{ total }] = await tenantDb
     .select({ total: count() })
     .from(organizationMemberships)
     .where(
@@ -214,8 +223,7 @@ async function enforceMonthlyLimit(
   const limit = limitByKey[featureKey];
 
   if (limit === null) {
-    // Unlimited - increment async and continue
-    incrementMonthlyUsage(organizationId, featureKey).catch(console.error);
+    // Admission and recording happen with the domain INSERT in PostgreSQL.
     return null;
   }
 
@@ -237,9 +245,6 @@ async function enforceMonthlyLimit(
       },
     );
   }
-
-  // Increment after the check passes
-  incrementMonthlyUsage(organizationId, featureKey).catch(console.error);
 
   if (usage.isWarning) {
     return {

@@ -1,3 +1,4 @@
+import { paginationForPage } from "@/schemas/pagination";
 import { ListPageLayout } from "@/components/layout/templates/ListPageLayout";
 import { InvitationsTable } from "@/components/tables/InvitationsTable";
 import { SendInviteModal } from "@/components/invitations";
@@ -11,9 +12,18 @@ type InvitationsPageProps = {
 };
 
 const InvitationsPage = async ({ searchParams }: InvitationsPageProps) => {
-  const session = await getServerSession();
-  const { q, status, sort, order, dateFrom, dateTo, page, pageSize } =
-    invitationsSearchParamsCache.parse(await searchParams);
+  const session = await getServerSession({ feature: "teams" });
+  const {
+    q,
+    status,
+    sort,
+    order,
+    dateFrom,
+    dateTo,
+    page: requestedPage,
+    pageSize: requestedPageSize,
+  } = invitationsSearchParamsCache.parse(await searchParams);
+  const { page, pageSize } = paginationForPage(requestedPage, requestedPageSize);
 
   const result = await listInvitationsForOrg(session!.user.id, {
     query: q,
@@ -31,22 +41,10 @@ const InvitationsPage = async ({ searchParams }: InvitationsPageProps) => {
   // Serialize Dates to ISO strings for client component
   const initialInvitations = result.invitations.map((inv) => ({
     ...inv,
-    expiresAt:
-      inv.expiresAt instanceof Date
-        ? inv.expiresAt.toISOString()
-        : inv.expiresAt,
-    acceptedAt:
-      inv.acceptedAt instanceof Date
-        ? inv.acceptedAt.toISOString()
-        : inv.acceptedAt,
-    revokedAt:
-      inv.revokedAt instanceof Date
-        ? inv.revokedAt.toISOString()
-        : inv.revokedAt,
-    createdAt:
-      inv.createdAt instanceof Date
-        ? inv.createdAt.toISOString()
-        : inv.createdAt,
+    expiresAt: inv.expiresAt instanceof Date ? inv.expiresAt.toISOString() : inv.expiresAt,
+    acceptedAt: inv.acceptedAt instanceof Date ? inv.acceptedAt.toISOString() : inv.acceptedAt,
+    revokedAt: inv.revokedAt instanceof Date ? inv.revokedAt.toISOString() : inv.revokedAt,
+    createdAt: inv.createdAt instanceof Date ? inv.createdAt.toISOString() : inv.createdAt,
   }));
 
   return (
@@ -55,10 +53,7 @@ const InvitationsPage = async ({ searchParams }: InvitationsPageProps) => {
       description={`Manage team invitations for ${result.access.organizationName}`}
       action={result.access.canWrite ? <SendInviteModal /> : undefined}
     >
-      <InvitationsTable
-        initialInvitations={initialInvitations}
-        pagination={result.pagination}
-      />
+      <InvitationsTable initialInvitations={initialInvitations} pagination={result.pagination} />
     </ListPageLayout>
   );
 };

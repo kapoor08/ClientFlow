@@ -98,7 +98,7 @@ const AppShell = ({
               {orgs && orgs.length > 1 && activeOrgId && (
                 <OrgSwitcher orgs={orgs} activeOrgId={activeOrgId} />
               )}
-              <GlobalSearch />
+              <GlobalSearch userId={user.id} organizationId={activeOrgId} />
             </div>
             <div className="flex items-center gap-2">
               <NotificationBell />

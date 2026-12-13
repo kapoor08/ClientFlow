@@ -1,5 +1,7 @@
 "use client";
 
+import { workspaceFetch } from "@/core/infrastructure/workspace-fetch";
+
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -83,8 +85,11 @@ export function UptimeCalendar({ components }: Props) {
     const endDatePart = endDateIso.slice(0, 10);
 
     let cancelled = false;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Mark the external uptime request pending when the selected component/window changes.
     setIsLoading(true);
-    fetch(`/api/uptime?componentId=${encodeURIComponent(selected.id)}&endDate=${endDatePart}`)
+    workspaceFetch(
+      `/api/uptime?componentId=${encodeURIComponent(selected.id)}&endDate=${endDatePart}`,
+    )
       .then((res) => res.json())
       .then((body) => {
         if (cancelled) return;

@@ -1,3 +1,4 @@
+import { withWorkspaceRequest } from "@/server/auth/workspace-scope";
 import IORedis from "ioredis";
 import { requireAuth, apiErrorResponse } from "@/server/api/helpers";
 import { notifChannel } from "@/server/notifications/stream";
@@ -6,9 +7,9 @@ export const dynamic = "force-dynamic";
 // Vercel Hobby: 60s max. Pro: 300s. Client auto-reconnects via EventSource.
 export const maxDuration = 55;
 
-export async function GET() {
+export const GET = withWorkspaceRequest(async function GET() {
   try {
-    const { userId } = await requireAuth();
+    const { userId } = await requireAuth({ feature: "notifications" });
     const encoder = new TextEncoder();
 
     // One dedicated ioredis connection per SSE request (subscribe mode locks the
@@ -66,4 +67,4 @@ export async function GET() {
   } catch (err) {
     return apiErrorResponse(err);
   }
-}
+});

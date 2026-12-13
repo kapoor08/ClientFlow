@@ -1,3 +1,4 @@
+import { paginationForPage } from "@/schemas/pagination";
 import { adminContactSearchParamsCache } from "@/schemas/admin/support";
 import { listAdminContactSubmissions } from "@/server/admin/support";
 import AdminContactSubmissionsPage from "./index";
@@ -7,9 +8,13 @@ export default async function Page({
 }: {
   searchParams: Promise<Record<string, string | string[]>>;
 }) {
-  const { q, page, pageSize, status } = adminContactSearchParamsCache.parse(
-    await searchParams,
-  );
+  const {
+    q,
+    page: requestedPage,
+    pageSize: requestedPageSize,
+    status,
+  } = adminContactSearchParamsCache.parse(await searchParams);
+  const { page, pageSize } = paginationForPage(requestedPage, requestedPageSize);
 
   const result = await listAdminContactSubmissions({
     query: q || undefined,

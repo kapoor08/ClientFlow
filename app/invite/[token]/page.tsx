@@ -83,7 +83,7 @@ export default async function InviteAcceptPage({ params, searchParams }: Props) 
   }
 
   // Valid invite - require login
-  const session = await getServerSession();
+  const session = await getServerSession({ action: "authentication" });
   if (!session) {
     redirect(`/auth/sign-in?redirectTo=/invite/${token}`);
   }

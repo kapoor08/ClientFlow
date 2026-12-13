@@ -1,5 +1,7 @@
 "use client";
 
+import { workspaceFetch } from "@/core/infrastructure/workspace-fetch";
+
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -32,7 +34,7 @@ export function GstinSection({ initialGstin, initialGstLegalName, initialGstStat
     e.preventDefault();
     setSaving(true);
     try {
-      const res = await fetch("/api/settings/gst", {
+      const res = await workspaceFetch("/api/settings/gst", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

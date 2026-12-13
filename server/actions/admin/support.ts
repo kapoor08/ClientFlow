@@ -1,17 +1,11 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { z } from "zod";
 import { db } from "@/server/db/client";
-import { contactSubmissions, supportTickets } from "@/db/schema";
-import { eq, sql } from "drizzle-orm";
+import { contactSubmissions } from "@/db/schema";
+import { eq } from "drizzle-orm";
 import { guardAdmin } from "@/server/auth/admin-guard";
-import { getServerSession } from "@/server/auth/session";
-import {
-  addTicketMessage,
-  assignTicket,
-  updateTicketStatus,
-} from "@/server/support";
+import { replyToSupportTicketAsAdmin, assignTicket, updateTicketStatus } from "@/server/support";
 import {
   adminReplySchema,
   assignTicketSchema,
@@ -19,24 +13,17 @@ import {
   updateTicketStatusSchema,
 } from "@/schemas/admin/support";
 
-async function getAdminUserId(): Promise<string | null> {
-  const session = await getServerSession();
-  return session?.user?.isPlatformAdmin ? session.user.id : null;
-}
-
-export async function adminReplyAction(
-  values: unknown,
-): Promise<{ error?: string }> {
+export async function adminReplyAction(values: unknown): Promise<{ error?: string }> {
   const admin = await guardAdmin();
   if (!admin) return { error: "Forbidden" };
 
   const parsed = adminReplySchema.safeParse(values);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Invalid input" };
 
-  const { ticketId, body, isInternal } = parsed.data;
+  const { ticketId } = parsed.data;
 
   try {
-    await addTicketMessage(ticketId, admin.user.id, "admin", body, isInternal);
+    await replyToSupportTicketAsAdmin(parsed.data);
     revalidatePath(`/admin/support/${ticketId}`);
     return {};
   } catch {
@@ -44,9 +31,7 @@ export async function adminReplyAction(
   }
 }
 
-export async function updateTicketStatusAction(
-  values: unknown,
-): Promise<{ error?: string }> {
+export async function updateTicketStatusAction(values: unknown): Promise<{ error?: string }> {
   const admin = await guardAdmin();
   if (!admin) return { error: "Forbidden" };
 
@@ -65,9 +50,7 @@ export async function updateTicketStatusAction(
   }
 }
 
-export async function assignTicketAction(
-  values: unknown,
-): Promise<{ error?: string }> {
+export async function assignTicketAction(values: unknown): Promise<{ error?: string }> {
   const admin = await guardAdmin();
   if (!admin) return { error: "Forbidden" };
 
@@ -85,9 +68,7 @@ export async function assignTicketAction(
   }
 }
 
-export async function processContactSubmissionAction(
-  values: unknown,
-): Promise<{ error?: string }> {
+export async function processContactSubmissionAction(values: unknown): Promise<{ error?: string }> {
   const admin = await guardAdmin();
   if (!admin) return { error: "Forbidden" };
 

@@ -1,5 +1,8 @@
 "use client";
 
+import { workspaceFetch } from "@/core/infrastructure/workspace-fetch";
+import { getDocumentWorkspaceId } from "@/core/infrastructure/workspace-fetch";
+
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { CheckCircle2, AlertCircle, Send, Slack, Trash2, Unplug } from "lucide-react";
@@ -66,7 +69,7 @@ export function SlackIntegrationCard({ integration, canManage, connected, error 
 
   async function handleDisconnect() {
     startTransition(async () => {
-      const res = await fetch("/api/integrations/slack/disconnect", { method: "POST" });
+      const res = await workspaceFetch("/api/integrations/slack/disconnect", { method: "POST" });
       if (res.ok) {
         toast.success("Slack disconnected.");
         setConfirmOpen(false);
@@ -81,7 +84,7 @@ export function SlackIntegrationCard({ integration, canManage, connected, error 
   async function handleTest() {
     setIsTesting(true);
     try {
-      const res = await fetch("/api/integrations/slack/test", { method: "POST" });
+      const res = await workspaceFetch("/api/integrations/slack/test", { method: "POST" });
       if (res.ok) {
         toast.success(`Test message sent to ${formatChannel(integration?.channelName ?? null)}.`);
       } else {
@@ -169,7 +172,19 @@ export function SlackIntegrationCard({ integration, canManage, connected, error 
                 className="cursor-pointer"
               >
                 {canManage ? (
-                  <a href="/api/integrations/slack/install">
+                  <a
+                    href="/api/integrations/slack/install"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      const workspace = getDocumentWorkspaceId();
+                      window.location.assign(
+                        new URL(
+                          `/api/integrations/slack/install?_workspace=${encodeURIComponent(workspace ?? "")}`,
+                          window.location.origin,
+                        ).href,
+                      );
+                    }}
+                  >
                     <Slack size={13} /> Add to Slack
                   </a>
                 ) : (

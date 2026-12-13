@@ -1,8 +1,6 @@
-import {
-  createSearchParamsCache,
-  parseAsInteger,
-  parseAsString,
-} from "nuqs/server";
+import { parsePageNumber, parsePageSize } from "@/utils/pagination-search";
+import { DEFAULT_PAGE_SIZE } from "@/config/pagination";
+import { createSearchParamsCache, parseAsString } from "nuqs/server";
 
 export const invoicesSearchParamsCache = createSearchParamsCache({
   q: parseAsString.withDefault(""),
@@ -11,6 +9,6 @@ export const invoicesSearchParamsCache = createSearchParamsCache({
   order: parseAsString.withDefault("desc"),
   dateFrom: parseAsString.withDefault(""),
   dateTo: parseAsString.withDefault(""),
-  page: parseAsInteger.withDefault(1),
-  pageSize: parseAsInteger.withDefault(20),
+  page: parsePageNumber.withDefault(1),
+  pageSize: parsePageSize.withDefault(DEFAULT_PAGE_SIZE),
 });

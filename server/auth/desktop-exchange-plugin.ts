@@ -48,6 +48,8 @@ export const desktopExchangePlugin = () => ({
         }
 
         const session = await ctx.context.internalAdapter.createSession(payload.userId);
+        if (!session)
+          throw new APIError("UNAUTHORIZED", { message: "Session creation was denied." });
         await setSessionCookie(ctx, { session, user: userResult });
 
         return ctx.json({ ok: true });

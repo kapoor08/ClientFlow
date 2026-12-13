@@ -3,12 +3,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "@/utils/cn";
-import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -18,11 +13,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   Command,
   CommandEmpty,
@@ -70,7 +61,7 @@ const TAG_OPTIONS = TASK_TAG_OPTIONS;
 
 function SectionLabel({ children }: { children: React.ReactNode }) {
   return (
-    <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+    <h3 className="text-muted-foreground text-xs font-semibold tracking-wider uppercase">
       {children}
     </h3>
   );
@@ -105,12 +96,12 @@ function MultiSelectPopover({
         <button
           type="button"
           className={cn(
-            "flex h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-background px-3 py-2 text-sm transition-colors cursor-pointer hover:border-foreground/50",
+            "border-input bg-background hover:border-foreground/50 flex h-9 w-full cursor-pointer items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm transition-colors",
             selected.length > 0 ? "text-foreground" : "text-muted-foreground",
           )}
         >
           <span className="truncate">{label}</span>
-          <ChevronDown size={14} className="shrink-0 text-muted-foreground" />
+          <ChevronDown size={14} className="text-muted-foreground shrink-0" />
         </button>
       </PopoverTrigger>
       <PopoverContent className="w-56 p-0" align="start">
@@ -128,10 +119,14 @@ function MultiSelectPopover({
                     onSelect={() => onToggle(opt.value)}
                     className="cursor-pointer gap-2"
                   >
-                    <div className={cn(
-                      "flex h-4 w-4 shrink-0 items-center justify-center rounded border",
-                      isSelected ? "border-primary bg-primary text-primary-foreground" : "border-border",
-                    )}>
+                    <div
+                      className={cn(
+                        "flex h-4 w-4 shrink-0 items-center justify-center rounded border",
+                        isSelected
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "border-border",
+                      )}
+                    >
                       {isSelected && <Check size={10} />}
                     </div>
                     {opt.label}
@@ -158,16 +153,20 @@ function SelectedChips({
 }) {
   if (!selected.length) return null;
   return (
-    <div className="flex flex-wrap gap-1 mt-1.5">
+    <div className="mt-1.5 flex flex-wrap gap-1">
       {selected.map((val) => {
         const label = options.find((o) => o.value === val)?.label ?? val;
         return (
           <span
             key={val}
-            className="flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary"
+            className="bg-primary/10 text-primary flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
           >
             {label}
-            <button type="button" onClick={() => onRemove(val)} className="cursor-pointer hover:text-danger">
+            <button
+              type="button"
+              onClick={() => onRemove(val)}
+              className="hover:text-danger cursor-pointer"
+            >
               <X size={10} />
             </button>
           </span>
@@ -179,25 +178,21 @@ function SelectedChips({
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 
-export function FiltersDrawer({
-  open,
-  onClose,
-  filters,
-  onChange,
-}: FiltersDrawerProps) {
+export function FiltersDrawer({ open, onClose, filters, onChange }: FiltersDrawerProps) {
   const [memberSearch, setMemberSearch] = useState("");
   const [assigneeOpen, setAssigneeOpen] = useState(false);
 
   const { data: projectsData } = useQuery({
     queryKey: ["projects-filter-list"],
-    queryFn: () => http<{ projects: ProjectOption[] }>("/api/projects?pageSize=100"),
+    queryFn: ({ signal }) =>
+      http<{ projects: ProjectOption[] }>("/api/projects?pageSize=100", { signal }),
     enabled: open,
     staleTime: 60 * 1000,
   });
 
   const { data: teamData } = useQuery({
     queryKey: ["team-filter-list"],
-    queryFn: () => http<{ members: MemberOption[] }>("/api/team"),
+    queryFn: ({ signal }) => http<{ members: MemberOption[] }>("/api/team", { signal }),
     enabled: open,
     staleTime: 60 * 1000,
   });
@@ -236,7 +231,9 @@ export function FiltersDrawer({
 
   function toggleAssignee(userId: string) {
     const current = filters.assigneeUserIds ?? [];
-    const next = current.includes(userId) ? current.filter((id) => id !== userId) : [...current, userId];
+    const next = current.includes(userId)
+      ? current.filter((id) => id !== userId)
+      : [...current, userId];
     onChange({ ...filters, assigneeUserIds: next.length ? next : undefined });
   }
 
@@ -260,23 +257,24 @@ export function FiltersDrawer({
 
   return (
     <Sheet open={open} onOpenChange={(v) => !v && onClose()}>
-      <SheetContent side="right" className="w-80 sm:w-96 overflow-y-auto">
-        <SheetHeader className="pb-4 border-b border-border">
+      <SheetContent side="right" className="w-80 overflow-y-auto sm:w-96">
+        <SheetHeader className="border-border border-b pb-4">
           <SheetTitle>Filters</SheetTitle>
         </SheetHeader>
 
-        <div className="p-5 space-y-5">
-
+        <div className="space-y-5 p-5">
           {/* Project + Priority - same row */}
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <SectionLabel>Project</SectionLabel>
               <Select value={filters.projectId ?? "all"} onValueChange={handleProjectChange}>
-                <SelectTrigger className="cursor-pointer w-full">
+                <SelectTrigger className="w-full cursor-pointer">
                   <SelectValue placeholder="All projects" />
                 </SelectTrigger>
                 <SelectContent position="popper" side="bottom" align="start">
-                  <SelectItem value="all" className="cursor-pointer">All</SelectItem>
+                  <SelectItem value="all" className="cursor-pointer">
+                    All
+                  </SelectItem>
                   {projects.map((p) => (
                     <SelectItem key={p.id} value={p.id} className="cursor-pointer">
                       {p.name}
@@ -289,11 +287,13 @@ export function FiltersDrawer({
             <div className="space-y-1.5">
               <SectionLabel>Priority</SectionLabel>
               <Select value={filters.priority ?? "all"} onValueChange={handlePriorityChange}>
-                <SelectTrigger className="cursor-pointer w-full">
+                <SelectTrigger className="w-full cursor-pointer">
                   <SelectValue placeholder="Any" />
                 </SelectTrigger>
                 <SelectContent position="popper" side="bottom" align="start">
-                  <SelectItem value="all" className="cursor-pointer">Any</SelectItem>
+                  <SelectItem value="all" className="cursor-pointer">
+                    Any
+                  </SelectItem>
                   {PRIORITY_OPTIONS.map((opt) => (
                     <SelectItem key={opt.value} value={opt.value} className="cursor-pointer">
                       {opt.label}
@@ -331,9 +331,7 @@ export function FiltersDrawer({
                   onChange({
                     ...filters,
                     dueDateRange:
-                      range.from || range.to
-                        ? { from: range.from, to: range.to }
-                        : undefined,
+                      range.from || range.to ? { from: range.from, to: range.to } : undefined,
                   })
                 }
                 align="start"
@@ -365,7 +363,7 @@ export function FiltersDrawer({
                 <button
                   type="button"
                   className={cn(
-                    "flex h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-background px-3 py-2 text-sm transition-colors cursor-pointer hover:border-foreground/50",
+                    "border-input bg-background hover:border-foreground/50 flex h-9 w-full cursor-pointer items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm transition-colors",
                     (filters.assigneeUserIds?.length ?? 0) > 0
                       ? "text-foreground"
                       : "text-muted-foreground",
@@ -378,7 +376,7 @@ export function FiltersDrawer({
                         ? (assigneeLabels[0] ?? "1 selected")
                         : `${filters.assigneeUserIds!.length} selected`}
                   </span>
-                  <ChevronDown size={14} className="shrink-0 text-muted-foreground" />
+                  <ChevronDown size={14} className="text-muted-foreground shrink-0" />
                 </button>
               </PopoverTrigger>
               <PopoverContent className="w-72 p-2" align="start">
@@ -388,9 +386,9 @@ export function FiltersDrawer({
                   onChange={(e) => setMemberSearch(e.target.value)}
                   className="mb-2 h-8 text-xs"
                 />
-                <div className="max-h-52 overflow-y-auto space-y-0.5">
+                <div className="max-h-52 space-y-0.5 overflow-y-auto">
                   {filteredMembers.length === 0 && (
-                    <p className="py-3 text-center text-xs text-muted-foreground">
+                    <p className="text-muted-foreground py-3 text-center text-xs">
                       No members found.
                     </p>
                   )}
@@ -402,23 +400,27 @@ export function FiltersDrawer({
                         type="button"
                         onClick={() => toggleAssignee(m.userId)}
                         className={cn(
-                          "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors cursor-pointer",
+                          "flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors",
                           isSelected
                             ? "bg-secondary text-foreground font-medium"
                             : "hover:bg-secondary/50 text-muted-foreground",
                         )}
                       >
-                        <div className={cn(
-                          "flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[9px] font-semibold",
-                          isSelected ? "bg-primary text-primary-foreground" : "bg-brand-100 text-primary",
-                        )}>
+                        <div
+                          className={cn(
+                            "flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[9px] font-semibold",
+                            isSelected
+                              ? "bg-primary text-primary-foreground"
+                              : "bg-brand-100 text-primary",
+                          )}
+                        >
                           {getInitials(m.name)}
                         </div>
                         <div className="min-w-0 flex-1">
-                          <p className="truncate text-foreground">{m.name}</p>
-                          <p className="truncate text-muted-foreground">{m.email}</p>
+                          <p className="text-foreground truncate">{m.name}</p>
+                          <p className="text-muted-foreground truncate">{m.email}</p>
                         </div>
-                        {isSelected && <Check size={11} className="shrink-0 text-primary" />}
+                        {isSelected && <Check size={11} className="text-primary shrink-0" />}
                       </button>
                     );
                   })}
@@ -428,19 +430,19 @@ export function FiltersDrawer({
 
             {/* Selected assignee chips */}
             {(filters.assigneeUserIds?.length ?? 0) > 0 && (
-              <div className="flex flex-wrap gap-1 mt-1.5">
+              <div className="mt-1.5 flex flex-wrap gap-1">
                 {filters.assigneeUserIds!.map((id) => {
                   const m = allMembers.find((m) => m.userId === id);
                   return (
                     <span
                       key={id}
-                      className="flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary"
+                      className="bg-primary/10 text-primary flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
                     >
                       {m?.name ?? id}
                       <button
                         type="button"
                         onClick={() => toggleAssignee(id)}
-                        className="cursor-pointer hover:text-danger"
+                        className="hover:text-danger cursor-pointer"
                       >
                         <X size={10} />
                       </button>

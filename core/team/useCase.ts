@@ -15,12 +15,10 @@ export const teamKeys = {
   list: () => [...teamKeys.all, "list"] as const,
 };
 
-export function useTeamMembers(
-  initialData?: TeamListResponse,
-): UseQueryResult<TeamListResponse> {
+export function useTeamMembers(initialData?: TeamListResponse): UseQueryResult<TeamListResponse> {
   return useQuery({
     queryKey: teamKeys.list(),
-    queryFn: listTeamMembers,
+    queryFn: ({ signal }) => listTeamMembers({ signal }),
     staleTime: 60 * 1000,
     initialData,
   });
@@ -38,11 +36,7 @@ export function useUpdateMemberRole(): UseMutationResult<
   });
 }
 
-export function useSuspendMember(): UseMutationResult<
-  void,
-  HttpError,
-  { membershipId: string }
-> {
+export function useSuspendMember(): UseMutationResult<void, HttpError, { membershipId: string }> {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ membershipId }) => suspendMember(membershipId),
@@ -62,11 +56,7 @@ export function useReactivateMember(): UseMutationResult<
   });
 }
 
-export function useRemoveMember(): UseMutationResult<
-  void,
-  HttpError,
-  { membershipId: string }
-> {
+export function useRemoveMember(): UseMutationResult<void, HttpError, { membershipId: string }> {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ membershipId }) => removeMember(membershipId),

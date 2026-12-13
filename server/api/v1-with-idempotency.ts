@@ -1,54 +1,92 @@
 import "server-only";
-
 import { NextResponse } from "next/server";
-import { lookupIdempotencyKey, recordIdempotentResponse } from "@/server/api/idempotency";
+import type { BatchItem } from "drizzle-orm/batch";
+import {
+  claimIdempotencyKey,
+  commitIdempotentMutation,
+  releaseIdempotencyClaim,
+  idempotencyUnavailable,
+  type IdempotencyResponse,
+} from "@/server/api/idempotency";
 import { ApiError } from "@/server/api/helpers";
+import { databaseQuotaError } from "@/server/subscription/quota-error";
+import { createIdempotencyFingerprint, type IdempotencyOperation } from "./idempotency-fingerprint";
 
-const MAX_KEY_LENGTH = 200;
+export type IdempotencyExecution = {
+  commit(mutation: BatchItem<"pg">, response: IdempotencyResponse): Promise<void>;
+};
+const json = (response: IdempotencyResponse, replayed = false) =>
+  NextResponse.json(response.body, {
+    status: response.status,
+    headers: {
+      "Cache-Control": "private, no-store",
+      ...(replayed ? { "idempotency-replayed": "true" } : {}),
+    },
+  });
 
-/**
- * Wraps a v1 mutating handler with Idempotency-Key support. Reads the header,
- * looks up the cached response if present, otherwise runs the handler and
- * records its response so the next request with the same key short-circuits.
- *
- * Sends `Idempotency-Replayed: true` on cached responses so clients can tell
- * a replay from a fresh execution.
- *
- * Use:
- *   return withIdempotency(request, organizationId, async () => {
- *     const result = await createClientV1(...);
- *     return { status: 201, body: result };
- *   });
- */
+/** A keyed handler must submit its unexecuted business write through execution.commit. */
 export async function withIdempotency<T>(
   request: Request,
   organizationId: string,
   rawBody: string,
-  handler: () => Promise<{ status: number; body: T }>,
+  handler: (execution?: IdempotencyExecution) => Promise<{ status: number; body: T }>,
+  operation: IdempotencyOperation,
 ): Promise<NextResponse> {
   const key = request.headers.get("idempotency-key");
-
-  if (!key) {
-    // No key supplied - run the handler unprotected. Mutating without an
-    // idempotency key is allowed but the client takes the risk of duplicate
-    // creates on retry.
-    const { status, body } = await handler();
-    return NextResponse.json(body, { status });
-  }
-
-  if (key.length > MAX_KEY_LENGTH) {
-    throw new ApiError(`Idempotency-Key must be ${MAX_KEY_LENGTH} characters or fewer.`, 400);
-  }
-
-  const cached = await lookupIdempotencyKey<T>(organizationId, key, rawBody);
-  if (cached.kind === "cached") {
-    return NextResponse.json(cached.body, {
-      status: cached.status,
-      headers: { "idempotency-replayed": "true" },
+  if (key === null) return json(await handler());
+  if (!key.trim() || key.length > 200)
+    throw new ApiError("Idempotency-Key must contain 1 to 200 characters.", 400);
+  if (request.method !== operation?.method)
+    throw new ApiError(
+      "Request method does not match the idempotency operation.",
+      400,
+      "INVALID_IDEMPOTENCY_REQUEST",
+    );
+  const fingerprint = createIdempotencyFingerprint(operation, rawBody);
+  const resolution = await claimIdempotencyKey(organizationId, key, fingerprint);
+  if (resolution.kind === "cached") return json(resolution, true);
+  let submitted = false;
+  let committed: IdempotencyResponse | undefined;
+  try {
+    await handler({
+      commit: async (mutation, response) => {
+        if (submitted) throw idempotencyUnavailable();
+        // Validate and canonicalize JSON before any write, so committed replay is exact.
+        const prepared = json(response);
+        const canonical = {
+          status: response.status,
+          body: JSON.parse(await prepared.text()) as unknown,
+        };
+        submitted = true;
+        await commitIdempotentMutation(resolution.claim, mutation, canonical);
+        committed = canonical;
+      },
     });
+    if (!committed) throw idempotencyUnavailable();
+    return json(committed);
+  } catch (error) {
+    if (committed) return json(committed);
+    const quota = submitted ? databaseQuotaError(error) : undefined;
+    if (quota) {
+      // The explicit PostgreSQL exception proves the whole submitted batch
+      // rolled back, including mutation, usage and cached response.
+      try {
+        await releaseIdempotencyClaim(resolution.claim);
+      } catch {
+        throw idempotencyUnavailable();
+      }
+      throw quota;
+    }
+    if (!submitted) {
+      try {
+        await releaseIdempotencyClaim(resolution.claim);
+      } catch {
+        throw idempotencyUnavailable();
+      }
+      throw error;
+    }
+    // A failed/ambiguous HTTP acknowledgement never releases the lease. The next
+    // request either replays the atomic commit or safely reclaims after expiry.
+    throw idempotencyUnavailable();
   }
-
-  const { status, body } = await handler();
-  await recordIdempotentResponse(organizationId, key, rawBody, status, body);
-  return NextResponse.json(body, { status });
 }

@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
 import type Stripe from "stripe";
+// Helper compatibility checks only. The signed HTTP boundary is covered by
+// billing-webhook-route.test.ts; persistence/replay has real-database coverage.
 import {
   getSubscriptionPeriod,
   getSubscriptionIdFromInvoice,
@@ -93,12 +95,10 @@ describe("getSubscriptionPeriod", () => {
 });
 
 // ─── getSubscriptionIdFromInvoice ─────────────────────────────────────────────
-// Same cross-version concern for invoices: Stripe 2026+ nests the subscription
-// ID under `parent.subscription_item.subscription`, older versions put it at
-// `invoice.subscription`.
+// Current SDK, cached parent shapes and expanded/legacy references.
 
 describe("getSubscriptionIdFromInvoice", () => {
-  it("reads from parent.subscription_item.subscription (Stripe 2026+)", () => {
+  it("reads from cached parent.subscription_item.subscription", () => {
     const invoice = {
       parent: {
         subscription_item: { subscription: "sub_new_123" },
@@ -130,11 +130,28 @@ describe("getSubscriptionIdFromInvoice", () => {
     expect(getSubscriptionIdFromInvoice(invoice)).toBeNull();
   });
 
-  it("ignores non-string subscription values (e.g. expanded objects)", () => {
+  it("reads expanded legacy subscription values", () => {
     const invoice = {
       subscription: { id: "sub_expanded" },
     } as unknown as Stripe.Invoice;
-    expect(getSubscriptionIdFromInvoice(invoice)).toBeNull();
+    expect(getSubscriptionIdFromInvoice(invoice)).toBe("sub_expanded");
+  });
+  it.each(["sub_current", { id: "sub_current" }])(
+    "reads current SDK subscription_details references: %j",
+    (subscription) => {
+      const invoice = {
+        parent: { type: "subscription_details", subscription_details: { subscription } },
+        subscription: "sub_old",
+      } as unknown as Stripe.Invoice;
+      expect(getSubscriptionIdFromInvoice(invoice)).toBe("sub_current");
+    },
+  );
+  it("rejects a malformed subscription parent rather than treating it as standalone", () => {
+    expect(() =>
+      getSubscriptionIdFromInvoice({
+        parent: { type: "subscription_details", subscription_details: {} },
+      } as unknown as Stripe.Invoice),
+    ).toThrow("subscription reference");
   });
 });
 

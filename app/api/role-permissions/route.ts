@@ -1,28 +1,27 @@
+import { withWorkspaceRequest } from "@/server/auth/workspace-scope";
+import { readJsonBody } from "@/server/api/request";
 import { NextResponse } from "next/server";
-import { requireAuth } from "@/server/api/helpers";
-import {
-  getRolePermissionsForOrg,
-  updateRolePermissionsForUser,
-} from "@/server/auth/permissions";
+import { requireAuth, apiErrorResponse } from "@/server/api/helpers";
+import { getRolePermissionsForOrg, updateRolePermissionsForUser } from "@/server/auth/permissions";
 import { getOrganizationSettingsContextForUser } from "@/server/organization-settings";
 import { updateRolePermissionsSchema } from "@/schemas/api-misc";
 
-export async function GET() {
+export const GET = withWorkspaceRequest(async function GET() {
   try {
-    const { userId } = await requireAuth();
+    const { userId } = await requireAuth({ feature: "settings" });
     const ctx = await getOrganizationSettingsContextForUser(userId);
     if (!ctx) return NextResponse.json({ error: "No organization found." }, { status: 404 });
     const permissions = await getRolePermissionsForOrg(ctx.organizationId);
     return NextResponse.json({ permissions });
-  } catch {
-    return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
+  } catch (error) {
+    return apiErrorResponse(error);
   }
-}
+});
 
-export async function PATCH(request: Request) {
+export const PATCH = withWorkspaceRequest(async function PATCH(request: Request) {
   try {
-    const { userId } = await requireAuth();
-    const body = await request.json();
+    const { userId } = await requireAuth({ feature: "settings" });
+    const body = await readJsonBody(request);
     const parsed = updateRolePermissionsSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
@@ -34,7 +33,6 @@ export async function PATCH(request: Request) {
     await updateRolePermissionsForUser(userId, parsed.data.permissions);
     return NextResponse.json({ ok: true });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Failed to update permissions.";
-    return NextResponse.json({ error: message }, { status: 400 });
+    return apiErrorResponse(err);
   }
-}
+});

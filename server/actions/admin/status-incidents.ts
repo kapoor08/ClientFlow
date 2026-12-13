@@ -1,4 +1,5 @@
 "use server";
+import { DomainError } from "@/server/domain-errors";
 
 import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
@@ -16,11 +17,12 @@ import {
   type UpdateIncidentMetaValues,
 } from "@/schemas/admin/status-incidents";
 import { dispatchIncidentEmails } from "@/server/status/notifications";
+import { transitionOpenIncident } from "@/server/status/incident-transitions";
 
 async function requirePlatformAdmin(): Promise<{ userId: string }> {
-  const session = await getServerSession();
+  const session = await getServerSession({ action: "platform-admin" });
   if (!session?.user?.isPlatformAdmin) {
-    throw new Error("Forbidden");
+    throw DomainError.forbidden("Forbidden");
   }
   return { userId: session.user.id };
 }
@@ -63,8 +65,8 @@ export async function createIncidentAction(
     const slug = slugify(data.title);
     const now = new Date();
 
-    await db.transaction(async (tx) => {
-      await tx.insert(statusIncidents).values({
+    await db.batch([
+      db.insert(statusIncidents).values({
         id,
         slug,
         title: data.title,
@@ -76,21 +78,18 @@ export async function createIncidentAction(
         scheduledUntil: data.scheduledUntil ?? null,
         postedByUserId: userId,
         isAutoOpened: false,
-      });
-      await tx.insert(statusIncidentUpdates).values({
+      }),
+      db.insert(statusIncidentUpdates).values({
         id: crypto.randomUUID(),
         incidentId: id,
         body: data.initialBody,
         stateAtPost: data.initialState,
         postedByUserId: userId,
-      });
-      for (const componentId of data.componentIds) {
-        await tx.insert(statusIncidentComponents).values({
-          incidentId: id,
-          componentId,
-        });
-      }
-    });
+      }),
+      db
+        .insert(statusIncidentComponents)
+        .values(data.componentIds.map((componentId) => ({ incidentId: id, componentId }))),
+    ]);
 
     revalidateAll(slug);
     void dispatchIncidentEmails({
@@ -116,33 +115,14 @@ export async function addIncidentUpdateAction(
     if (!parsed.success) {
       return { error: parsed.error.issues[0]?.message ?? "Invalid input" };
     }
-    const now = new Date();
-
-    const [incident] = await db
-      .select({ slug: statusIncidents.slug, resolvedAt: statusIncidents.resolvedAt })
-      .from(statusIncidents)
-      .where(eq(statusIncidents.id, incidentId))
-      .limit(1);
-    if (!incident) return { error: "Incident not found" };
-    if (incident.resolvedAt) {
-      return { error: "Incident is already resolved" };
-    }
-
-    await db.transaction(async (tx) => {
-      await tx.insert(statusIncidentUpdates).values({
-        id: crypto.randomUUID(),
-        incidentId,
-        body: parsed.data.body,
-        stateAtPost: parsed.data.stateAtPost,
-        postedByUserId: userId,
-      });
-      await tx
-        .update(statusIncidents)
-        .set({ currentState: parsed.data.stateAtPost, updatedAt: now })
-        .where(eq(statusIncidents.id, incidentId));
+    const slug = await transitionOpenIncident({
+      incidentId,
+      body: parsed.data.body,
+      state: parsed.data.stateAtPost,
+      userId,
     });
-
-    revalidateAll(incident.slug);
+    if (!slug) return { error: "Incident not found or already resolved" };
+    revalidateAll(slug);
     void dispatchIncidentEmails({
       incidentId,
       kind: "updated",
@@ -171,30 +151,9 @@ export async function resolveIncidentAction(
         ? parsed.data.body
         : "Issue has been resolved.";
 
-    const [incident] = await db
-      .select({ slug: statusIncidents.slug, resolvedAt: statusIncidents.resolvedAt })
-      .from(statusIncidents)
-      .where(eq(statusIncidents.id, incidentId))
-      .limit(1);
-    if (!incident) return { error: "Incident not found" };
-    if (incident.resolvedAt) return { error: "Already resolved" };
-
-    const now = new Date();
-    await db.transaction(async (tx) => {
-      await tx.insert(statusIncidentUpdates).values({
-        id: crypto.randomUUID(),
-        incidentId,
-        body,
-        stateAtPost: "resolved",
-        postedByUserId: userId,
-      });
-      await tx
-        .update(statusIncidents)
-        .set({ currentState: "resolved", resolvedAt: now, updatedAt: now })
-        .where(eq(statusIncidents.id, incidentId));
-    });
-
-    revalidateAll(incident.slug);
+    const slug = await transitionOpenIncident({ incidentId, body, state: "resolved", userId });
+    if (!slug) return { error: "Incident not found or already resolved" };
+    revalidateAll(slug);
     void dispatchIncidentEmails({
       incidentId,
       kind: "resolved",
@@ -225,25 +184,22 @@ export async function updateIncidentMetaAction(
       .limit(1);
     if (!incident) return { error: "Incident not found" };
 
-    await db.transaction(async (tx) => {
-      await tx
+    await db.batch([
+      db
         .update(statusIncidents)
         .set({
           title: parsed.data.title,
           impact: parsed.data.impact,
           updatedAt: new Date(),
         })
-        .where(eq(statusIncidents.id, incidentId));
-      await tx
+        .where(eq(statusIncidents.id, incidentId)),
+      db
         .delete(statusIncidentComponents)
-        .where(eq(statusIncidentComponents.incidentId, incidentId));
-      for (const componentId of parsed.data.componentIds) {
-        await tx.insert(statusIncidentComponents).values({
-          incidentId,
-          componentId,
-        });
-      }
-    });
+        .where(eq(statusIncidentComponents.incidentId, incidentId)),
+      db
+        .insert(statusIncidentComponents)
+        .values(parsed.data.componentIds.map((componentId) => ({ incidentId, componentId }))),
+    ]);
 
     revalidateAll(incident.slug);
     return {};

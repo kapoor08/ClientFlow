@@ -1,5 +1,7 @@
 "use client";
 
+import { workspaceFetch } from "@/core/infrastructure/workspace-fetch";
+
 import { useState, useEffect } from "react";
 import { Shield, Loader2, Check } from "lucide-react";
 import { toast } from "sonner";
@@ -31,16 +33,15 @@ export function SecurityPoliciesSection() {
     ipAllowlist: string[];
   }>({
     queryKey: ["security-policies"],
-    queryFn: () =>
-      fetch("/api/settings/security-policies").then((r) => r.json()),
+    queryFn: ({ signal }) =>
+      workspaceFetch("/api/settings/security-policies", { signal }).then((r) => r.json()),
   });
 
   useEffect(() => {
     if (policiesData && !initialized) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- Initialize the editable policy draft once the asynchronous workspace query resolves.
       setTimeoutHours(
-        policiesData.sessionTimeoutHours
-          ? String(policiesData.sessionTimeoutHours)
-          : "",
+        policiesData.sessionTimeoutHours ? String(policiesData.sessionTimeoutHours) : "",
       );
       setIpList(policiesData.ipAllowlist ?? []);
       setInitialized(true);
@@ -59,7 +60,7 @@ export function SecurityPoliciesSection() {
     setError(null);
     setSaved(false);
     try {
-      const res = await fetch("/api/settings/security-policies", {
+      const res = await workspaceFetch("/api/settings/security-policies", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -85,16 +86,14 @@ export function SecurityPoliciesSection() {
   }
 
   return (
-    <div className="mb-6 rounded-card border border-border bg-card p-5 shadow-cf-1">
+    <div className="rounded-card border-border bg-card shadow-cf-1 mb-6 border p-5">
       <div className="mb-4 flex items-center gap-2">
         <Shield size={16} className="text-muted-foreground" />
-        <h2 className="text-sm font-semibold text-foreground">
-          Security Policies
-        </h2>
+        <h2 className="text-foreground text-sm font-semibold">Security Policies</h2>
       </div>
 
       {error && (
-        <div className="mb-4 rounded-card border border-danger/20 bg-danger/5 px-4 py-2 text-sm text-danger">
+        <div className="rounded-card border-danger/20 bg-danger/5 text-danger mb-4 border px-4 py-2 text-sm">
           {error}
         </div>
       )}
@@ -103,7 +102,7 @@ export function SecurityPoliciesSection() {
         {/* Session timeout */}
         <div className="space-y-2">
           <Label htmlFor="session-timeout">Session Timeout</Label>
-          <p className="text-xs text-muted-foreground">
+          <p className="text-muted-foreground text-xs">
             Auto sign-out members after this period of inactivity.
           </p>
           <Select
@@ -126,7 +125,7 @@ export function SecurityPoliciesSection() {
         {/* IP allowlist */}
         <div className="space-y-2">
           <Label>IP Allowlist</Label>
-          <p className="text-xs text-muted-foreground">
+          <p className="text-muted-foreground text-xs">
             Restrict access to these IP addresses or CIDR ranges. Leave empty to allow all IPs.
           </p>
           <div className="flex gap-2">
@@ -152,14 +151,12 @@ export function SecurityPoliciesSection() {
               {ipList.map((ip) => (
                 <span
                   key={ip}
-                  className="flex items-center gap-1 rounded-pill bg-secondary px-2.5 py-1 text-xs font-mono text-foreground"
+                  className="rounded-pill bg-secondary text-foreground flex items-center gap-1 px-2.5 py-1 font-mono text-xs"
                 >
                   {ip}
                   <button
-                    onClick={() =>
-                      setIpList((prev) => prev.filter((i) => i !== ip))
-                    }
-                    className="ml-1 cursor-pointer text-muted-foreground hover:text-danger"
+                    onClick={() => setIpList((prev) => prev.filter((i) => i !== ip))}
+                    className="text-muted-foreground hover:text-danger ml-1 cursor-pointer"
                   >
                     ×
                   </button>
@@ -170,13 +167,8 @@ export function SecurityPoliciesSection() {
         </div>
       </div>
 
-      <div className="mt-5 border-t border-border pt-4">
-        <Button
-          onClick={handleSave}
-          disabled={saving}
-          className="cursor-pointer"
-          size="sm"
-        >
+      <div className="border-border mt-5 border-t pt-4">
+        <Button onClick={handleSave} disabled={saving} className="cursor-pointer" size="sm">
           {saving ? (
             <>
               <Loader2 size={13} className="mr-1.5 animate-spin" /> Saving…

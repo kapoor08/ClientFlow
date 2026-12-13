@@ -9,8 +9,8 @@ export type ProjectListItem = {
   status: ProjectStatus;
   priority: ProjectPriority | null;
   startDate: string | null; // ISO string from JSON
-  dueDate: string | null;   // ISO string from JSON
-  taskCount: number;
+  dueDate: string | null; // ISO string from JSON
+  taskCount: number | null;
   createdAt: string;
   updatedAt: string;
 };

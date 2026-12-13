@@ -1,0 +1,42 @@
+# Application logging privacy (CF-075)
+
+Application diagnostics use `server/observability/diagnostics.ts` as their console boundary. `logger.ts` adds the current request correlation UUID through Next's asynchronous `headers()` API; runtime-neutral `reportDiagnostic` covers browser error boundaries, server background work and existing Promise catch paths. No logger calls serialize arbitrary context objects or exceptions. This policy applies in development as well as production.
+
+## What is emitted
+
+| Field                                                             | Policy                                                                                                                                                                                                                                       |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ts`, `level`, `event`                                            | Sink-owned timestamp/validated level and an exact static event from the private registry in `events.ts`. Unregistered/dynamic events become `application.unregistered_event`. Payloads cannot overwrite the envelope.                        |
+| `requestId`, `deliveryId`                                         | Valid canonical UUIDs only. Middleware replaces a non-UUID incoming request header with a fresh UUID and forwards/echoes that value. Request headers are not otherwise logged. Delivery UUIDs identify auth-mail operations, not recipients. |
+| Counters/timings                                                  | Only the named numeric fields in `diagnostics.ts`, finite, nonnegative and at most `1e12`. Wrong types, infinity and oversized/negative values are omitted.                                                                                  |
+| `willRetry`                                                       | Boolean only.                                                                                                                                                                                                                                |
+| Provider/template/status/reason/policy/limiter/cron/bounce fields | Exact reviewed enum values only. An allowed key does not authorize arbitrary string contents.                                                                                                                                                |
+
+Unknown fields are **omitted**, including user/workspace/provider resource IDs, email addresses/hashes, request bodies/headers, cookies, authorization, URLs/query strings, SQL, parameters, tags, provider responses, arbitrary nested objects and arrays. Messages, stacks, causes and arbitrary thrown values are never read/stringified by the logger. Callers needing more detail must introduce a reviewed counter, enum or fixed event; do not put exception text into a new string field.
+
+Only named own data properties are inspected. Getters and `toJSON`/`toString` hooks are not invoked. Circular objects, BigInt, deep graphs and giant payloads are not traversed. A fixed field inventory and primitive bounds keep output under 4 KiB per line; there is no recursion-depth or truncation loophole that permits a secret prefix. The sink catches serialization/console failures without recursively logging their errors. This bounds **each log line**, not total log volume or the cost/side effects of expressions callers evaluate before invoking a logger.
+
+Free-form raw diagnostics in 27 application source files were moved to static source-location events. These legacy adapters discard their old arguments, retaining a source identifier while removing provider/SQL/recipient/exception payloads. This deliberately reduces historical diagnostic detail. It does not change the underlying operation or Promise error handling. The ESLint `no-console` rule applies to `app`, `server`, `core` and `components`, with only this sink exempt. A source invariant checks those directories for raw console and Sentry imports.
+
+## Email, database and monitoring paths
+
+- Authentication and ordinary email retry logs include only fixed provider/template diagnostics, attempt limits and retry state. Neither recipient addresses nor arbitrary template tags/provider errors are passed to retry logging. Authentication callback logs keep their fixed delivery state and operation UUID. The public send/enqueue boundaries replace provider errors with fixed errors without their original causes, including non-authentication email, so queue/caller exception capture cannot receive those provider echoes through this boundary.
+- `DRIZZLE_LOG_QUERIES=1` now enables **query-occurrence events only**, through `safeQueryLogger`. SQL text and bound parameters are never emitted. Production debug output is suppressed even if the environment flag is set. The old built-in Drizzle logger could expose credentials through bound parameters.
+- Rate-limit diagnostics use the same boundary, retaining their reviewed failure/recovery policy and counters. Redis secrets/caller keys remain excluded; logging failures cannot change admission behavior.
+- The application currently has **no Sentry SDK/dependency/configuration**. CF-075 does not add or configure a Sentry service. There is no current Sentry exception/breadcrumb channel to scrub. If a future SDK, OpenTelemetry exporter or breadcrumb collector is enabled, add a separate default-deny exporter boundary and tests **before** enabling it; never forward original Error/context/request objects to that SDK and assume console sanitization covers it.
+
+This boundary covers repository-owned application diagnostics. It does not intercept Next.js runtime errors, third-party SDK internal logging, deployment access logs, browser extensions, desktop-process logging, provider dashboards, existing historical logs or infrastructure-generated URLs. No global console monkey patch is installed. Deployment/provider logging and retention need their own review; this change is not a retroactive purge or a guarantee about telemetry outside these application call sites. In particular, no exception stack/message is exported for debugging through an alternate channel here.
+
+## Verification and maintenance
+
+The privacy suite exercises debug/info/warn/error, browser/background and rate-limit adapters, SQL/parameter logging, all email retry providers, hostile event/context/header values, nested data, exception text/causes, serialization hooks, cycles, giant payloads, invalid numeric values, absent request scope and failing console sinks. Secrets include credentials, an email address, bearer/OTP values, provider query strings and a database URL. It checks absence across every emitted console method and checks useful allowlisted diagnostics still survive. Middleware tests verify sensitive request-ID replacement, existing outage behavior and correlation.
+
+When changing logging, register a fixed event, review the primitive field inventory, and add positive preservation plus negative secret fixtures. Do not replace projections with recursive string redaction: unknown secret formats and partial truncation cannot safely establish a disclosure boundary. IDs/UUIDs and counters are allowed only for their declared operational purposes; putting secret bits into those fields intentionally is outside the policy.
+
+```powershell
+npm test -- tests/unit/logging-privacy.test.ts tests/unit/observability-logging.test.ts tests/unit/auth-email-logging.test.ts tests/unit/auth-email-pipeline.test.ts tests/unit/middleware-rate-limit.test.ts tests/unit/rate-limit-backend.test.ts tests/unit/redis-request-policy.test.ts tests/unit/v1-rate-limit-policy.test.ts
+```
+
+No database schema change or migration is required. Tests do not send email, contact a telemetry collector or export real application data.
+
+On 2026-12-07, **74 tests across eight files passed**, along with application and transaction/performance typechecks, formatting and whitespace checks. Changed-source/test ESLint had zero errors; seven unrelated existing warnings remain in the testimonials/push components. No database, live provider or telemetry request was made, and no deployment or dependency change was performed.

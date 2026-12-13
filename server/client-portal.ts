@@ -1,10 +1,49 @@
+import { dbForTenant } from "@/server/db/tenant-db";
 import "server-only";
 
 import { and, count, desc, eq, isNull, isNotNull, lt, not, inArray, sql } from "drizzle-orm";
-import { db } from "@/server/db/client";
 import { clients, invoices, projectFiles as projectFilesTable, projects, tasks } from "@/db/schema";
 import { user } from "@/db/auth-schema";
 import { getOrganizationSettingsContextForUser } from "@/server/organization-settings";
+import { resolveMemberEffectivePermissions } from "@/config/role-permissions";
+import { assertModuleAction, type PermissionModule } from "@/server/auth/module-action";
+import { getInvoiceReadAccess } from "@/server/invoices/read-access";
+
+type PortalModule = Extract<PermissionModule, `portal-${string}`>;
+export type PortalVisibility = {
+  projects: boolean;
+  tasks: boolean;
+  files: boolean;
+  invoices: boolean;
+};
+
+async function getPortalContextForUser(userId: string, moduleKey?: PortalModule) {
+  const context = await getOrganizationSettingsContextForUser(userId);
+  if (!context || context.roleKey !== "client") return null;
+  const permissions = resolveMemberEffectivePermissions(
+    "client",
+    context.rolePermissionsConfig,
+    context.memberPermissionOverrides,
+  );
+  const portalVisibility = {
+    projects: permissions["portal-projects"]?.visible === true,
+    tasks: permissions["portal-tasks"]?.visible === true,
+    files: permissions["portal-files"]?.visible === true,
+    invoices: permissions["portal-invoices"]?.visible === true,
+  };
+  if (moduleKey)
+    assertModuleAction(
+      permissions[moduleKey] ?? {
+        visible: false,
+        canCreate: false,
+        canEdit: false,
+        canDelete: false,
+      },
+      moduleKey,
+      "read",
+    );
+  return { ...context, portalVisibility };
+}
 
 const DONE_STATUSES = ["done", "completed"] as const;
 const TERMINAL_PROJECT_STATUSES = ["completed", "cancelled"] as const;
@@ -47,6 +86,7 @@ export type PortalFile = {
 };
 
 export type PortalHomeSummary = {
+  visibility: PortalVisibility;
   orgName: string;
   clientName: string | null;
   totalProjects: number;
@@ -60,11 +100,9 @@ export type PortalHomeSummary = {
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
 /** Find the client record whose contactEmail matches the logged-in user's email. */
-async function findLinkedClientId(
-  orgId: string,
-  userEmail: string,
-): Promise<string | null> {
-  const [row] = await db
+async function findLinkedClientId(orgId: string, userEmail: string): Promise<string | null> {
+  const tenantDb = dbForTenant(orgId);
+  const [row] = await tenantDb
     .select({ id: clients.id })
     .from(clients)
     .where(
@@ -94,15 +132,14 @@ function projectFilter(orgId: string, clientId: string | null) {
 
 // ── Public API ─────────────────────────────────────────────────────────────────
 
-export async function getPortalHomeForUser(
-  userId: string,
-): Promise<PortalHomeSummary | null> {
-  const context = await getOrganizationSettingsContextForUser(userId);
+export async function getPortalHomeForUser(userId: string): Promise<PortalHomeSummary | null> {
+  const context = await getPortalContextForUser(userId);
   if (!context) return null;
 
   const orgId = context.organizationId;
 
-  const [userRow] = await db
+  const tenantDb = dbForTenant(context.organizationId);
+  const [userRow] = await tenantDb
     .select({ email: user.email })
     .from(user)
     .where(eq(user.id, userId))
@@ -115,10 +152,12 @@ export async function getPortalHomeForUser(
   // Fetch client name if we found a match
   let clientName: string | null = null;
   if (clientId) {
-    const [clientRow] = await db
+    const [clientRow] = await tenantDb
       .select({ name: clients.name })
       .from(clients)
-      .where(eq(clients.id, clientId))
+      .where(
+        and(eq(clients.id, clientId), eq(clients.organizationId, orgId), isNull(clients.deletedAt)),
+      )
       .limit(1);
     clientName = clientRow?.name ?? null;
   }
@@ -134,66 +173,82 @@ export async function getPortalHomeForUser(
     totalFileRows,
     recentProjectRows,
   ] = await Promise.all([
-    db.select({ value: count(projects.id) }).from(projects).where(filter),
+    context.portalVisibility.projects && clientId
+      ? tenantDb
+          .select({ value: count(projects.id) })
+          .from(projects)
+          .where(filter)
+      : [],
 
-    db
-      .select({ value: count(projects.id) })
-      .from(projects)
-      .where(
-        and(filter, not(inArray(projects.status, TERMINAL_PROJECT_STATUSES))),
-      ),
+    context.portalVisibility.projects && clientId
+      ? tenantDb
+          .select({ value: count(projects.id) })
+          .from(projects)
+          .where(and(filter, not(inArray(projects.status, TERMINAL_PROJECT_STATUSES))))
+      : [],
 
-    db
-      .select({ value: count(tasks.id) })
-      .from(tasks)
-      .innerJoin(projects, eq(tasks.projectId, projects.id))
-      .where(
-        and(
-          filter,
-          isNull(tasks.deletedAt),
-          not(inArray(tasks.status, DONE_STATUSES)),
-        ),
-      ),
+    context.portalVisibility.tasks && clientId
+      ? tenantDb
+          .select({ value: count(tasks.id) })
+          .from(tasks)
+          .innerJoin(projects, eq(tasks.projectId, projects.id))
+          .where(
+            and(
+              filter,
+              eq(tasks.organizationId, orgId),
+              isNull(tasks.deletedAt),
+              not(inArray(tasks.status, DONE_STATUSES)),
+            ),
+          )
+      : [],
 
-    db
-      .select({ value: count(tasks.id) })
-      .from(tasks)
-      .innerJoin(projects, eq(tasks.projectId, projects.id))
-      .where(
-        and(
-          filter,
-          isNull(tasks.deletedAt),
-          not(inArray(tasks.status, DONE_STATUSES)),
-          isNotNull(tasks.dueDate),
-          lt(tasks.dueDate, now),
-        ),
-      ),
+    context.portalVisibility.tasks && clientId
+      ? tenantDb
+          .select({ value: count(tasks.id) })
+          .from(tasks)
+          .innerJoin(projects, eq(tasks.projectId, projects.id))
+          .where(
+            and(
+              filter,
+              eq(tasks.organizationId, orgId),
+              isNull(tasks.deletedAt),
+              not(inArray(tasks.status, DONE_STATUSES)),
+              isNotNull(tasks.dueDate),
+              lt(tasks.dueDate, now),
+            ),
+          )
+      : [],
 
-    db
-      .select({ value: count(projectFilesTable.id) })
-      .from(projectFilesTable)
-      .innerJoin(projects, eq(projectFilesTable.projectId, projects.id))
-      .where(filter),
+    context.portalVisibility.files && clientId
+      ? tenantDb
+          .select({ value: count(projectFilesTable.id) })
+          .from(projectFilesTable)
+          .innerJoin(projects, eq(projectFilesTable.projectId, projects.id))
+          .where(and(filter, eq(projectFilesTable.organizationId, orgId)))
+      : [],
 
-    db
-      .select({
-        id: projects.id,
-        name: projects.name,
-        description: projects.description,
-        status: projects.status,
-        priority: projects.priority,
-        startDate: projects.startDate,
-        dueDate: projects.dueDate,
-        clientName: clients.name,
-      })
-      .from(projects)
-      .leftJoin(clients, eq(projects.clientId, clients.id))
-      .where(filter)
-      .orderBy(desc(projects.updatedAt))
-      .limit(5),
+    context.portalVisibility.projects && clientId
+      ? tenantDb
+          .select({
+            id: projects.id,
+            name: projects.name,
+            description: projects.description,
+            status: projects.status,
+            priority: projects.priority,
+            startDate: projects.startDate,
+            dueDate: projects.dueDate,
+            clientName: clients.name,
+          })
+          .from(projects)
+          .leftJoin(clients, eq(projects.clientId, clients.id))
+          .where(filter)
+          .orderBy(desc(projects.updatedAt), desc(projects.id))
+          .limit(5)
+      : [],
   ]);
 
   return {
+    visibility: context.portalVisibility,
     orgName: context.organizationName,
     clientName,
     totalProjects: totalProjectRows[0]?.value ?? 0,
@@ -205,14 +260,13 @@ export async function getPortalHomeForUser(
   };
 }
 
-export async function getPortalProjectsForUser(
-  userId: string,
-): Promise<PortalProject[] | null> {
-  const context = await getOrganizationSettingsContextForUser(userId);
+export async function getPortalProjectsForUser(userId: string): Promise<PortalProject[] | null> {
+  const context = await getPortalContextForUser(userId, "portal-projects");
   if (!context) return null;
 
   const orgId = context.organizationId;
-  const [userRow] = await db
+  const tenantDb = dbForTenant(context.organizationId);
+  const [userRow] = await tenantDb
     .select({ email: user.email })
     .from(user)
     .where(eq(user.id, userId))
@@ -220,9 +274,10 @@ export async function getPortalProjectsForUser(
   if (!userRow) return null;
 
   const clientId = await findLinkedClientId(orgId, userRow.email);
+  if (!clientId) return [];
   const filter = projectFilter(orgId, clientId);
 
-  return db
+  return tenantDb
     .select({
       id: projects.id,
       name: projects.name,
@@ -236,22 +291,24 @@ export async function getPortalProjectsForUser(
     .from(projects)
     .leftJoin(clients, eq(projects.clientId, clients.id))
     .where(filter)
-    .orderBy(desc(projects.updatedAt));
+    .orderBy(desc(projects.updatedAt), desc(projects.id));
 }
 
 export async function getPortalProjectDetailForUser(
   userId: string,
   projectId: string,
 ): Promise<{
+  visibility: PortalVisibility;
   project: PortalProject;
   tasks: PortalTask[];
   files: PortalFile[];
 } | null> {
-  const context = await getOrganizationSettingsContextForUser(userId);
+  const context = await getPortalContextForUser(userId, "portal-projects");
   if (!context) return null;
 
   const orgId = context.organizationId;
-  const [userRow] = await db
+  const tenantDb = dbForTenant(context.organizationId);
+  const [userRow] = await tenantDb
     .select({ email: user.email })
     .from(user)
     .where(eq(user.id, userId))
@@ -259,9 +316,10 @@ export async function getPortalProjectDetailForUser(
   if (!userRow) return null;
 
   const clientId = await findLinkedClientId(orgId, userRow.email);
+  if (!clientId) return null;
   const filter = projectFilter(orgId, clientId);
 
-  const [projectRow] = await db
+  const [projectRow] = await tenantDb
     .select({
       id: projects.id,
       name: projects.name,
@@ -280,58 +338,66 @@ export async function getPortalProjectDetailForUser(
   if (!projectRow) return null;
 
   const [projectTasks, projectFiles] = await Promise.all([
-    db
-      .select({
-        id: tasks.id,
-        title: tasks.title,
-        status: tasks.status,
-        priority: tasks.priority,
-        dueDate: tasks.dueDate,
-        projectName: projects.name,
-      })
-      .from(tasks)
-      .leftJoin(projects, eq(tasks.projectId, projects.id))
-      .where(
-        and(
-          eq(tasks.organizationId, orgId),
-          eq(tasks.projectId, projectId),
-          isNull(tasks.deletedAt),
-        ),
-      )
-      .orderBy(tasks.status, tasks.dueDate),
+    context.portalVisibility.tasks && clientId
+      ? tenantDb
+          .select({
+            id: tasks.id,
+            title: tasks.title,
+            status: tasks.status,
+            priority: tasks.priority,
+            dueDate: tasks.dueDate,
+            projectName: projects.name,
+          })
+          .from(tasks)
+          .leftJoin(projects, eq(tasks.projectId, projects.id))
+          .where(
+            and(
+              eq(tasks.organizationId, orgId),
+              eq(tasks.projectId, projectId),
+              isNull(tasks.deletedAt),
+            ),
+          )
+          .orderBy(tasks.status, tasks.dueDate, desc(tasks.id))
+      : [],
 
-    db
-      .select({
-        id: projectFilesTable.id,
-        fileName: projectFilesTable.fileName,
-        mimeType: projectFilesTable.mimeType,
-        sizeBytes: projectFilesTable.sizeBytes,
-        storageUrl: projectFilesTable.storageUrl,
-        projectName: projects.name,
-        createdAt: projectFilesTable.createdAt,
-      })
-      .from(projectFilesTable)
-      .leftJoin(projects, eq(projectFilesTable.projectId, projects.id))
-      .where(
-        and(
-          eq(projectFilesTable.organizationId, orgId),
-          eq(projectFilesTable.projectId, projectId),
-        ),
-      )
-      .orderBy(desc(projectFilesTable.createdAt)),
+    context.portalVisibility.files && clientId
+      ? tenantDb
+          .select({
+            id: projectFilesTable.id,
+            fileName: projectFilesTable.fileName,
+            mimeType: projectFilesTable.mimeType,
+            sizeBytes: projectFilesTable.sizeBytes,
+            storageUrl: projectFilesTable.storageUrl,
+            projectName: projects.name,
+            createdAt: projectFilesTable.createdAt,
+          })
+          .from(projectFilesTable)
+          .leftJoin(projects, eq(projectFilesTable.projectId, projects.id))
+          .where(
+            and(
+              eq(projectFilesTable.organizationId, orgId),
+              eq(projectFilesTable.projectId, projectId),
+            ),
+          )
+          .orderBy(desc(projectFilesTable.createdAt), desc(projectFilesTable.id))
+      : [],
   ]);
 
-  return { project: projectRow, tasks: projectTasks, files: projectFiles };
+  return {
+    visibility: context.portalVisibility,
+    project: projectRow,
+    tasks: projectTasks,
+    files: projectFiles,
+  };
 }
 
-export async function getPortalTasksForUser(
-  userId: string,
-): Promise<PortalTask[] | null> {
-  const context = await getOrganizationSettingsContextForUser(userId);
+export async function getPortalTasksForUser(userId: string): Promise<PortalTask[] | null> {
+  const context = await getPortalContextForUser(userId, "portal-tasks");
   if (!context) return null;
 
   const orgId = context.organizationId;
-  const [userRow] = await db
+  const tenantDb = dbForTenant(context.organizationId);
+  const [userRow] = await tenantDb
     .select({ email: user.email })
     .from(user)
     .where(eq(user.id, userId))
@@ -339,21 +405,22 @@ export async function getPortalTasksForUser(
   if (!userRow) return null;
 
   const clientId = await findLinkedClientId(orgId, userRow.email);
+  if (!clientId) return [];
   const filter = projectFilter(orgId, clientId);
 
-  return db
+  return tenantDb
     .select({
       id: tasks.id,
       title: tasks.title,
       status: tasks.status,
       priority: tasks.priority,
       dueDate: tasks.dueDate,
-      projectName: projects.name,
+      projectName: context.portalVisibility.projects ? projects.name : sql<string | null>`NULL`,
     })
     .from(tasks)
     .innerJoin(projects, eq(tasks.projectId, projects.id))
-    .where(and(filter, isNull(tasks.deletedAt)))
-    .orderBy(tasks.status, desc(tasks.updatedAt));
+    .where(and(filter, eq(tasks.organizationId, orgId), isNull(tasks.deletedAt)))
+    .orderBy(tasks.status, desc(tasks.updatedAt), desc(tasks.id));
 }
 
 export type PortalInvoice = {
@@ -368,25 +435,14 @@ export type PortalInvoice = {
   createdAt: Date;
 };
 
-export async function getPortalInvoicesForUser(
-  userId: string,
-): Promise<PortalInvoice[] | null> {
-  const context = await getOrganizationSettingsContextForUser(userId);
+export async function getPortalInvoicesForUser(userId: string): Promise<PortalInvoice[] | null> {
+  const context = await getPortalContextForUser(userId, "portal-invoices");
   if (!context) return null;
+  const access = await getInvoiceReadAccess(userId);
+  if (!access) return null;
 
-  const orgId = context.organizationId;
-  const [userRow] = await db
-    .select({ email: user.email })
-    .from(user)
-    .where(eq(user.id, userId))
-    .limit(1);
-  if (!userRow) return null;
-
-  const clientId = await findLinkedClientId(orgId, userRow.email);
-  // No linked client - show nothing rather than leaking all org invoices
-  if (!clientId) return [];
-
-  return db
+  const tenantDb = dbForTenant(access.context.organizationId);
+  return tenantDb
     .select({
       id: invoices.id,
       status: invoices.status,
@@ -399,23 +455,17 @@ export async function getPortalInvoicesForUser(
       createdAt: invoices.createdAt,
     })
     .from(invoices)
-    .where(
-      and(
-        eq(invoices.organizationId, orgId),
-        eq(invoices.clientId, clientId),
-      ),
-    )
-    .orderBy(desc(invoices.createdAt));
+    .where(access.predicate)
+    .orderBy(desc(invoices.createdAt), desc(invoices.id));
 }
 
-export async function getPortalFilesForUser(
-  userId: string,
-): Promise<PortalFile[] | null> {
-  const context = await getOrganizationSettingsContextForUser(userId);
+export async function getPortalFilesForUser(userId: string): Promise<PortalFile[] | null> {
+  const context = await getPortalContextForUser(userId, "portal-files");
   if (!context) return null;
 
   const orgId = context.organizationId;
-  const [userRow] = await db
+  const tenantDb = dbForTenant(context.organizationId);
+  const [userRow] = await tenantDb
     .select({ email: user.email })
     .from(user)
     .where(eq(user.id, userId))
@@ -423,20 +473,21 @@ export async function getPortalFilesForUser(
   if (!userRow) return null;
 
   const clientId = await findLinkedClientId(orgId, userRow.email);
+  if (!clientId) return [];
   const filter = projectFilter(orgId, clientId);
 
-  return db
+  return tenantDb
     .select({
       id: projectFilesTable.id,
       fileName: projectFilesTable.fileName,
       mimeType: projectFilesTable.mimeType,
       sizeBytes: projectFilesTable.sizeBytes,
       storageUrl: projectFilesTable.storageUrl,
-      projectName: projects.name,
+      projectName: context.portalVisibility.projects ? projects.name : sql<string | null>`NULL`,
       createdAt: projectFilesTable.createdAt,
     })
     .from(projectFilesTable)
     .innerJoin(projects, eq(projectFilesTable.projectId, projects.id))
-    .where(filter)
-    .orderBy(desc(projectFilesTable.createdAt));
+    .where(and(filter, eq(projectFilesTable.organizationId, orgId)))
+    .orderBy(desc(projectFilesTable.createdAt), desc(projectFilesTable.id));
 }

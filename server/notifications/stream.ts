@@ -1,3 +1,4 @@
+import { reportDiagnostic } from "@/server/observability/diagnostics";
 /**
  * Notification streaming via Upstash Redis pub/sub.
  *
@@ -23,6 +24,8 @@ export function emitNotificationEvent(userIds: string[]): void {
   for (const userId of userIds) {
     publisher
       .publish(notifChannel(userId), "new_notification")
-      .catch(console.error);
+      .catch((error: unknown) =>
+        reportDiagnostic("error", "application.server.notifications.stream", error),
+      );
   }
 }

@@ -20,6 +20,7 @@ export function useElectron(): ElectronAPI | null {
 
   useEffect(() => {
     if (typeof window !== "undefined" && window.electronAPI) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- Hydrate the browser-only Electron bridge after the null server snapshot.
       setApi(window.electronAPI);
     }
   }, []);

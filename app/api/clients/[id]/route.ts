@@ -1,9 +1,8 @@
+import { withWorkspaceRequest } from "@/server/auth/workspace-scope";
+import { readJsonBody } from "@/server/api/request";
 import { NextRequest, NextResponse } from "next/server";
-import {
-  getClientDetailForUser,
-  updateClientForUser,
-  deleteClientForUser,
-} from "@/server/clients";
+import { getClientDetailForUser, updateClientForUser, deleteClientForUser } from "@/server/clients";
+import { toClientDetailResponse } from "@/server/clients/transport";
 import { clientFormSchema } from "@/schemas/clients";
 import { requireAuth, apiErrorResponse, ApiError } from "@/server/api/helpers";
 
@@ -11,9 +10,12 @@ type RouteContext = {
   params: Promise<{ id: string }>;
 };
 
-export async function GET(_request: NextRequest, { params }: RouteContext) {
+export const GET = withWorkspaceRequest(async function GET(
+  _request: NextRequest,
+  { params }: RouteContext,
+) {
   try {
-    const { userId } = await requireAuth();
+    const { userId } = await requireAuth({ feature: "clients" });
     const { id } = await params;
 
     const result = await getClientDetailForUser(userId, id);
@@ -26,26 +28,27 @@ export async function GET(_request: NextRequest, { params }: RouteContext) {
       throw new ApiError("Client not found.", 404);
     }
 
-    return NextResponse.json({
-      client: result.client,
-      linkedProjects: result.linkedProjects,
-    });
+    return NextResponse.json(
+      toClientDetailResponse({ client: result.client, linkedProjects: result.linkedProjects }),
+    );
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});
 
-export async function PATCH(request: NextRequest, { params }: RouteContext) {
+export const PATCH = withWorkspaceRequest(async function PATCH(
+  request: NextRequest,
+  { params }: RouteContext,
+) {
   try {
-    const { userId } = await requireAuth();
+    const { userId } = await requireAuth({ feature: "clients" });
     const { id } = await params;
 
-    const body = await request.json();
+    const body = await readJsonBody(request);
     const parsed = clientFormSchema.safeParse(body);
 
     if (!parsed.success) {
-      const firstError =
-        parsed.error.issues[0]?.message ?? "Invalid request body.";
+      const firstError = parsed.error.issues[0]?.message ?? "Invalid request body.";
       throw new ApiError(firstError, 422);
     }
 
@@ -55,11 +58,14 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});
 
-export async function DELETE(_request: NextRequest, { params }: RouteContext) {
+export const DELETE = withWorkspaceRequest(async function DELETE(
+  _request: NextRequest,
+  { params }: RouteContext,
+) {
   try {
-    const { userId } = await requireAuth();
+    const { userId } = await requireAuth({ feature: "clients" });
     const { id } = await params;
 
     await deleteClientForUser(userId, id);
@@ -68,4 +74,4 @@ export async function DELETE(_request: NextRequest, { params }: RouteContext) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

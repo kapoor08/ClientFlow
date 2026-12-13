@@ -1,4 +1,6 @@
 import { authClient } from "@/utils/auth-client";
+import { beginQueryTransition } from "@/core/infrastructure/query-transition";
+import { navigateDocument, reloadDocument } from "@/core/infrastructure/document-navigation";
 import type {
   ForgotPasswordInput,
   ResendVerificationInput,
@@ -21,10 +23,15 @@ export async function signInWithEmail(input: SignInInput) {
     email: input.email.trim(),
     password: input.password,
     callbackURL: input.callbackURL || authRoutes.dashboard,
+    ...(input.cfTurnstileResponse
+      ? { fetchOptions: { headers: { "x-turnstile-token": input.cfTurnstileResponse } } }
+      : {}),
   });
 
   if (result.error) {
-    throw new Error(result.error.message || "Unable to sign in.");
+    throw Object.assign(new Error(result.error.message || "Unable to sign in."), {
+      code: result.error.code,
+    });
   }
 
   // BetterAuth sets twoFactorRedirect when the account has 2FA enabled
@@ -47,6 +54,7 @@ export async function signInWithGoogle(callbackURL: string = authRoutes.dashboar
   const result = await authClient.signIn.social({
     provider: "google",
     callbackURL,
+    errorCallbackURL: authRoutes.signIn,
   });
 
   if (result.error) {
@@ -113,12 +121,32 @@ export async function resendVerificationEmail(input: ResendVerificationInput) {
 }
 
 export async function signOutUser() {
-  const result = await authClient.signOut();
+  return signOutAndNavigate(authRoutes.signIn);
+}
 
+export async function signOutAndNavigate(destination: string) {
+  const transition = beginQueryTransition();
+  let result;
+  try {
+    result = await authClient.signOut();
+  } catch (error) {
+    // Resolve an ambiguous server-side logout using a fresh authoritative page.
+    reloadDocument();
+    throw error;
+  }
   if (result.error) {
+    if (result.error.status === 401) {
+      navigateDocument(destination);
+      return null;
+    }
+    if (result.error.status === 403) {
+      reloadDocument();
+      throw new Error("Unable to verify the signed-in session.");
+    }
+    transition.restore();
     throw new Error(result.error.message || "Unable to sign out.");
   }
-
+  navigateDocument(destination);
   return result.data;
 }
 

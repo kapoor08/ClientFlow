@@ -1,24 +1,25 @@
-// Vercel build wrapper: runs drizzle migrations against the production
-// database before `next build`, but only for production deploys. Preview /
-// development deploys skip the migrate step so they don't mutate the prod
-// schema (Vercel preview builds otherwise share the production DATABASE_URL
-// unless explicitly overridden).
-//
-// Vercel auto-detects the `vercel-build` script in package.json and runs it
-// in place of the default build command - no Vercel dashboard config change
-// needed.
+// Build hooks never apply database migrations, including production hooks.
+// Use the approved expand-only release job described in docs/DATABASE_RELEASES.md.
+import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+const require = createRequire(import.meta.url);
 
-import { execSync } from "node:child_process";
-
-const env = process.env.VERCEL_ENV ?? "local";
-const isProd = env === "production";
-
-if (isProd) {
-  console.log("[vercel-build] VERCEL_ENV=production -> running drizzle-kit migrate");
-  execSync("npx drizzle-kit migrate", { stdio: "inherit" });
-} else {
-  console.log(`[vercel-build] VERCEL_ENV=${env} -> skipping migrations`);
+/** @param {(command: string, args: string[], options: {stdio: "inherit", windowsHide: boolean}) => {status: number | null}} [run] */
+export function runVercelBuild(run = spawnSync) {
+  const result = run(process.execPath, [require.resolve("next/dist/bin/next"), "build"], {
+    stdio: "inherit",
+    windowsHide: true,
+  });
+  if (result.status !== 0)
+    throw new Error("Application build failed. No build-hook migration was attempted.");
 }
-
-console.log("[vercel-build] running next build");
-execSync("next build", { stdio: "inherit" });
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    runVercelBuild();
+  } catch {
+    console.error("Application build failed; database migrations are not part of this hook.");
+    process.exitCode = 1;
+  }
+}

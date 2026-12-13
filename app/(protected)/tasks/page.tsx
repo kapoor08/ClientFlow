@@ -1,12 +1,9 @@
 import type { Metadata } from "next";
 import { getServerSession } from "@/server/auth/session";
 import { listTasksForUser } from "@/server/tasks";
-import {
-  listBoardColumnsForUser,
-  ensureDefaultColumns,
-  deduplicateColumns,
-} from "@/server/task-columns";
-import { getOrganizationSettingsContextForUser } from "@/server/organization-settings";
+import { listBoardColumnsForUser, ensureDefaultColumns } from "@/server/task-columns";
+import { getTaskModuleAccessForUser } from "@/server/auth/task-access";
+import { readModuleForPage } from "@/server/auth/page-access";
 import TasksPage from ".";
 import type { TaskListResponse } from "@/core/tasks/entity";
 import type { BoardColumnsResponse } from "@/core/task-columns/entity";
@@ -16,22 +13,20 @@ export const metadata: Metadata = {
 };
 
 export default async function Page() {
-  const session = await getServerSession();
+  const session = await getServerSession({ feature: "tasks" });
   const userId = session!.user.id;
 
-  const context = await getOrganizationSettingsContextForUser(userId);
-  if (context) {
-    await deduplicateColumns(context.organizationId);
-    await ensureDefaultColumns(context.organizationId);
-  }
+  const access = await readModuleForPage(() => getTaskModuleAccessForUser(userId));
+  if (access?.canCreate) await readModuleForPage(() => ensureDefaultColumns(userId));
 
   const [result, columnsRaw] = await Promise.all([
-    listTasksForUser(userId, { pageSize: 200 }),
-    listBoardColumnsForUser(userId),
+    readModuleForPage(() => listTasksForUser(userId, { pageSize: 200 })),
+    readModuleForPage(() => listBoardColumnsForUser(userId)),
   ]);
 
   const initialData: TaskListResponse | undefined = result
     ? {
+        access: result.access,
         tasks: result.tasks.map((t) => ({
           ...t,
           dueDate: t.dueDate ? t.dueDate.toISOString() : null,
@@ -50,10 +45,6 @@ export default async function Page() {
   };
 
   return (
-    <TasksPage
-      initialData={initialData}
-      initialColumns={initialColumns}
-      currentUserId={userId}
-    />
+    <TasksPage initialData={initialData} initialColumns={initialColumns} currentUserId={userId} />
   );
 }

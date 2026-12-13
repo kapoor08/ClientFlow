@@ -30,7 +30,7 @@ export const releases = [
     items: [
       {
         type: "improvement",
-        text: "Migrated to external scheduler for cron jobs after Vercel removed the in-config crons surface.",
+        text: "Added authenticated cron handlers for external schedulers; deployed scheduling is verified separately in the operations runbook.",
       },
       {
         type: "improvement",

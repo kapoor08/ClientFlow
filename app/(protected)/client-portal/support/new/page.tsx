@@ -6,7 +6,7 @@ import { getOrganizationSettingsContextForUser } from "@/server/organization-set
 import { NewTicketForm } from "@/components/support";
 
 export default async function NewTicketPage() {
-  const session = await getServerSession();
+  const session = await getServerSession({ feature: "client-portal" });
   if (!session?.user) redirect("/auth/sign-in");
 
   const ctx = await getOrganizationSettingsContextForUser(session.user.id);

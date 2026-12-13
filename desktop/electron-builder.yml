@@ -1,5 +1,6 @@
 appId: com.clientflow.desktop
 productName: ClientFlow
+forceCodeSigning: true
 
 # Paths are relative to the project root (where package.json lives).
 directories:
@@ -7,7 +8,7 @@ directories:
 
 # Slim files allowlist. The main process is a thin Electron shell that imports
 # only `electron` and Node built-ins - none of the root package.json
-# `dependencies` (Sentry, Drizzle, Stripe, Recharts, ...) ship in the binary.
+# `dependencies` (Drizzle, Stripe, Recharts, ...) ship in the binary.
 # Excluding node_modules drops the installer from hundreds of MB to the
 # Electron baseline (~150-200 MB).
 files:
@@ -23,7 +24,7 @@ protocols:
   schemes:
     - clientflow
 
-# Deterministic, version-less filenames so the marketing page can link to
+# Deterministic, architecture-specific filenames so the marketing page can link to
 # /releases/latest/download/<filename> without renaming after every build.
 mac:
   category: public.app-category.business
@@ -33,18 +34,23 @@ mac:
         - x64
         - arm64
   icon: desktop/assets/icon.icns
-  artifactName: ClientFlow.${ext}
+  artifactName: ClientFlow-mac-${arch}.${ext}
 
 win:
-  target: nsis
+  target:
+    - target: nsis
+      arch: [x64]
   icon: desktop/assets/icon.ico
-  signAndEditExecutable: false
-  artifactName: ClientFlow-Setup.${ext}
+  signAndEditExecutable: true
+  signExecutable: true
+  artifactName: ClientFlow-win-${arch}.${ext}
 
 linux:
-  target: AppImage
+  target:
+    - target: AppImage
+      arch: [x64]
   icon: desktop/assets/icon.png
-  artifactName: ClientFlow.${ext}
+  artifactName: ClientFlow-linux-${arch}.${ext}
 
 nsis:
   oneClick: false

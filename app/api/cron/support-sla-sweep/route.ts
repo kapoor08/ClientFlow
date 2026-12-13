@@ -12,7 +12,7 @@ import { logger } from "@/server/observability/logger";
  * without having been alerted yet. Writes a ticket event ("sla.first_response_breach"
  * or "sla.resolution_breach") so the breach shows up in the ticket history,
  * sets the `..._breach_notified_at` flag, and emits a warn-level log so
- * Sentry / alerting picks it up for platform oncall.
+ * Platform on-call can inspect the structured error logs.
  */
 export async function POST(request: Request) {
   const denied = assertCronAuth(request);

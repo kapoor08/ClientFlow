@@ -1,0 +1,5 @@
+{
+  "win": { "x64": "ClientFlow-win-x64.exe" },
+  "mac": { "x64": "ClientFlow-mac-x64.dmg", "arm64": "ClientFlow-mac-arm64.dmg" },
+  "linux": { "x64": "ClientFlow-linux-x86_64.AppImage" }
+}

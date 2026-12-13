@@ -1,5 +1,7 @@
 "use client";
 
+import { workspaceFetch } from "@/core/infrastructure/workspace-fetch";
+
 import { useState } from "react";
 import { toast } from "sonner";
 import { PlansDialog } from "./PlansDialog";
@@ -23,12 +25,10 @@ export function BillingContent({ billing, showSuccess, showCanceled, plans }: Pr
   async function handleManageBilling() {
     setPortalLoading(true);
     try {
-      const res = await fetch("/api/billing/portal", { method: "POST" });
+      const res = await workspaceFetch("/api/billing/portal", { method: "POST" });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
-        toast.error(
-          (json as { error?: string }).error ?? "Failed to open billing portal.",
-        );
+        toast.error((json as { error?: string }).error ?? "Failed to open billing portal.");
         return;
       }
       if (json.url) {
@@ -53,12 +53,12 @@ export function BillingContent({ billing, showSuccess, showCanceled, plans }: Pr
       />
 
       {showSuccess && (
-        <div className="mb-4 rounded-card border border-success/30 bg-success/10 px-4 py-3 text-sm text-success">
+        <div className="rounded-card border-success/30 bg-success/10 text-success mb-4 border px-4 py-3 text-sm">
           Subscription activated! Your plan is now live.
         </div>
       )}
       {showCanceled && (
-        <div className="mb-4 rounded-card border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-warning">
+        <div className="rounded-card border-warning/30 bg-warning/10 text-warning mb-4 border px-4 py-3 text-sm">
           Checkout was canceled. No charge was made.
         </div>
       )}
@@ -75,6 +75,7 @@ export function BillingContent({ billing, showSuccess, showCanceled, plans }: Pr
       <InvoicesList
         invoices={billing.invoices}
         pagination={billing.invoicePagination}
+        history={billing.invoiceHistory}
       />
     </>
   );

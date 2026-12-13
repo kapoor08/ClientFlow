@@ -1,23 +1,20 @@
+import { withWorkspaceRequest } from "@/server/auth/workspace-scope";
+import { parsePagePagination } from "@/schemas/pagination";
+import { readJsonBody } from "@/server/api/request";
 import { NextRequest, NextResponse } from "next/server";
 import { listProjectsForUser, createProjectForUser } from "@/server/projects";
 import { projectFormSchema } from "@/schemas/projects";
-import { DEFAULT_PAGE_SIZE } from "@/utils/pagination";
 import { requireAuth, apiErrorResponse, ApiError } from "@/server/api/helpers";
 
-export async function GET(request: NextRequest) {
+export const GET = withWorkspaceRequest(async function GET(request: NextRequest) {
   try {
-    const { userId } = await requireAuth();
+    const { userId } = await requireAuth({ feature: "projects" });
     const { searchParams } = request.nextUrl;
 
     const query = searchParams.get("q") ?? "";
-    const page = Math.max(1, Number(searchParams.get("page")) || 1);
-    const pageSize = Math.max(
-      1,
-      Number(searchParams.get("pageSize")) || DEFAULT_PAGE_SIZE,
-    );
+    const { page, pageSize } = parsePagePagination(searchParams);
     const sort = searchParams.get("sort") ?? "";
-    const order =
-      searchParams.get("order") === "asc" ? "asc" : ("desc" as const);
+    const order = searchParams.get("order") === "asc" ? "asc" : ("desc" as const);
     const clientId = searchParams.get("clientId") ?? undefined;
 
     const result = await listProjectsForUser(userId, {
@@ -33,20 +30,19 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = withWorkspaceRequest(async function POST(request: NextRequest) {
   try {
-    const { userId } = await requireAuth();
+    const { userId } = await requireAuth({ feature: "projects" });
 
-    const body = await request.json();
-    if (body.startDate) body.startDate = new Date(body.startDate);
-    if (body.dueDate) body.dueDate = new Date(body.dueDate);
+    const body = await readJsonBody(request);
+    if (typeof body.startDate === "string") body.startDate = new Date(body.startDate);
+    if (typeof body.dueDate === "string") body.dueDate = new Date(body.dueDate);
     const parsed = projectFormSchema.safeParse(body);
 
     if (!parsed.success) {
-      const firstError =
-        parsed.error.issues[0]?.message ?? "Invalid request body.";
+      const firstError = parsed.error.issues[0]?.message ?? "Invalid request body.";
       throw new ApiError(firstError, 422);
     }
 
@@ -56,4 +52,4 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

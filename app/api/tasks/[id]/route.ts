@@ -1,3 +1,6 @@
+import { withWorkspaceRequest } from "@/server/auth/workspace-scope";
+import { MAX_TASK_MUTATION_BYTES } from "@/config/mutation-limits";
+import { readJsonBody } from "@/server/api/request";
 import { NextRequest, NextResponse } from "next/server";
 import { updateTaskForUser, deleteTaskForUser } from "@/server/tasks";
 import { getTaskDetailForUser } from "@/server/task-detail";
@@ -6,9 +9,12 @@ import { requireAuth, apiErrorResponse, ApiError } from "@/server/api/helpers";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
-export async function GET(_request: NextRequest, { params }: RouteContext) {
+export const GET = withWorkspaceRequest(async function GET(
+  _request: NextRequest,
+  { params }: RouteContext,
+) {
   try {
-    const { userId } = await requireAuth();
+    const { userId } = await requireAuth({ feature: "tasks" });
     const { id } = await params;
 
     const task = await getTaskDetailForUser(userId, id);
@@ -18,15 +24,18 @@ export async function GET(_request: NextRequest, { params }: RouteContext) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});
 
-export async function PATCH(request: NextRequest, { params }: RouteContext) {
+export const PATCH = withWorkspaceRequest(async function PATCH(
+  request: NextRequest,
+  { params }: RouteContext,
+) {
   try {
-    const { userId } = await requireAuth();
+    const { userId } = await requireAuth({ feature: "tasks" });
     const { id } = await params;
 
-    const body = await request.json();
-    if (body.dueDate) body.dueDate = new Date(body.dueDate);
+    const body = await readJsonBody(request, undefined, MAX_TASK_MUTATION_BYTES);
+    if (typeof body.dueDate === "string") body.dueDate = new Date(body.dueDate);
 
     const parsed = taskFormSchema.safeParse(body);
     if (!parsed.success) {
@@ -39,11 +48,14 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});
 
-export async function DELETE(_request: NextRequest, { params }: RouteContext) {
+export const DELETE = withWorkspaceRequest(async function DELETE(
+  _request: NextRequest,
+  { params }: RouteContext,
+) {
   try {
-    const { userId } = await requireAuth();
+    const { userId } = await requireAuth({ feature: "tasks" });
     const { id } = await params;
 
     await deleteTaskForUser(userId, id);
@@ -51,4 +63,4 @@ export async function DELETE(_request: NextRequest, { params }: RouteContext) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

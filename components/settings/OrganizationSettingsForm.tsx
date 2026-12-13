@@ -93,9 +93,7 @@ type OrganizationSettingsFormProps = {
   initialValues: OrganizationSettingsContext;
 };
 
-const OrganizationSettingsForm = ({
-  initialValues,
-}: OrganizationSettingsFormProps) => {
+const OrganizationSettingsForm = ({ initialValues }: OrganizationSettingsFormProps) => {
   const initialState: SettingsActionState = { status: "idle", message: "" };
   const [state, formAction, isPending] = useActionState(
     updateOrganizationSettingsAction,
@@ -105,12 +103,11 @@ const OrganizationSettingsForm = ({
     initialValues.requireEmailVerification,
   );
   const [timezone, setTimezone] = useState(initialValues.timezone ?? "UTC");
-  const [currencyCode, setCurrencyCode] = useState(
-    initialValues.currencyCode ?? "USD",
-  );
+  const [currencyCode, setCurrencyCode] = useState(initialValues.currencyCode ?? "USD");
 
   return (
     <form action={formAction} className="max-w-full space-y-6">
+      <input type="hidden" name="_workspace" value={initialValues.organizationId} />
       {state.status !== "idle" && (
         <div
           className={`rounded-card border px-4 py-3 text-sm ${
@@ -148,7 +145,7 @@ const OrganizationSettingsForm = ({
               disabled={isPending}
               required
             />
-            <p className="text-xs text-muted-foreground">
+            <p className="text-muted-foreground text-xs">
               Used for workspace URLs and internal organization references.
             </p>
           </div>
@@ -163,21 +160,13 @@ const OrganizationSettingsForm = ({
         <FormGrid cols={2}>
           <div className="space-y-2">
             <Label htmlFor="timezone">Timezone</Label>
-            <Select
-              value={timezone}
-              onValueChange={setTimezone}
-              disabled={isPending}
-            >
+            <Select value={timezone} onValueChange={setTimezone} disabled={isPending}>
               <SelectTrigger id="timezone" className="w-full cursor-pointer">
                 <SelectValue placeholder="Select timezone…" />
               </SelectTrigger>
               <SelectContent className="max-h-72 overflow-y-auto">
                 {TIMEZONES.map((tz) => (
-                  <SelectItem
-                    key={tz.value}
-                    value={tz.value}
-                    className="cursor-pointer"
-                  >
+                  <SelectItem key={tz.value} value={tz.value} className="cursor-pointer">
                     {tz.label}
                   </SelectItem>
                 ))}
@@ -187,21 +176,13 @@ const OrganizationSettingsForm = ({
           </div>
           <div className="space-y-2">
             <Label htmlFor="currencyCode">Currency</Label>
-            <Select
-              value={currencyCode}
-              onValueChange={setCurrencyCode}
-              disabled={isPending}
-            >
+            <Select value={currencyCode} onValueChange={setCurrencyCode} disabled={isPending}>
               <SelectTrigger id="currencyCode" className="w-full cursor-pointer">
                 <SelectValue placeholder="Select currency…" />
               </SelectTrigger>
               <SelectContent className="max-h-72 overflow-y-auto">
                 {CURRENCIES.map((c) => (
-                  <SelectItem
-                    key={c.value}
-                    value={c.value}
-                    className="cursor-pointer"
-                  >
+                  <SelectItem key={c.value} value={c.value} className="cursor-pointer">
                     {c.label}
                   </SelectItem>
                 ))}
@@ -217,18 +198,18 @@ const OrganizationSettingsForm = ({
         title="Authentication Policy"
         description="Control sign-in requirements for all members."
       >
-        <div className="flex flex-col gap-4 rounded-2xl border border-border/70 bg-secondary/40 p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="border-border/70 bg-secondary/40 flex flex-col gap-4 rounded-2xl border p-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="space-y-1">
-            <p className="text-sm font-medium text-foreground">
+            <p className="text-foreground text-sm font-medium">
               Require email verification before sign-in
             </p>
-            <p className="text-sm text-muted-foreground">
-              When enabled, unverified members are blocked at sign-in until they
-              confirm their email address.
+            <p className="text-muted-foreground text-sm">
+              When enabled, unverified members are blocked at sign-in until they confirm their email
+              address.
             </p>
           </div>
-          <div className="flex items-center gap-3 shrink-0">
-            <span className="text-xs font-medium uppercase tracking-[0.2em] text-muted-foreground">
+          <div className="flex shrink-0 items-center gap-3">
+            <span className="text-muted-foreground text-xs font-medium tracking-[0.2em] uppercase">
               {requireEmailVerification ? "Required" : "Optional"}
             </span>
             <Switch

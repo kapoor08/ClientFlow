@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { authRatelimit, apiRatelimit } from "@/server/rate-limit";
+import { safeRequestId } from "@/server/observability/diagnostics";
+import { authRatelimit, apiRatelimit, v1IpRatelimit } from "@/server/rate-limit";
+import { isV1ApiPath } from "@/config/rate-limit-policy";
+import { rateLimitHeaders } from "@/server/rate-limit-headers";
+import { RateLimitUnavailableError } from "@/server/rate-limit-resilience";
+import { deploymentSecurityHeaders } from "@/config/security-headers";
 
 /**
  * BetterAuth sets "better-auth.session_token" in development (HTTP).
@@ -76,14 +81,14 @@ function getClientIp(request: NextRequest): string {
 }
 
 /**
- * Trust upstream `x-request-id` if present (Vercel forwards one), otherwise
+ * Accept a UUID correlation ID, otherwise
  * mint a fresh one. The ID is forwarded onto the request so server components
  * can read it via `headers().get("x-request-id")` and is echoed back on the
  * response so clients can quote it when reporting bugs.
  */
 function ensureRequestId(request: NextRequest): { id: string; headers: Headers } {
   const incoming = request.headers.get("x-request-id");
-  const id = incoming && incoming.length <= 200 ? incoming : crypto.randomUUID();
+  const id = safeRequestId(incoming) ?? crypto.randomUUID();
   const headers = new Headers(request.headers);
   headers.set("x-request-id", id);
   // Forward the request pathname so server components / layouts can gate on
@@ -99,9 +104,49 @@ export async function middleware(request: NextRequest) {
   const host = request.headers.get("host") ?? "";
   const ip = getClientIp(request);
   const { id: requestId, headers: forwardedHeaders } = ensureRequestId(request);
+  // Incoming policy/nonce headers are untrusted, including RSC/prefetch requests.
+  forwardedHeaders.delete("x-nonce");
+  forwardedHeaders.delete("content-security-policy");
+  forwardedHeaders.delete("content-security-policy-report-only");
+  const securityHeaders =
+    process.env.NODE_ENV === "production"
+      ? deploymentSecurityHeaders(
+          {
+            NODE_ENV: process.env.NODE_ENV,
+            CSP_REPORT_ONLY: process.env.CSP_REPORT_ONLY,
+            NEXT_PUBLIC_TURNSTILE_SITE_KEY: process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY,
+            NEXT_PUBLIC_POSTHOG_KEY: process.env.NEXT_PUBLIC_POSTHOG_KEY,
+            NEXT_PUBLIC_POSTHOG_HOST: process.env.NEXT_PUBLIC_POSTHOG_HOST,
+          },
+          btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(18)))),
+        )
+      : [];
+  const policy = securityHeaders.find((header) => header.key.startsWith("Content-Security-Policy"));
+  if (policy) {
+    const nonce = policy.value.match(/'nonce-([^']+)'/)![1];
+    forwardedHeaders.set("x-nonce", nonce);
+    // Next's renderer reads the enforcing REQUEST header even in report-only
+    // response mode, so streaming hydration receives the same trusted nonce.
+    forwardedHeaders.set("content-security-policy", policy.value);
+  }
 
   const withRequestId = (res: NextResponse) => {
     res.headers.set("x-request-id", requestId);
+    if (policy) {
+      res.headers.set(policy.key, policy.value);
+      // Never serve a document with a nonce reused from an HTML/CDN cache.
+      if (
+        !pathname.startsWith("/api/") &&
+        !pathname.startsWith("/_next/") &&
+        (request.headers.get("accept")?.includes("text/html") ||
+          request.headers.get("rsc") === "1" ||
+          !/\.[a-z0-9]{2,8}$/i.test(pathname))
+      ) {
+        res.headers.set("Cache-Control", "private, no-store");
+        res.headers.set("CDN-Cache-Control", "no-store");
+        res.headers.set("Vercel-CDN-Cache-Control", "no-store");
+      }
+    }
     return res;
   };
   const passThrough = () =>
@@ -131,50 +176,60 @@ export async function middleware(request: NextRequest) {
     const target = new URL(
       `https://${PRODUCTION_STATUS_HOST}${targetPath}${request.nextUrl.search}`,
     );
-    return NextResponse.redirect(target, 308);
+    return withRequestId(NextResponse.redirect(target, 308));
   }
 
-  // Rate limit auth endpoints (stricter)
-  if (AUTH_API_PREFIXES.some((p) => pathname.startsWith(p))) {
-    const { success, limit, remaining, reset } = await authRatelimit.limit(ip);
-    if (!success) {
-      return withRequestId(
-        new NextResponse(JSON.stringify({ error: "Too many requests. Please try again later." }), {
-          status: 429,
-          headers: {
-            "Content-Type": "application/json",
-            "X-RateLimit-Limit": String(limit),
-            "X-RateLimit-Remaining": String(remaining),
-            "X-RateLimit-Reset": String(reset),
-            "Retry-After": String(Math.ceil((reset - Date.now()) / 1000)),
-          },
-        }),
-      );
-    }
-    return passThrough();
-  }
-
-  // Rate limit all other API routes (general).
+  // v1 has its own aggregate IP ceiling; auth and other APIs retain their buckets.
   // /api/health is intentionally included - uptime probes at 60s cadence from
   // a single IP stay well under the 120/60s bucket, and any runaway caller
   // shouldn't bypass the limit just because the endpoint is cheap.
   if (pathname.startsWith("/api/")) {
-    const { success, limit, remaining, reset } = await apiRatelimit.limit(ip);
-    if (!success) {
+    const v1 = isV1ApiPath(pathname);
+    const limiter = v1
+      ? v1IpRatelimit
+      : AUTH_API_PREFIXES.some((p) => pathname.startsWith(p))
+        ? authRatelimit
+        : apiRatelimit;
+    let result;
+    try {
+      result = await limiter.limit(ip);
+    } catch (error) {
+      if (!(error instanceof RateLimitUnavailableError)) throw error;
       return withRequestId(
-        new NextResponse(JSON.stringify({ error: "Too many requests. Please try again later." }), {
-          status: 429,
-          headers: {
-            "Content-Type": "application/json",
-            "X-RateLimit-Limit": String(limit),
-            "X-RateLimit-Remaining": String(remaining),
-            "X-RateLimit-Reset": String(reset),
-            "Retry-After": String(Math.ceil((reset - Date.now()) / 1000)),
-          },
-        }),
+        NextResponse.json(
+          { error: error.message },
+          { status: 503, headers: { "Retry-After": "30", "Cache-Control": "no-store" } },
+        ),
       );
     }
-    return passThrough();
+    const { success } = result;
+    const withQuota = (response: NextResponse) => {
+      for (const [key, value] of Object.entries(rateLimitHeaders(result, "ip", !success)))
+        response.headers.set(key, value);
+      if (v1) {
+        response.headers.set("X-RateLimit-IP-Limit", String(result.limit));
+        response.headers.set("X-RateLimit-IP-Remaining", String(Math.max(0, result.remaining)));
+        response.headers.set("X-RateLimit-IP-Reset", String(result.reset));
+      }
+      if (v1 || !success) response.headers.set("Cache-Control", "private, no-store");
+      return response;
+    };
+    if (!success) {
+      return withQuota(
+        withRequestId(
+          new NextResponse(
+            JSON.stringify({ error: "Too many requests. Please try again later." }),
+            {
+              status: 429,
+              headers: {
+                "Content-Type": "application/json",
+              },
+            },
+          ),
+        ),
+      );
+    }
+    return withQuota(passThrough());
   }
 
   // Always allow public paths
@@ -206,10 +261,10 @@ export async function middleware(request: NextRequest) {
 export const config = {
   matcher: [
     /*
-     * Match all request paths except:
-     * - Static files (_next/static, _next/image, favicon, logo, images)
-     * - API routes that handle their own auth (api/auth/*)
+     * Cover document paths (including dotted slugs), RSC and prefetches.
+     * Skip immutable Next assets and the known favicon/logo files. API routes
+     * remain included for their existing limiter; do not skip auth endpoints.
      */
-    "/((?!_next/static|_next/image|favicon\\.ico|logo\\.png|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    "/((?!_next/static|_next/image|favicon\\.ico$|logo\\.png$).*)",
   ],
 };

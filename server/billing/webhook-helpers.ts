@@ -28,18 +28,41 @@ export function getSubscriptionPeriod(stripeSub: Stripe.Subscription): {
 }
 
 /**
- * Stripe 2026+ exposes the subscription ID through
- * `invoice.parent.subscription_item.subscription`. Older API versions set it
- * directly on `invoice.subscription`. Read both so the webhook handler works
- * across API versions.
+ * The installed Stripe SDK exposes parent.subscription_details.subscription.
+ * Accept expanded references, legacy top-level references and the older
+ * cached subscription_item shape. A malformed subscription parent must not be
+ * mistaken for a standalone invoice and acknowledged without work.
  */
 export function getSubscriptionIdFromInvoice(stripeInvoice: Stripe.Invoice): string | null {
   const inv = stripeInvoice as unknown as Record<string, unknown>;
   const parent = inv.parent as Record<string, unknown> | undefined;
+  const details = parent?.subscription_details as Record<string, unknown> | undefined;
   const subItem = parent?.subscription_item as Record<string, unknown> | undefined;
-  const fromParent = typeof subItem?.subscription === "string" ? subItem.subscription : null;
-  const fromLegacy = typeof inv.subscription === "string" ? (inv.subscription as string) : null;
-  return fromParent ?? fromLegacy;
+  const reference = (value: unknown): string | null => {
+    if (typeof value === "string" && value.trim()) return value;
+    if (
+      value &&
+      typeof value === "object" &&
+      "id" in value &&
+      typeof value.id === "string" &&
+      value.id.trim()
+    )
+      return value.id;
+    return null;
+  };
+  const subscriptionId =
+    reference(details?.subscription) ??
+    reference(subItem?.subscription) ??
+    reference(inv.subscription);
+  if (
+    !subscriptionId &&
+    (parent?.type === "subscription_details" ||
+      details != null ||
+      subItem != null ||
+      inv.subscription != null)
+  )
+    throw new Error("Invoice subscription reference is invalid.");
+  return subscriptionId;
 }
 
 /**

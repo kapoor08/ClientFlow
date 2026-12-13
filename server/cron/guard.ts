@@ -2,7 +2,6 @@ import "server-only";
 
 import { NextResponse } from "next/server";
 import { timingSafeEqual } from "crypto";
-import * as Sentry from "@sentry/nextjs";
 import { logger } from "@/server/observability/logger";
 
 /**
@@ -54,7 +53,7 @@ export function assertCronAuth(request: Request): NextResponse | null {
 
 /**
  * Cron-failure alerting wrapper. Use it in every cron route to:
- *   - capture an uncaught throw to Sentry tagged `cron.<name>` (the route's
+ *   - log an uncaught throw with its cron name (the route's
  *     own per-sub-task try/catch already logs sub-failures; this catches the
  *     case where the whole handler throws)
  *   - log start + completion with elapsed-ms so slow runs are visible in
@@ -85,11 +84,6 @@ export async function runCron(
   } catch (err) {
     const elapsedMs = Date.now() - startedAt;
     logger.error("cron.run.failed", err, { cron: name, elapsedMs });
-    Sentry.withScope((scope) => {
-      scope.setTag("cron", name);
-      scope.setExtra("elapsedMs", elapsedMs);
-      Sentry.captureException(err);
-    });
     return NextResponse.json(
       {
         ok: false,

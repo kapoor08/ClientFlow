@@ -24,11 +24,12 @@ const SignInOtp = () => {
   const [email, setEmail] = useState("");
   const [otp, setOtp] = useState("");
   const [pending, setPending] = useState(false);
+  const [openingWorkspace, setOpeningWorkspace] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function requestOtp() {
     setError(null);
-    if (!email) return;
+    if (!email || pending || openingWorkspace) return;
     setPending(true);
     try {
       const { error: err } = await authClient.emailOtp.sendVerificationOtp({
@@ -47,7 +48,7 @@ const SignInOtp = () => {
 
   async function verifyOtp() {
     setError(null);
-    if (otp.length < 6) return;
+    if (otp.length < 6 || pending || openingWorkspace) return;
     setPending(true);
     try {
       const { error: err } = await authClient.signIn.emailOtp({
@@ -55,8 +56,8 @@ const SignInOtp = () => {
         otp,
       });
       if (err) throw new Error(err.message ?? "Invalid or expired code.");
-      toast.success("Signed in successfully.");
-      router.push(redirectTo);
+      setOpeningWorkspace(true);
+      router.replace(redirectTo);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Invalid or expired code.");
     } finally {
@@ -76,6 +77,7 @@ const SignInOtp = () => {
       panelDescription="Sign in with a one-time code if your password is unavailable. Codes expire after 10 minutes."
     >
       <div className="mt-6 space-y-4">
+        {openingWorkspace && <p role="status">Opening your workspace...</p>}
         {error && <AuthNotice tone="error" message={error} />}
 
         {stage === "request" ? (
@@ -107,6 +109,7 @@ const SignInOtp = () => {
               <Label htmlFor="otp-code">Verification code</Label>
               <Input
                 id="otp-code"
+                disabled={pending || openingWorkspace}
                 value={otp}
                 onChange={(e) => setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))}
                 onKeyDown={(e) => e.key === "Enter" && otp.length === 6 && verifyOtp()}
@@ -120,12 +123,17 @@ const SignInOtp = () => {
             <Button
               className="w-full cursor-pointer"
               onClick={verifyOtp}
-              disabled={otp.length < 6 || pending}
+              disabled={otp.length < 6 || pending || openingWorkspace}
             >
-              {pending ? "Verifying..." : "Sign in"}
+              {openingWorkspace
+                ? "Opening your workspace..."
+                : pending
+                  ? "Verifying..."
+                  : "Sign in"}
             </Button>
             <button
               type="button"
+              disabled={pending || openingWorkspace}
               className="text-muted-foreground hover:text-foreground block w-full text-center text-xs transition-colors"
               onClick={() => {
                 setStage("request");

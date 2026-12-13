@@ -5,3 +5,4 @@ export * from "./schemas/platform";
 export * from "./schemas/support";
 export * from "./schemas/status";
 export * from "./schemas/integrations";
+export * from "./schemas/domain-events";
