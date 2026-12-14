@@ -8,10 +8,16 @@ const require = createRequire(import.meta.url);
 
 /** @param {(command: string, args: string[], options: {stdio: "inherit", windowsHide: boolean}) => {status: number | null}} [run] */
 export function runVercelBuild(run = spawnSync) {
-  const result = run(process.execPath, [require.resolve("next/dist/bin/next"), "build"], {
-    stdio: "inherit",
-    windowsHide: true,
-  });
+  // Match npm run build: Next 16 otherwise selects Turbopack by default,
+  // which rejects this application's custom Webpack configuration.
+  const result = run(
+    process.execPath,
+    [require.resolve("next/dist/bin/next"), "build", "--webpack"],
+    {
+      stdio: "inherit",
+      windowsHide: true,
+    },
+  );
   if (result.status !== 0)
     throw new Error("Application build failed. No build-hook migration was attempted.");
 }

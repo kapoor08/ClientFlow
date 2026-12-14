@@ -38,12 +38,15 @@ describe("CF-082 build/migration separation", () => {
       const run = vi.fn<NonNullable<Parameters<typeof runVercelBuild>[0]>>(() => ({ status: 0 }));
       runVercelBuild(run);
       expect(run).toHaveBeenCalledOnce();
-      expect(run.mock.calls[0][1]).toEqual([expect.stringContaining("next"), "build"]);
+      expect(run.mock.calls[0][1]).toEqual([expect.stringContaining("next"), "build", "--webpack"]);
+      expect(JSON.parse(readFileSync("package.json", "utf8")).scripts.build).toBe(
+        "next build --webpack",
+      );
       expect(JSON.stringify(run.mock.calls)).not.toMatch(/drizzle|db:migrate|DATABASE_URL/);
     },
   );
-  it("propagates build failure without a migration/retry fallback", () => {
-    const run = vi.fn<NonNullable<Parameters<typeof runVercelBuild>[0]>>(() => ({ status: 1 }));
+  it.each([1, null])("propagates build failure %s without a migration/retry fallback", (status) => {
+    const run = vi.fn<NonNullable<Parameters<typeof runVercelBuild>[0]>>(() => ({ status }));
     expect(() => runVercelBuild(run)).toThrow("No build-hook migration");
     expect(run).toHaveBeenCalledOnce();
   });
