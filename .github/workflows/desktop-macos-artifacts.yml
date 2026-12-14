@@ -42,7 +42,7 @@ jobs:
         run: npx electron-builder --config desktop/electron-builder.development.mjs --config.directories.output=desktop/dist-installer --mac dmg --${{ matrix.arch }} --publish never
       - name: Verify image, filename and executable architecture
         run: node scripts/verify-macos-artifact.mjs ${{ matrix.arch }} desktop/dist-installer
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned-validation-ClientFlow-mac-${{ matrix.arch }}
           if-no-files-found: error
