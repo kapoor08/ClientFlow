@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useMotionStagger } from "@/hooks/use-home-motion";
 import { Button } from "@/components/ui/button";
-import { motion } from "framer-motion";
+import { m as motion } from "framer-motion";
 import { Shield } from "lucide-react";
 import { dataHandling, practices } from "@/config/security";
 

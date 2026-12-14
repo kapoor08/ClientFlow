@@ -134,6 +134,7 @@ function appendUnsubscribeFooterText(text: string, unsubUrl: string): string {
  * different point. Tests and existing call sites don't change.
  */
 async function sendEmail(input: SendEmailInput) {
+  logger.info("email.route", { deliveryMode: isInngestConfigured ? "inngest" : "sync" });
   if (isInngestConfigured) {
     try {
       await inngest.send({ name: "email/send.requested", data: input });

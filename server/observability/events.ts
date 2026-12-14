@@ -83,6 +83,7 @@ const LOG_EVENTS = new Set<string>([
   "email.resend_webhook.rejected",
   "email.resubscribe",
   "email.resubscribe.failed",
+  "email.route",
   "email.send_failed",
   "email.unsubscribe",
   "email.unsubscribe.failed",

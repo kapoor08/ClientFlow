@@ -1,5 +1,5 @@
 import { termsContent } from "@/data/legalContent";
-import { motion } from "framer-motion";
+import { m as motion } from "framer-motion";
 
 const TermsPage = () => {
   const { title, lastUpdated, sections } = termsContent;

@@ -12,12 +12,17 @@ import {
 } from "@/core/infrastructure/query-transition";
 import { NuqsAdapter } from "nuqs/adapters/next/app";
 import { Toaster } from "@/components/ui/sonner";
+import { LazyMotion } from "framer-motion";
+import { ThemeProvider } from "next-themes";
+
+const loadMotionFeatures = () => import("@/lib/motion-features").then((mod) => mod.default);
 
 type ClientProvidersProps = {
   children: ReactNode;
+  nonce?: string;
 };
 
-export default function ClientProviders({ children }: ClientProvidersProps) {
+export default function ClientProviders({ children, nonce }: ClientProvidersProps) {
   useEffect(() => {
     purgeLegacySearchHistory();
   }, []);
@@ -38,8 +43,10 @@ export default function ClientProviders({ children }: ClientProvidersProps) {
         </div>
       ) : (
         <QueryProvider key={transition.version}>
-          {children}
-          <Toaster position="bottom-right" richColors />
+          <ThemeProvider attribute="class" forcedTheme="light" enableSystem={false} nonce={nonce}>
+            <LazyMotion features={loadMotionFeatures}>{children}</LazyMotion>
+            <Toaster position="bottom-right" richColors />
+          </ThemeProvider>
         </QueryProvider>
       )}
     </NuqsAdapter>

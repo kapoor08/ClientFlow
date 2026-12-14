@@ -1,3 +1,4 @@
+import "../helpers/match-media";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   act,

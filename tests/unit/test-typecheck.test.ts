@@ -44,7 +44,9 @@ describe("CF-086 complete test compiler gate", () => {
         (step: { run?: string }) => step.run === "node scripts/check-test-typecheck.mjs",
       );
       const unit = steps.findIndex((step: { run?: string }) =>
-        ["npm test", "npm run test:coverage"].includes(step.run ?? ""),
+        ["npm test", "npm test -- --maxWorkers=2", "npm run test:coverage"].includes(
+          step.run ?? "",
+        ),
       );
       expect(baseline).toBeGreaterThan(-1);
       expect(probe).toBeGreaterThan(baseline);

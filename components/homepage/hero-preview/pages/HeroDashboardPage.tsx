@@ -1,6 +1,6 @@
 "use client";
 
-import { motion } from "framer-motion";
+import { m as motion } from "framer-motion";
 import { ArrowUpRight, Activity, TrendingUp, AlertCircle } from "lucide-react";
 import { HERO_KPIS, HERO_REVENUE_DATA } from "../data";
 

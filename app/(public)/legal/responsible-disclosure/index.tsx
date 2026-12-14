@@ -1,5 +1,5 @@
 import { responsibleDisclosureContent } from "@/data/legalContent";
-import { motion } from "framer-motion";
+import { m as motion } from "framer-motion";
 
 const ResponsibleDisclosurePage = () => {
   const { title, lastUpdated, sections } = responsibleDisclosureContent;

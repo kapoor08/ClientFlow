@@ -130,7 +130,7 @@ export const auth = betterAuth({
     /**
      * Before-hook chain.
      *
-     *  1. /sign-up/email & /reset-password - enforce password complexity policy
+     *  1. /sign-up/email, /reset-password and /change-password enforce password complexity
      *     (lib/password-policy). Throwing APIError here aborts the request with
      *     a 422 + the readable rule message.
      *
@@ -141,9 +141,9 @@ export const auth = betterAuth({
       const accountAccess = await accountRequestGuard(ctx);
       const path = ctx.path;
 
-      if (path === "/sign-up/email" || path === "/reset-password") {
+      if (path === "/sign-up/email" || path === "/reset-password" || path === "/change-password") {
         const body = ctx.body as { password?: unknown; newPassword?: unknown } | undefined;
-        const pwd = path === "/reset-password" ? body?.newPassword : body?.password;
+        const pwd = path === "/sign-up/email" ? body?.password : body?.newPassword;
         const err = validatePassword(pwd);
         if (err) {
           throw new APIError("UNPROCESSABLE_ENTITY", { message: err });

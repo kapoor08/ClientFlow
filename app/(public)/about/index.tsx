@@ -1,5 +1,5 @@
 "use client";
-import { motion } from "framer-motion";
+import { m as motion } from "framer-motion";
 import { useMotionStagger } from "@/hooks/use-home-motion";
 import { stats, values } from "@/config/about";
 

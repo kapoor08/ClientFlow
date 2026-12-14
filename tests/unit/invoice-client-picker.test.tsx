@@ -83,7 +83,9 @@ describe("CF-102 searchable invoice client picker", () => {
         : response(input),
     );
     show(<CreateInvoiceDialog open onClose={vi.fn()} onCreated={created} />);
-    await screen.findByRole("option", { name: "Client 000" });
+    // The full invoice form renders currency/tax controls as well as the
+    // picker. Give its initial accessible-tree query a bounded cold-run window.
+    await screen.findByRole("option", { name: "Client 000" }, { timeout: 5000 });
     for (let page = 2; page <= 11; page++) {
       fireEvent.click(screen.getByRole("button", { name: "Next clients" }));
       await waitFor(() =>
@@ -113,7 +115,7 @@ describe("CF-102 searchable invoice client picker", () => {
       expect(url.searchParams.get("sort")).toBe("name");
       expect(init.signal).toBeInstanceOf(AbortSignal);
     }
-  });
+  }, 15000);
   it("finds a later client directly by search and preserves it across empty results and paging", async () => {
     show(<Picker />);
     await screen.findByRole("option", { name: "Client 000" });

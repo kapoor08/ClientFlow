@@ -3,7 +3,7 @@
 import { useActionState, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { LoaderCircle } from "lucide-react";
-import { motion } from "framer-motion";
+import { m as motion } from "framer-motion";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { ControlledInput, ControlledSelect, ControlledTextarea } from "@/components/form";

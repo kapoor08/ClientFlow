@@ -2,7 +2,7 @@ import { dbForTenant } from "@/server/db/tenant-db";
 import { DomainError } from "@/server/domain-errors";
 import "server-only";
 
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, count, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { emitNotificationEvent } from "@/server/notifications/stream";
 import {
@@ -77,7 +77,7 @@ export async function listNotificationsForUser(
       .orderBy(desc(notifications.createdAt))
       .limit(limit),
     tenantDb
-      .select({ id: notifications.id })
+      .select({ total: count() })
       .from(notifications)
       .where(
         and(
@@ -94,7 +94,7 @@ export async function listNotificationsForUser(
       ...n,
       data: n.data as Record<string, unknown> | null,
     })),
-    unreadCount: unreadRows.length,
+    unreadCount: unreadRows[0]?.total ?? 0,
   };
 }
 

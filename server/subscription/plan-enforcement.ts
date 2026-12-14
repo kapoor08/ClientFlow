@@ -1,7 +1,7 @@
 import { dbForTenant } from "@/server/db/tenant-db";
 import "server-only";
 
-import { and, count, eq, isNull } from "drizzle-orm";
+import { and, count, eq, inArray, isNull } from "drizzle-orm";
 
 import {
   clients,
@@ -45,7 +45,12 @@ async function getOrgPlanCode(organizationId: string): Promise<string> {
     .from(organizationCurrentSubscriptions)
     .innerJoin(subscriptions, eq(organizationCurrentSubscriptions.subscriptionId, subscriptions.id))
     .innerJoin(plans, eq(subscriptions.planId, plans.id))
-    .where(eq(organizationCurrentSubscriptions.organizationId, organizationId))
+    .where(
+      and(
+        eq(organizationCurrentSubscriptions.organizationId, organizationId),
+        inArray(subscriptions.status, ["active", "trialing", "past_due"]),
+      ),
+    )
     .limit(1);
 
   return row?.code ?? "free";

@@ -1,6 +1,6 @@
 import "server-only";
 
-import { createHmac } from "crypto";
+import { signWebhookPayload } from "@/lib/webhooks/signature";
 import { and, eq, sql } from "drizzle-orm";
 import { dbForTenant } from "@/server/db/tenant-db";
 import { outboundWebhooks, outboundWebhookDeliveries } from "@/db/schema";
@@ -28,7 +28,7 @@ async function deliverOne(
   responseStatus: number | null;
   error: string | null;
 }> {
-  const sig = createHmac("sha256", hook.secret).update(body).digest("hex");
+  const sig = signWebhookPayload(hook.secret, body);
   const headers = {
     "Content-Type": "application/json",
     "X-ClientFlow-Signature": `sha256=${sig}`,

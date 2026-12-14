@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { GeistSans } from "geist/font/sans";
 import { GeistMono } from "geist/font/mono";
+import localFont from "next/font/local";
 import ClientProviders from "@/providers/ClientProviders";
 import NextTopLoader from "nextjs-toploader";
 import { seoConfig } from "@/config/seo";
@@ -10,6 +11,25 @@ import { PostHogProvider } from "@/components/analytics/PostHogProvider";
 import { Suspense } from "react";
 import { headers } from "next/headers";
 import "./globals.css";
+
+const sora = localFont({
+  src: "./fonts/Sora-latin.woff2",
+  weight: "400 800",
+  variable: "--font-sora",
+  display: "swap",
+});
+const sourceSans = localFont({
+  src: "./fonts/SourceSans3-latin.woff2",
+  weight: "400 700",
+  variable: "--font-source-sans",
+  display: "swap",
+});
+const jetbrainsMono = localFont({
+  src: "./fonts/JetBrainsMono-latin.woff2",
+  weight: "400 500",
+  variable: "--font-jetbrains-mono",
+  display: "swap",
+});
 
 export const metadata: Metadata = {
   metadataBase: new URL(seoConfig.siteUrl),
@@ -65,7 +85,11 @@ export default async function RootLayout({
   // A build-time/ISR shell cannot share the per-response CSP nonce.
   const nonce = (await headers()).get("x-nonce") ?? undefined;
   return (
-    <html lang="en">
+    <html
+      lang="en"
+      suppressHydrationWarning
+      className={`${sora.variable} ${sourceSans.variable} ${jetbrainsMono.variable}`}
+    >
       <head>
         {/* Organization + WebSite JSON-LD - site-wide structured data */}
         <script
@@ -91,7 +115,7 @@ export default async function RootLayout({
           easing="ease-in-out"
           speed={200}
         />
-        <ClientProviders>{children}</ClientProviders>
+        <ClientProviders nonce={nonce}>{children}</ClientProviders>
         {/* Suspense required because PostHogProvider reads useSearchParams */}
         <Suspense fallback={null}>
           <PostHogProvider />

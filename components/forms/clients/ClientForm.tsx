@@ -9,7 +9,6 @@ import { Button } from "@/components/ui/button";
 import { ControlledInput } from "@/components/form";
 import { ControlledPhoneInput } from "@/components/form";
 import { ControlledSelect } from "@/components/form";
-import { ControlledTextarea } from "@/components/form";
 import { FormSection } from "@/components/form";
 import { FormGrid } from "@/components/form";
 import {
@@ -64,7 +63,8 @@ export function ClientForm(props: ClientFormProps) {
             router.push(`/clients/${props.clientId}`);
             router.refresh();
           },
-          onError: (err) => toast.error(err instanceof Error ? err.message : "Failed to update client."),
+          onError: (err) =>
+            toast.error(err instanceof Error ? err.message : "Failed to update client."),
         },
       );
     } else {
@@ -74,7 +74,8 @@ export function ClientForm(props: ClientFormProps) {
           router.push(`/clients/${data.clientId}`);
           router.refresh();
         },
-        onError: (err) => toast.error(err instanceof Error ? err.message : "Failed to create client."),
+        onError: (err) =>
+          toast.error(err instanceof Error ? err.message : "Failed to create client."),
       });
     }
   };
@@ -82,7 +83,7 @@ export function ClientForm(props: ClientFormProps) {
   return (
     <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
       {serverError ? (
-        <div className="rounded-card border border-error-border bg-error-surface px-4 py-3 text-sm text-error">
+        <div className="rounded-card border-error-border bg-error-surface text-error border px-4 py-3 text-sm">
           {serverError}
         </div>
       ) : null}

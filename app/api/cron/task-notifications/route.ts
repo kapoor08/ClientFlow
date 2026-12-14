@@ -1,4 +1,4 @@
-import { and, eq, gt, gte, isNotNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, eq, gt, gte, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { tasks, taskAssignees } from "@/db/schema";
 import { dispatchNotification } from "@/server/notifications/data";
@@ -50,6 +50,7 @@ export async function POST(request: Request) {
         .from(tasks)
         .where(
           and(
+            isNull(tasks.deletedAt),
             isNotNull(tasks.dueDate),
             gte(tasks.dueDate, now),
             lt(tasks.dueDate, in24h),
@@ -92,6 +93,7 @@ export async function POST(request: Request) {
         .from(tasks)
         .where(
           and(
+            isNull(tasks.deletedAt),
             isNotNull(tasks.dueDate),
             lt(tasks.dueDate, now),
             ne(tasks.status, "completed"),

@@ -1,6 +1,7 @@
 import "server-only";
 
-import { createHash } from "crypto";
+import { hashApiKey } from "@/lib/auth/api-key-hash";
+export { hashApiKey };
 import { and, eq, isNull, or, gt } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { apiKeys } from "@/db/schema";
@@ -19,7 +20,7 @@ export type ApiKeyAuthResult = {
  */
 export async function validateApiKey(raw: string): Promise<ApiKeyAuthResult | null> {
   if (!raw || raw.length > 1024) return null;
-  const hash = createHash("sha256").update(raw).digest("hex");
+  const hash = hashApiKey(raw);
   const now = new Date();
 
   const [row] = await db

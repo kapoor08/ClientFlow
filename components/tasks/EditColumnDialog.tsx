@@ -1,5 +1,6 @@
 "use client";
 
+import { DEFAULT_COLUMN_COLOR } from "@/constants/colors";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -25,7 +26,7 @@ type EditColumnDialogProps = {
 
 export function EditColumnDialog({ open, onClose, mode, column }: EditColumnDialogProps) {
   const [name, setName] = useState("");
-  const [color, setColor] = useState("#3b82f6");
+  const [color, setColor] = useState(DEFAULT_COLUMN_COLOR);
   const [columnType, setColumnType] = useState<string>("none");
   const [description, setDescription] = useState("");
 
@@ -44,7 +45,7 @@ export function EditColumnDialog({ open, onClose, mode, column }: EditColumnDial
         setDescription(column.description ?? "");
       } else {
         setName("");
-        setColor("#3b82f6");
+        setColor(DEFAULT_COLUMN_COLOR);
         setColumnType("none");
         setDescription("");
       }

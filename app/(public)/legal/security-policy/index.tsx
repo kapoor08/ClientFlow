@@ -1,5 +1,5 @@
 import { securityPolicyContent } from "@/data/legalContent";
-import { motion } from "framer-motion";
+import { m as motion } from "framer-motion";
 
 const SecurityPolicyPage = () => {
   const { title, lastUpdated, sections } = securityPolicyContent;

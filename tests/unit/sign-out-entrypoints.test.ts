@@ -14,12 +14,14 @@ describe("CF-062 sign-out entrypoint inventory", () => {
   it("keeps direct auth SDK logout calls in the shared retirement/navigation helper", () => {
     const calls: string[] = [];
     for (const file of [...files("components"), ...files("core"), ...files("app")]) {
-      const source = ts.createSourceFile(
-        file,
-        readFileSync(file, "utf8"),
-        ts.ScriptTarget.Latest,
-        true,
-      );
+      const text = readFileSync(file, "utf8");
+      // Only these files can contain the imported SDK call inspected below.
+      // Avoid building TypeScript ASTs for every unrelated UI module.
+      // Escaped module strings/identifiers still need parsing: their decoded
+      // AST values can match even when the raw source text does not.
+      if (!text.includes("\\") && (!text.includes("auth-client") || !text.includes("signOut")))
+        continue;
+      const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
       const aliases = new Set<string>();
       for (const statement of source.statements) {
         if (

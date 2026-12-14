@@ -1,3 +1,4 @@
+import { DEFAULT_COLUMN_COLOR } from "@/constants/colors";
 import { withWorkspaceRequest } from "@/server/auth/workspace-scope";
 import { MAX_TASK_MUTATION_BYTES } from "@/config/mutation-limits";
 import { readJsonBody } from "@/server/api/request";
@@ -28,7 +29,7 @@ export const POST = withWorkspaceRequest(async function POST(request: Request) {
       throw new ApiError(parsed.error.issues[0]?.message ?? "Invalid column input.", 422);
     }
 
-    const { name, color = "#3b82f6", columnType, description } = parsed.data;
+    const { name, color = DEFAULT_COLUMN_COLOR, columnType, description } = parsed.data;
     const result = await createBoardColumnForUser(userId, {
       name,
       color,

@@ -1,3 +1,4 @@
+import "../helpers/match-media";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode, type ReactNode } from "react";
@@ -130,6 +131,19 @@ afterEach(async () => {
 });
 
 describe("CF-061 isolated session/workspace query namespaces", () => {
+  it("keeps the real light-theme provider inside the query boundary", () => {
+    const { container } = render(
+      <ClientProviders nonce="merge-test-nonce">
+        <RootProbe />
+        <span>Workspace content</span>
+      </ClientProviders>,
+    );
+    expect(container.querySelector("script")).not.toBeNull();
+    expect(document.documentElement).toHaveClass("light");
+    expect(roots).toHaveLength(1);
+    expect(screen.getByText("Workspace content")).toBeInTheDocument();
+  });
+
   it("CF-070 aborts actual HTTP reads across identities and excludes transport-ignored late data", async () => {
     const first = deferred<Response>(),
       second = deferred<Response>();

@@ -2,7 +2,7 @@
 import { useState, useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { motion } from "framer-motion";
+import { m as motion } from "framer-motion";
 import { Search, ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { useMotionStagger } from "@/hooks/use-home-motion";

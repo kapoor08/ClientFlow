@@ -2,12 +2,6 @@
   "version": 1,
   "entries": [
     {
-      "file": "app/api/cron/support-sla-sweep/route.ts",
-      "rule": "@typescript-eslint/no-unused-vars",
-      "count": 1,
-      "reason": "Existing unused binding cleanup remains tracked; do not add or transfer warnings."
-    },
-    {
       "file": "commitlint.config.mjs",
       "rule": "import/no-anonymous-default-export",
       "count": 1,
@@ -26,12 +20,6 @@
       "reason": "Existing unused binding cleanup remains tracked; do not add or transfer warnings."
     },
     {
-      "file": "components/data-table/DataTable.tsx",
-      "rule": "@typescript-eslint/no-unused-vars",
-      "count": 1,
-      "reason": "Existing unused binding cleanup remains tracked; do not add or transfer warnings."
-    },
-    {
       "file": "components/files/FilePreviewModal.tsx",
       "rule": "@next/next/no-img-element",
       "count": 2,
@@ -44,12 +32,6 @@
       "reason": "Legacy heterogeneous RHF field-array adapter type debt; warning is allowed only in the exact configured adapter file."
     },
     {
-      "file": "components/form/controlled/content/ControlledCards/index.tsx",
-      "rule": "@typescript-eslint/no-unused-vars",
-      "count": 1,
-      "reason": "Existing unused binding cleanup remains tracked; do not add or transfer warnings."
-    },
-    {
       "file": "components/form/controlled/content/ControlledCardsWithInfo/index.tsx",
       "rule": "@typescript-eslint/no-explicit-any",
       "count": 3,
@@ -60,12 +42,6 @@
       "rule": "@typescript-eslint/no-explicit-any",
       "count": 3,
       "reason": "Legacy heterogeneous RHF field-array adapter type debt; warning is allowed only in the exact configured adapter file."
-    },
-    {
-      "file": "components/form/controlled/content/ControlledFAQs/index.tsx",
-      "rule": "@typescript-eslint/no-unused-vars",
-      "count": 1,
-      "reason": "Existing unused binding cleanup remains tracked; do not add or transfer warnings."
     },
     {
       "file": "components/form/controlled/content/ControlledFooterLinkSections/index.tsx",
@@ -84,12 +60,6 @@
       "rule": "@typescript-eslint/no-explicit-any",
       "count": 3,
       "reason": "Legacy heterogeneous RHF field-array adapter type debt; warning is allowed only in the exact configured adapter file."
-    },
-    {
-      "file": "components/form/controlled/content/ControlledProcessSteps/index.tsx",
-      "rule": "@typescript-eslint/no-unused-vars",
-      "count": 2,
-      "reason": "Existing unused binding cleanup remains tracked; do not add or transfer warnings."
     },
     {
       "file": "components/form/controlled/content/ControlledSimpleLinks/index.tsx",
@@ -116,58 +86,10 @@
       "reason": "Existing unused binding cleanup remains tracked; do not add or transfer warnings."
     },
     {
-      "file": "components/form/controlled/date/ControlledDateRangePicker/index.tsx",
-      "rule": "@typescript-eslint/no-unused-vars",
-      "count": 1,
-      "reason": "Existing unused binding cleanup remains tracked; do not add or transfer warnings."
-    },
-    {
-      "file": "components/form/uncontrolled/TimePicker/index.tsx",
-      "rule": "@typescript-eslint/no-unused-vars",
-      "count": 1,
-      "reason": "Existing unused binding cleanup remains tracked; do not add or transfer warnings."
-    },
-    {
-      "file": "components/forms/clients/ClientForm.tsx",
-      "rule": "@typescript-eslint/no-unused-vars",
-      "count": 1,
-      "reason": "Existing unused binding cleanup remains tracked; do not add or transfer warnings."
-    },
-    {
-      "file": "components/homepage/hero-preview/pages/HeroAnalyticsPage.tsx",
-      "rule": "@typescript-eslint/no-unused-vars",
-      "count": 2,
-      "reason": "Existing unused binding cleanup remains tracked; do not add or transfer warnings."
-    },
-    {
-      "file": "components/homepage/hero-preview/pages/HeroOrganizationPage.tsx",
-      "rule": "@typescript-eslint/no-unused-vars",
-      "count": 2,
-      "reason": "Existing unused binding cleanup remains tracked; do not add or transfer warnings."
-    },
-    {
-      "file": "components/homepage/hero-preview/shared.tsx",
-      "rule": "@typescript-eslint/no-unused-vars",
-      "count": 1,
-      "reason": "Existing unused binding cleanup remains tracked; do not add or transfer warnings."
-    },
-    {
-      "file": "components/settings/SlackIntegrationCard.tsx",
-      "rule": "@typescript-eslint/no-unused-vars",
-      "count": 1,
-      "reason": "Existing unused binding cleanup remains tracked; do not add or transfer warnings."
-    },
-    {
       "file": "components/tables/InvitationsTable.tsx",
       "rule": "@typescript-eslint/no-unused-vars",
       "count": 1,
       "reason": "Existing unused binding cleanup remains tracked; do not add or transfer warnings."
-    },
-    {
-      "file": "components/teams/TeamMemberRow.tsx",
-      "rule": "@next/next/no-img-element",
-      "count": 1,
-      "reason": "Existing image rendering/optimization review remains tracked; do not add or transfer warnings."
     }
   ]
 }

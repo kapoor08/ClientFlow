@@ -1,6 +1,6 @@
 "use client";
 
-import { motion } from "framer-motion";
+import { m as motion } from "framer-motion";
 import { LayoutTemplate } from "lucide-react";
 import { SearchFiltersBar, ActionIcons, Pagination } from "../shared";
 import { STATUS_STYLES, STATUS_LABELS, PRIORITY_STYLES } from "../data";

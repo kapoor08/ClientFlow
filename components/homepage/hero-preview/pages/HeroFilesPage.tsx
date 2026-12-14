@@ -1,6 +1,6 @@
 "use client";
 
-import { motion } from "framer-motion";
+import { m as motion } from "framer-motion";
 import { FileText } from "lucide-react";
 import { PageHeader, SearchFiltersBar, ActionIcons, Pagination } from "../shared";
 

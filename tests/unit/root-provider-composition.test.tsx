@@ -1,3 +1,4 @@
+import "../helpers/match-media";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import {
@@ -33,6 +34,9 @@ vi.mock("next/headers", () => ({
 }));
 vi.mock("geist/font/sans", () => ({ GeistSans: { variable: "font-sans-fixture" } }));
 vi.mock("geist/font/mono", () => ({ GeistMono: { variable: "font-mono-fixture" } }));
+vi.mock("next/font/local", () => ({
+  default: ({ variable }: { variable: string }) => ({ variable }),
+}));
 vi.mock("nextjs-toploader", () => ({ default: () => null }));
 vi.mock("@/components/analytics/PostHogProvider", () => ({ PostHogProvider: () => null }));
 vi.mock("@/components/consent/CookieConsentBanner", () => ({ CookieConsentBanner: () => null }));

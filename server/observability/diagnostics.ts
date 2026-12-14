@@ -23,6 +23,7 @@ const numericFields = [
   "retryAfterSeconds",
 ] as const;
 const enumFields: Record<string, readonly string[]> = {
+  deliveryMode: ["inngest", "sync"],
   provider: ["resend", "emailjs", "stripe", "razorpay"],
   template: ["auth", "verify_email", "reset_password", "sign_in_otp"],
   reason: [
