@@ -17,6 +17,7 @@ import {
   Flag,
   Activity,
   Megaphone,
+  ShieldCheck,
 } from "lucide-react";
 
 export type AdminNavItem = {
@@ -27,6 +28,7 @@ export type AdminNavItem = {
 };
 
 export const ADMIN_NAV_ITEMS: AdminNavItem[] = [
+  { label: "Account security", href: "/account/security", icon: ShieldCheck },
   { label: "Dashboard", href: "/admin", icon: LayoutDashboard, exact: true },
   { label: "Organizations", href: "/admin/organizations", icon: Building2 },
   { label: "Users", href: "/admin/users", icon: Users },

@@ -15,17 +15,23 @@ export type AdminBillingSearchParams = ReturnType<typeof adminBillingSearchParam
 
 // ── Mutation schemas ──────────────────────────────────────────────────────────
 
+export const billingOperationReasonSchema = z
+  .string()
+  .trim()
+  .min(3, "Reason is required.")
+  .max(500);
+
 export const extendTrialSchema = z.object({
   subscriptionId: z.string().min(1),
   days: z.coerce.number().int().min(1, "Must extend by at least 1 day.").max(365),
-  reason: z.string().min(3, "Reason is required.").max(500),
+  reason: billingOperationReasonSchema,
 });
 export type ExtendTrialValues = z.infer<typeof extendTrialSchema>;
 
 export const changePlanSchema = z.object({
   subscriptionId: z.string().min(1),
   newPlanId: z.string().min(1, "Select a plan."),
-  reason: z.string().min(3, "Reason is required.").max(500),
+  reason: billingOperationReasonSchema,
 });
 export type ChangePlanValues = z.infer<typeof changePlanSchema>;
 

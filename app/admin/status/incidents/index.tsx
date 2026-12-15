@@ -11,13 +11,16 @@ import { deleteIncidentAction } from "@/server/actions/admin/status-incidents";
 import { toast } from "sonner";
 import type { AdminIncidentSummary } from "@/server/admin/status-incidents";
 import type { AdminStatusComponent } from "@/server/admin/status-components";
+import type { PaginatedResult } from "@/utils/pagination";
+import { CollectionNavigation } from "@/components/admin/shared/CollectionNavigation";
 
 type Props = {
-  incidents: AdminIncidentSummary[];
+  active: PaginatedResult<AdminIncidentSummary>;
+  resolved: PaginatedResult<AdminIncidentSummary>;
   components: AdminStatusComponent[];
 };
 
-export default function AdminIncidentsPage({ incidents, components }: Props) {
+export default function AdminIncidentsPage({ active, resolved, components }: Props) {
   const router = useRouter();
   const [createOpen, setCreateOpen] = useState(false);
 
@@ -34,12 +37,9 @@ export default function AdminIncidentsPage({ incidents, components }: Props) {
     }
   }
 
-  const active = incidents.filter((i) => !i.resolvedAt);
-  const resolved = incidents.filter((i) => i.resolvedAt);
-
   return (
     <div>
-      <div className="mb-6 flex items-center justify-between">
+      <div className="mb-6 flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
         <div>
           <h1 className="font-display text-foreground text-2xl font-bold">Status Incidents</h1>
           <p className="text-muted-foreground mt-1 text-sm">
@@ -70,16 +70,26 @@ export default function AdminIncidentsPage({ incidents, components }: Props) {
 
       <IncidentsTable
         title="Active"
-        rows={active}
+        rows={active.data}
         onDelete={handleDelete}
         empty="No active incidents."
+      />
+      <CollectionNavigation
+        prefix="active"
+        pagination={active.pagination}
+        label="Active incidents"
       />
       <div className="mt-10">
         <IncidentsTable
           title="Resolved"
-          rows={resolved}
+          rows={resolved.data}
           onDelete={handleDelete}
           empty="No resolved incidents yet."
+        />
+        <CollectionNavigation
+          prefix="resolved"
+          pagination={resolved.pagination}
+          label="Resolved incidents"
         />
       </div>
 

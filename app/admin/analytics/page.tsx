@@ -1,3 +1,4 @@
+import { requirePlatformAdminPage } from "@/server/auth/admin-page";
 import { adminAnalyticsSearchParamsCache } from "@/schemas/admin/analytics";
 import {
   getAdminAnalyticsData,
@@ -13,6 +14,7 @@ export default async function Page({
 }: {
   searchParams: Promise<Record<string, string | string[]>>;
 }) {
+  await requirePlatformAdminPage();
   const { period } = adminAnalyticsSearchParamsCache.parse(await searchParams);
   const days = Math.max(7, Math.min(90, parseInt(period) || 30));
 

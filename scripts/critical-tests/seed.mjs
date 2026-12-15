@@ -1,9 +1,10 @@
 import { Client } from "@neondatabase/serverless";
-import { hashPassword } from "better-auth/crypto";
+import { hashPassword, symmetricEncrypt } from "better-auth/crypto";
 import { createHash } from "node:crypto";
 export const password = "Gate-Fixture-Password1!";
 export const apiKey = "cf_gate_fixture_key_only";
-export async function seedCriticalDatabase(databaseUrl) {
+export const platformTotpSecret = "disposable-platform-totp-secret-only";
+export async function seedCriticalDatabase(databaseUrl, { platformMfaSecret } = {}) {
   const client = new Client(databaseUrl);
   await client.connect();
   try {
@@ -18,7 +19,10 @@ export async function seedCriticalDatabase(databaseUrl) {
     await client.query(
       "insert into plans(id,code,name) values('gate-plan','professional','Gate professional')",
     );
-    for (const tenant of ["a", "b", "sso", "ip", "expired"]) {
+    await client.query(
+      "insert into plans(id,code,name,trial_days,monthly_price_cents) values('gate-free-plan','free','Free trial',7,0)",
+    );
+    for (const tenant of ["a", "b", "sso", "ip", "expired", "fresh"]) {
       const org = `gate-org-${tenant}`;
       await client.query(
         "insert into organizations(id,name,slug,currency_code) values($1,$2,$1,'USD')",
@@ -31,18 +35,23 @@ export async function seedCriticalDatabase(databaseUrl) {
               providerType: "oidc",
               clientId: "fixture-client",
               discoveryUrl: "https://idp.example.invalid/.well-known/openid-configuration",
-              clientSecret: "fixture-secret",
+              clientSecret: "po017-browser-private-sso-marker",
+              futurePrivate: { token: "po017-browser-private-sso-marker" },
             }
           : null;
       await client.query(
-        "insert into organization_settings(id,organization_id,onboarding_completed_at,ip_allowlist,sso_config) values($1,$2,now(),$3::jsonb,$4::jsonb)",
+        "insert into organization_settings(id,organization_id,onboarding_completed_at,ip_allowlist,sso_config,logo_url) values($1,$2,now(),$3::jsonb,$4::jsonb,$5)",
         [
           `settings-${tenant}`,
           org,
           tenant === "ip" ? JSON.stringify(["192.0.2.0/24"]) : null,
           sso ? JSON.stringify(sso) : null,
+          ["a", "sso"].includes(tenant)
+            ? "https://assets.example.invalid/logo?token=po017-browser-private-logo-marker"
+            : null,
         ],
       );
+      if (tenant === "fresh") continue;
       await client.query(
         "insert into subscriptions(id,organization_id,plan_id,status) values($1,$2,'gate-plan',$3)",
         [`gate-sub-${tenant}`, org, tenant === "expired" ? "canceled" : "active"],
@@ -62,10 +71,12 @@ export async function seedCriticalDatabase(databaseUrl) {
       "sso",
       "ip",
       "expired",
+      "fresh",
       "suspended",
       "platform",
+      "platform-enroll",
     ]) {
-      const tenant = ["sso", "ip", "expired"].includes(name)
+      const tenant = ["sso", "ip", "expired", "fresh"].includes(name)
         ? name
         : name === "foreign"
           ? "b"
@@ -79,7 +90,7 @@ export async function seedCriticalDatabase(databaseUrl) {
           `Gate ${name}`,
           `gate-${name}@example.invalid`,
           name === "suspended",
-          name === "platform",
+          name === "platform" || name === "platform-enroll",
         ],
       );
       await client.query(
@@ -89,6 +100,23 @@ export async function seedCriticalDatabase(databaseUrl) {
       await client.query(
         "insert into organization_memberships(id,organization_id,user_id,role_id,status) values($1,$2,$3,$4,'active')",
         [`gate-member-${name}`, `gate-org-${tenant}`, id, `gate-role-${role}`],
+      );
+    }
+    if (platformMfaSecret) {
+      await client.query(
+        "UPDATE \"user\" SET two_factor_enabled=true WHERE id='gate-user-platform'",
+      );
+      await client.query(
+        "INSERT INTO two_factor(id,user_id,secret,backup_codes,verified) VALUES($1,$2,$3,$4,true)",
+        [
+          "gate-platform-factor",
+          "gate-user-platform",
+          await symmetricEncrypt({ key: platformMfaSecret, data: platformTotpSecret }),
+          await symmetricEncrypt({
+            key: platformMfaSecret,
+            data: JSON.stringify(["Gate1-Code1", "Gate2-Code2"]),
+          }),
+        ],
       );
     }
     for (const tenant of ["a", "b"]) {
@@ -144,6 +172,22 @@ export async function seedCriticalDatabase(databaseUrl) {
     await client.query(
       "insert into api_keys(id,organization_id,name,key_hash,key_prefix) values('gate-key','gate-org-a','Gate key',$1,'cf_gate')",
       [createHash("sha256").update(apiKey).digest("hex")],
+    );
+    await client.query(
+      "INSERT INTO status_components(id,slug,name,probe_config,current_state) VALUES('gate-diagnostic-api','gate-diagnostic-api','Diagnostic API',$1::jsonb,'outage')",
+      [
+        JSON.stringify({
+          kind: "http",
+          url: "{APP_URL}/api/v1/clients",
+          method: "GET",
+          expectedStatus: 200,
+          authHeader: "X-API-Key",
+          authValueEnv: "STATUS_MONITORING_API_KEY",
+        }),
+      ],
+    );
+    await client.query(
+      "INSERT INTO status_check_results(id,component_id,success,http_status,latency_ms,error) VALUES('gate-diagnostic-check','gate-diagnostic-api',false,401,136,'legacy-error-po019-private-token')",
     );
     await client.query("COMMIT");
   } catch (error) {

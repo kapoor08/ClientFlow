@@ -11,8 +11,10 @@ const mocks = vi.hoisted(() => ({
   update: vi.fn(),
   teams: vi.fn(),
   audit: vi.fn(),
+  proof: vi.fn(),
 }));
 vi.mock("@/server/auth/auth", () => ({ auth: { api: { getSession: mocks.identity } } }));
+vi.mock("@/server/auth/platform-mfa", () => ({ hasPlatformMfaProof: mocks.proof }));
 vi.mock("next/headers", () => ({ headers: mocks.headers }));
 vi.mock("next/navigation", () => ({
   redirect: (url: string) => {
@@ -109,6 +111,7 @@ function noEffects() {
 }
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.proof.mockResolvedValue(false);
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(now);
   identity = {
@@ -371,7 +374,20 @@ describe("shared page/API/Server Action decisions", () => {
     await expect(getServerSession({ feature: "settings" })).rejects.toMatchObject({
       code: "WORKSPACE_ACCESS_DENIED",
     });
+    await expect(getServerSession({ action: "platform-admin" })).rejects.toMatchObject({
+      code: "PLATFORM_MFA_REQUIRED",
+      redirectTo: "/account/security",
+    });
+    expect(await getServerSession({ action: "platform-security" })).toBeTruthy();
+    expect(await getServerSession({ action: "session-controls" })).toBeTruthy();
+    mocks.proof.mockResolvedValue(true);
     expect(await getServerSession({ action: "platform-admin" })).toBeTruthy();
+  });
+  it("does not allow workspace users into the platform enrollment purpose", async () => {
+    await expect(getSessionAccess({ action: "platform-security" })).rejects.toMatchObject({
+      code: "PLATFORM_ACCESS_DENIED",
+    });
+    expect(mocks.proof).not.toHaveBeenCalled();
   });
   it("fails closed when policy data cannot be read", async () => {
     mocks.execute.mockRejectedValue(new Error("Policy database unavailable"));

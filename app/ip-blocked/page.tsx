@@ -4,7 +4,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import SignOutButton from "@/components/auth/SignOutButton";
+import { AccountAccessControls } from "@/components/auth/AccountAccessControls";
 import { getServerSession } from "@/server/auth/session";
 import { getOrganizationSettingsContextForUser } from "@/server/organization-settings";
 import { isIpAllowed, getClientIp } from "@/server/security/ip-allowlist";
@@ -52,7 +52,7 @@ export default async function IpBlockedPage() {
           to request access.
         </p>
         <div className="mt-8 flex flex-col items-center gap-3">
-          {session?.user && <SignOutButton />}
+          {session?.user && <AccountAccessControls email={session.user.email} />}
           <Button asChild size="lg" variant="default">
             <Link href="/auth/sign-in">Back to Sign In</Link>
           </Button>

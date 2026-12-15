@@ -1,7 +1,8 @@
 "use client";
 
+import { RelativeTime } from "@/components/admin/shared/RelativeTime";
+
 import { useState, useTransition } from "react";
-import { formatDistanceToNow } from "date-fns";
 import { parseAsString, useQueryStates } from "nuqs";
 import { toast } from "sonner";
 import { RefreshCw } from "lucide-react";
@@ -66,7 +67,7 @@ const columns: ColumnDef<AdminWebhookDeliveryRow>[] = [
     header: "When",
     cell: (d) => (
       <span className="text-muted-foreground text-xs whitespace-nowrap">
-        {formatDistanceToNow(new Date(d.createdAt), { addSuffix: true })}
+        {<RelativeTime value={d.createdAt} />}
       </span>
     ),
   },

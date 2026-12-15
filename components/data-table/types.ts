@@ -5,6 +5,7 @@ export type SortDirection = "asc" | "desc";
 export type ColumnDef<T> = {
   /** Unique key - must match the sortable field name when sortable: true */
   key: string;
+  /** Sortable headers must contain non-interactive content; put selection controls in a separate non-sortable column. */
   header: ReactNode;
   sortable?: boolean;
   cell: (row: T) => ReactNode;

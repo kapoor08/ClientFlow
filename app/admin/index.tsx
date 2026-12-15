@@ -1,3 +1,4 @@
+import { RelativeTime } from "@/components/admin/shared/RelativeTime";
 import {
   Building2,
   Users,
@@ -9,7 +10,6 @@ import {
   FlaskConical,
 } from "lucide-react";
 import Image from "next/image";
-import { formatDistanceToNow } from "date-fns";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { AdminKpiCard } from "@/components/admin/dashboard/AdminKpiCard";
@@ -36,7 +36,9 @@ export default function AdminDashboardPage({ stats }: { stats: Stats }) {
   const mrrFormatted = currency(stats.mrrCents);
   const arrFormatted = currency(stats.mrrCents * 12);
   const arpu =
-    stats.activeSubscriptions > 0 ? currency(stats.mrrCents / stats.activeSubscriptions) : "-";
+    stats.revenueActiveSubscriptions > 0
+      ? currency(stats.mrrCents / stats.revenueActiveSubscriptions)
+      : "-";
 
   const totalNewOrgs30d = stats.growthData.reduce((s, d) => s + d.count, 0);
 
@@ -70,16 +72,21 @@ export default function AdminDashboardPage({ stats }: { stats: Stats }) {
           value={mrrFormatted}
           icon={TrendingUp}
           accent="success"
-          sub="Monthly recurring revenue"
+          sub="USD plan revenue, normalized monthly"
         />
         <AdminKpiCard
           label="ARR"
           value={arrFormatted}
           icon={DollarSign}
           accent="success"
-          sub="Annual run rate"
+          sub="USD annual run rate"
         />
-        <AdminKpiCard label="ARPU" value={arpu} icon={CreditCard} sub="Per active subscription" />
+        <AdminKpiCard
+          label="ARPU"
+          value={arpu}
+          icon={CreditCard}
+          sub="Per eligible active USD subscription"
+        />
         <AdminKpiCard
           label="New Orgs (30d)"
           value={totalNewOrgs30d}
@@ -154,7 +161,7 @@ export default function AdminDashboardPage({ stats }: { stats: Stats }) {
                     <p className="text-muted-foreground truncate text-xs">{u.email}</p>
                   </div>
                   <p className="text-muted-foreground text-[10px] whitespace-nowrap">
-                    {formatDistanceToNow(new Date(u.createdAt), { addSuffix: true })}
+                    {<RelativeTime value={u.createdAt} />}
                   </p>
                 </div>
               ))}

@@ -1,4 +1,5 @@
 "use client";
+import { useId } from "react";
 
 import {
   type Control,
@@ -6,6 +7,8 @@ import {
   type FieldError,
   type FieldValues,
   type Path,
+  useFormState,
+  get,
 } from "react-hook-form";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -28,13 +31,20 @@ export const ControlledTextarea = <T extends FieldValues>({
   label,
   control,
   placeholder,
-  error,
+  error: suppliedError,
   rows,
   disabled = false,
   description,
   className,
   maxChars,
 }: ControlledTextareaProps<T>) => {
+  const { errors } = useFormState({ control, name });
+  const error: FieldError | undefined = suppliedError ?? get(errors, name);
+  const messageId = useId();
+  const describedBy =
+    [description && `${messageId}-description`, error?.message && `${messageId}-error`]
+      .filter(Boolean)
+      .join(" ") || undefined;
   return (
     <div className="grid gap-2">
       {label && (
@@ -65,17 +75,14 @@ export const ControlledTextarea = <T extends FieldValues>({
                 {...field}
                 placeholder={placeholder}
                 aria-invalid={Boolean(error)}
+                aria-describedby={describedBy}
                 rows={rows}
                 disabled={disabled}
                 className={textareaClassName}
                 maxLength={maxChars}
               />
               {maxChars && (
-                <p
-                  className={`text-sm ${
-                    isOverLimit ? "text-red-500" : "text-gray-500"
-                  }`}
-                >
+                <p className={`text-sm ${isOverLimit ? "text-red-500" : "text-gray-500"}`}>
                   {charCount} / {maxChars} characters
                 </p>
               )}
@@ -84,9 +91,15 @@ export const ControlledTextarea = <T extends FieldValues>({
         }}
       />
       {description && (
-        <p className="text-sm text-muted-foreground">{description}</p>
+        <p id={`${messageId}-description`} className="text-muted-foreground text-sm">
+          {description}
+        </p>
       )}
-      {error && <p className="text-sm text-red-500">{error.message}</p>}
+      {error?.message && (
+        <p id={`${messageId}-error`} className="text-destructive text-sm">
+          {error.message}
+        </p>
+      )}
     </div>
   );
 };

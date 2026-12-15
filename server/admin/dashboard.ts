@@ -1,6 +1,7 @@
 import "server-only";
 
-import { count, desc, eq, gte, isNull, sql, sum } from "drizzle-orm";
+import { count, desc, eq, gte, isNull, sql } from "drizzle-orm";
+import { getCurrentRevenueStats } from "./revenue";
 import { db } from "@/server/db/client";
 import {
   organizations,
@@ -19,38 +20,31 @@ export async function getAdminDashboardStats() {
   const [
     totalOrgs,
     totalUsers,
-    activeSubscriptions,
-    trialingSubscriptions,
-    mrrResult,
+    revenue,
     totalProjects,
     totalClients,
     newOrgsLast30Days,
     recentUsers,
     recentOrgs,
   ] = await Promise.all([
-    db.select({ value: count(organizations.id) }).from(organizations).where(isNull(organizations.deletedAt)),
+    db
+      .select({ value: count(organizations.id) })
+      .from(organizations)
+      .where(isNull(organizations.deletedAt)),
 
     db.select({ value: count(user.id) }).from(user),
 
-    db
-      .select({ value: count(subscriptions.id) })
-      .from(subscriptions)
-      .where(eq(subscriptions.status, "active")),
+    getCurrentRevenueStats(),
 
     db
-      .select({ value: count(subscriptions.id) })
-      .from(subscriptions)
-      .where(eq(subscriptions.status, "trialing")),
+      .select({ value: count(projects.id) })
+      .from(projects)
+      .where(isNull(projects.deletedAt)),
 
     db
-      .select({ value: sum(plans.monthlyPriceCents) })
-      .from(subscriptions)
-      .innerJoin(plans, eq(subscriptions.planId, plans.id))
-      .where(eq(subscriptions.status, "active")),
-
-    db.select({ value: count(projects.id) }).from(projects).where(isNull(projects.deletedAt)),
-
-    db.select({ value: count(clients.id) }).from(clients).where(isNull(clients.deletedAt)),
+      .select({ value: count(clients.id) })
+      .from(clients)
+      .where(isNull(clients.deletedAt)),
 
     db
       .select({
@@ -100,9 +94,10 @@ export async function getAdminDashboardStats() {
   return {
     totalOrgs: totalOrgs[0]?.value ?? 0,
     totalUsers: totalUsers[0]?.value ?? 0,
-    activeSubscriptions: activeSubscriptions[0]?.value ?? 0,
-    trialingSubscriptions: trialingSubscriptions[0]?.value ?? 0,
-    mrrCents: Number(mrrResult[0]?.value ?? 0),
+    activeSubscriptions: revenue.activeCount,
+    trialingSubscriptions: revenue.trialingCount,
+    mrrCents: revenue.mrrCents,
+    revenueActiveSubscriptions: revenue.revenueActiveSubscriptions,
     totalProjects: totalProjects[0]?.value ?? 0,
     totalClients: totalClients[0]?.value ?? 0,
     growthData: newOrgsLast30Days,

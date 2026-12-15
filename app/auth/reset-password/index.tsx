@@ -46,7 +46,7 @@ const ResetPasswordPage = () => {
   const {
     control,
     handleSubmit,
-    formState: { errors },
+    formState: { errors, isReady },
   } = useForm<ResetPasswordFormValues>({
     resolver: zodResolver(resetPasswordSchema),
     defaultValues: { password: "", confirmPassword: "" },
@@ -65,7 +65,10 @@ const ResetPasswordPage = () => {
             tone="error"
             message="Request a new password reset email and use the latest link."
           />
-          <Button className="w-full cursor-pointer" onClick={() => router.push(authRoutes.forgotPassword)}>
+          <Button
+            className="w-full cursor-pointer"
+            onClick={() => router.push(authRoutes.forgotPassword)}
+          >
             Request New Link
           </Button>
         </div>
@@ -102,44 +105,51 @@ const ResetPasswordPage = () => {
           </Link>
         </div>
       ) : (
-        <form className="mt-6 space-y-4" onSubmit={handleSubmit(onSubmit)}>
-          {apiError && <AuthNotice tone="error" message={apiError} />}
+        <form
+          method="post"
+          action="/auth/sign-in/fallback"
+          className="mt-6"
+          onSubmit={handleSubmit(onSubmit)}
+        >
+          <fieldset disabled={!isReady} className="space-y-4">
+            {apiError && <AuthNotice tone="error" message={apiError} />}
 
-          <ControlledInput
-            name="password"
-            label="New Password*"
-            type="password"
-            control={control}
-            error={errors.password}
-            placeholder="Enter a new password"
-            autoComplete="new-password"
-            showPasswordToggle
-          />
+            <ControlledInput
+              name="password"
+              label="New Password*"
+              type="password"
+              control={control}
+              error={errors.password}
+              placeholder="Enter a new password"
+              autoComplete="new-password"
+              showPasswordToggle
+            />
 
-          <ControlledInput
-            name="confirmPassword"
-            label="Confirm Password*"
-            type="password"
-            control={control}
-            error={errors.confirmPassword}
-            placeholder="Repeat your new password"
-            autoComplete="new-password"
-            showPasswordToggle
-          />
+            <ControlledInput
+              name="confirmPassword"
+              label="Confirm Password*"
+              type="password"
+              control={control}
+              error={errors.confirmPassword}
+              placeholder="Repeat your new password"
+              autoComplete="new-password"
+              showPasswordToggle
+            />
 
-          <Button
-            type="submit"
-            className="w-full cursor-pointer"
-            disabled={resetPassword.isPending}
-          >
-            {resetPassword.isPending ? "Updating password..." : "Reset Password"}
-          </Button>
+            <Button
+              type="submit"
+              className="w-full cursor-pointer"
+              disabled={resetPassword.isPending}
+            >
+              {resetPassword.isPending ? "Updating password..." : "Reset Password"}
+            </Button>
 
-          <div className="text-center text-sm text-muted-foreground">
-            <Link href={authRoutes.signIn} className="text-primary hover:underline">
-              Back to sign in
-            </Link>
-          </div>
+            <div className="text-muted-foreground text-center text-sm">
+              <Link href={authRoutes.signIn} className="text-primary hover:underline">
+                Back to sign in
+              </Link>
+            </div>
+          </fieldset>
         </form>
       )}
     </AuthSplitLayout>

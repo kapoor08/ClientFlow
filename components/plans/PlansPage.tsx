@@ -2,17 +2,27 @@
 
 import { workspaceFetch } from "@/core/infrastructure/workspace-fetch";
 
-import { useState } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Check, Loader2, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import type { PublicPlan } from "@/server/public/plans";
+import { AccountAccessControls } from "@/components/auth/AccountAccessControls";
 
 type Props = {
-  isExpired: boolean;
+  account: { email: string; workspaceName: string };
+  recovery: {
+    state: string;
+    canStartTrial: boolean;
+    trialDays: number | null;
+    canCheckout: boolean;
+  };
+  canManageBilling: boolean;
   plans: PublicPlan[];
 };
+const subscribeHydration = () => () => {};
 
 function formatPrice(plan: PublicPlan): { label: string; period: string } {
   if (plan.monthlyPriceCents == null) return { label: "Custom", period: "" };
@@ -22,19 +32,32 @@ function formatPrice(plan: PublicPlan): { label: string; period: string } {
 
 function planCta(plan: PublicPlan): string {
   if (plan.code === "enterprise" || plan.monthlyPriceCents == null) return "Contact Sales";
-  return "Start Free Trial";
+  return "Continue to checkout";
 }
 
-export default function PlansPage({ isExpired, plans }: Props) {
+export default function PlansPage({ account, recovery, canManageBilling, plans }: Props) {
+  const ready = useSyncExternalStore(
+    subscribeHydration,
+    () => true,
+    () => false,
+  );
   const router = useRouter();
   const [loadingPlan, setLoadingPlan] = useState<string | null>(null);
   const [skipping, setSkipping] = useState(false);
+  const requestInFlight = useRef(false);
+  const [error, setError] = useState("");
+  const [switching, setSwitching] = useState(false);
 
-  async function handleSelectPlan(planCode: string) {
-    if (planCode === "enterprise") {
+  async function handleSelectPlan(plan: PublicPlan) {
+    if (requestInFlight.current || !canManageBilling) return;
+    const planCode = plan.code;
+    if (planCode === "enterprise" || plan.monthlyPriceCents == null) {
       window.location.assign("mailto:sales@clientflow.io");
       return;
     }
+    if (!recovery.canCheckout) return;
+    requestInFlight.current = true;
+    setError("");
     setLoadingPlan(planCode);
     try {
       const res = await workspaceFetch("/api/billing/checkout", {
@@ -44,6 +67,7 @@ export default function PlansPage({ isExpired, plans }: Props) {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
+        setError((data as { error?: string }).error ?? "Failed to start checkout.");
         toast.error((data as { error?: string }).error ?? "Failed to start checkout.");
         return;
       }
@@ -56,15 +80,22 @@ export default function PlansPage({ isExpired, plans }: Props) {
       toast.error("Failed to start checkout.");
     } finally {
       setLoadingPlan(null);
+      requestInFlight.current = false;
     }
   }
 
   async function handleSkip() {
+    if (requestInFlight.current || !canManageBilling || !recovery.canStartTrial) return;
+    requestInFlight.current = true;
+    setError("");
     setSkipping(true);
     try {
       const res = await workspaceFetch("/api/billing/trial", { method: "POST" });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.ok !== true || data.hasAccess !== true) {
+        setError(
+          data.error ?? "Trial access was not confirmed. Refresh this page before continuing.",
+        );
         toast.error((data as { error?: string }).error ?? "Failed to start trial.");
         return;
       }
@@ -73,11 +104,22 @@ export default function PlansPage({ isExpired, plans }: Props) {
       toast.error("Failed to start trial.");
     } finally {
       setSkipping(false);
+      requestInFlight.current = false;
     }
   }
 
   return (
     <div className="bg-background flex min-h-screen flex-col items-center justify-center px-4 py-12">
+      <div className="mb-8 w-full max-w-4xl">
+        <AccountAccessControls
+          {...account}
+          disabled={skipping || loadingPlan !== null}
+          onPendingChange={(pending) => {
+            requestInFlight.current = pending;
+            setSwitching(pending);
+          }}
+        />
+      </div>
       <div className="mb-10 text-center">
         <div className="mb-4 flex items-center justify-center gap-2">
           <div className="bg-primary flex h-9 w-9 items-center justify-center rounded-lg">
@@ -86,7 +128,7 @@ export default function PlansPage({ isExpired, plans }: Props) {
           <span className="font-display text-foreground text-xl font-semibold">ClientFlow</span>
         </div>
 
-        {isExpired ? (
+        {recovery.state === "trial-expired" ? (
           <>
             <h1 className="font-display text-foreground text-3xl font-bold">
               Your free trial has ended
@@ -95,15 +137,44 @@ export default function PlansPage({ isExpired, plans }: Props) {
               Choose a plan to continue using ClientFlow.
             </p>
           </>
+        ) : recovery.state === "canceled" ? (
+          <>
+            <h1 className="text-3xl font-bold">Restore your workspace subscription</h1>
+            <p className="mt-2">
+              Your subscription is canceled. Choose a paid plan to return through checkout. Another
+              free trial is not available.
+            </p>
+          </>
         ) : (
           <>
             <h1 className="font-display text-foreground text-3xl font-bold">Choose your plan</h1>
             <p className="text-muted-foreground mt-2">
-              Start with a 14-day free trial. No credit card required.
+              {recovery.canStartTrial
+                ? `Start with a ${recovery.trialDays}-day free trial. No credit card required.`
+                : "Manage billing or choose an available paid plan to restore access. Another free trial is not available."}
             </p>
           </>
         )}
       </div>
+      {!canManageBilling && (
+        <p role="status" className="mb-6">
+          Ask a workspace owner or administrator to restore billing access.
+        </p>
+      )}
+      {canManageBilling && (
+        <p className="mb-6">
+          <Link href="/billing" className="underline">
+            Manage existing billing
+          </Link>
+          {!recovery.canCheckout &&
+            " — update payment or resume the existing subscription there; a new checkout is unavailable."}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="mb-4">
+          {error}
+        </p>
+      )}
 
       {plans.length === 0 ? (
         <div className="border-border bg-card text-muted-foreground w-full max-w-2xl rounded-xl border p-8 text-center text-sm">
@@ -162,8 +233,16 @@ export default function PlansPage({ isExpired, plans }: Props) {
                 <Button
                   variant={featured ? "default" : "outline"}
                   className="w-full cursor-pointer"
-                  disabled={isLoading || loadingPlan !== null || skipping}
-                  onClick={() => handleSelectPlan(plan.code)}
+                  disabled={
+                    !ready ||
+                    switching ||
+                    !canManageBilling ||
+                    (!recovery.canCheckout && planCta(plan) !== "Contact Sales") ||
+                    isLoading ||
+                    loadingPlan !== null ||
+                    skipping
+                  }
+                  onClick={() => handleSelectPlan(plan)}
                 >
                   {isLoading ? (
                     <>
@@ -180,11 +259,11 @@ export default function PlansPage({ isExpired, plans }: Props) {
         </div>
       )}
 
-      {!isExpired && (
+      {canManageBilling && recovery.canStartTrial && (
         <div className="mt-8 text-center">
           <button
             onClick={handleSkip}
-            disabled={skipping || loadingPlan !== null}
+            disabled={!ready || switching || skipping || loadingPlan !== null}
             className="text-muted-foreground hover:text-foreground cursor-pointer text-sm underline-offset-4 hover:underline disabled:opacity-50"
           >
             {skipping ? (
@@ -192,7 +271,7 @@ export default function PlansPage({ isExpired, plans }: Props) {
                 <Loader2 size={13} className="animate-spin" /> Starting trial…
               </span>
             ) : (
-              "Skip for now - start my 14-day free trial"
+              `Start my ${recovery.trialDays}-day free trial`
             )}
           </button>
         </div>

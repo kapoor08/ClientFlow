@@ -1,7 +1,8 @@
+import { requirePlatformAdminPage } from "@/server/auth/admin-page";
 import { paginationForPage } from "@/schemas/pagination";
 import { adminBillingSearchParamsCache } from "@/schemas/admin/billing";
 import { getAdminBillingStats, listAdminSubscriptions } from "@/server/admin/billing";
-import { getAdminPlansWithLimits } from "@/server/admin/plans";
+import { getAdminPlanChoices } from "@/server/admin/plan-choices";
 import AdminBillingPage from "./index";
 
 export default async function Page({
@@ -9,6 +10,7 @@ export default async function Page({
 }: {
   searchParams: Promise<Record<string, string | string[]>>;
 }) {
+  await requirePlatformAdminPage();
   const {
     q,
     page: requestedPage,
@@ -19,7 +21,7 @@ export default async function Page({
   } = adminBillingSearchParamsCache.parse(await searchParams);
   const { page, pageSize } = paginationForPage(requestedPage, requestedPageSize);
 
-  const [stats, result, allPlans] = await Promise.all([
+  const [stats, result, choices] = await Promise.all([
     getAdminBillingStats(),
     listAdminSubscriptions({
       query: q || undefined,
@@ -29,19 +31,16 @@ export default async function Page({
       plan: plan || undefined,
       cycle: cycle || undefined,
     }),
-    getAdminPlansWithLimits(),
+    getAdminPlanChoices(),
   ]);
-
-  const planOptions = allPlans
-    .filter((p) => p.isActive)
-    .map((p) => ({ value: p.id, label: p.name }));
 
   return (
     <AdminBillingPage
       stats={stats}
       data={result.data}
       pagination={result.pagination}
-      planOptions={planOptions}
+      planOptions={choices.assignments}
+      planFilterOptions={choices.filters}
     />
   );
 }

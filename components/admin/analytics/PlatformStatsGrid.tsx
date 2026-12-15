@@ -22,7 +22,8 @@ function Delta({ current, previous }: { current: number; previous: number }) {
       }`}
     >
       {isUp ? <TrendingUp size={11} /> : <TrendingDown size={11} />}
-      {sign}{diff} vs prev
+      {sign}
+      {diff} vs prev
     </span>
   );
 }
@@ -46,7 +47,7 @@ export function PlatformStatsGrid({ stats, days }: Props) {
       icon: Users,
     },
     {
-      label: "Current MRR",
+      label: "Current MRR (USD)",
       value: fmt(stats.mrrCents),
       sub: `ARR ${fmt(stats.mrrCents * 12)}`,
       delta: null,
@@ -69,16 +70,16 @@ export function PlatformStatsGrid({ stats, days }: Props) {
   return (
     <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
       {cards.map(({ label, value, sub, delta, icon: Icon }) => (
-        <div key={label} className="rounded-xl border border-border bg-card p-5 shadow-cf-1">
+        <div key={label} className="border-border bg-card shadow-cf-1 rounded-xl border p-5">
           <div className="mb-3 flex items-center justify-between">
-            <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            <p className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
               {label}
             </p>
             <Icon size={14} className="text-muted-foreground" />
           </div>
-          <p className="font-display text-2xl font-bold text-foreground">{value}</p>
-          <div className="mt-1.5 flex items-center gap-2 flex-wrap">
-            <span className="text-xs text-muted-foreground">{sub}</span>
+          <p className="font-display text-foreground text-2xl font-bold">{value}</p>
+          <div className="mt-1.5 flex flex-wrap items-center gap-2">
+            <span className="text-muted-foreground text-xs">{sub}</span>
             {delta}
           </div>
         </div>

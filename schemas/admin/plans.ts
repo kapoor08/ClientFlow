@@ -1,27 +1,18 @@
 import { z } from "zod";
+import { optionalNumberInput, requiredNumberInput } from "@/schemas/number-input";
 
 export const planFormSchema = z.object({
   name: z.string().min(1, "Name is required.").max(100),
   description: z.string().max(500).optional(),
   currencyCode: z.string().length(3).optional(),
-  monthlyPriceCents: z.coerce
-    .number()
-    .int()
-    .min(0)
-    .optional()
-    .transform((v) => (v === undefined || isNaN(v) ? undefined : v)),
-  yearlyPriceCents: z.coerce
-    .number()
-    .int()
-    .min(0)
-    .optional()
-    .transform((v) => (v === undefined || isNaN(v) ? undefined : v)),
-  trialDays: z.coerce.number().int().min(0).max(365).optional(),
-  maxSeats: z.coerce.number().int().min(1).optional(),
-  maxProjects: z.coerce.number().int().min(1).optional(),
-  maxClients: z.coerce.number().int().min(1).optional(),
-  monthlyApiCallsLimit: z.coerce.number().int().min(0).optional(),
-  displayOrder: z.coerce.number().int().min(0).default(0),
+  monthlyPriceCents: optionalNumberInput(z.coerce.number().int().min(0)),
+  yearlyPriceCents: optionalNumberInput(z.coerce.number().int().min(0)),
+  trialDays: optionalNumberInput(z.coerce.number().int().min(0).max(365)),
+  maxSeats: optionalNumberInput(z.coerce.number().int().min(1)),
+  maxProjects: optionalNumberInput(z.coerce.number().int().min(1)),
+  maxClients: optionalNumberInput(z.coerce.number().int().min(1)),
+  monthlyApiCallsLimit: optionalNumberInput(z.coerce.number().int().min(0)),
+  displayOrder: requiredNumberInput(z.coerce.number().int().min(0).default(0)),
   recommendedBadge: z.enum(["popular", "enterprise", "", "none"]).optional(),
   features: z.array(z.string().min(1).max(200)).max(20).optional(),
 });

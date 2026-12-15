@@ -1,8 +1,10 @@
+import { requirePlatformAdminPage } from "@/server/auth/admin-page";
 import { PageHeader } from "@/components/ui/page-header";
 import { FeatureFlagsTable } from "@/components/admin/feature-flags";
 import { listFeatureFlagsForAdmin } from "@/server/admin/feature-flags";
 
 export default async function Page() {
+  await requirePlatformAdminPage();
   const rows = await listFeatureFlagsForAdmin();
 
   return (

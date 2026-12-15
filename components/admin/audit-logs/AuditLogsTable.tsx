@@ -2,7 +2,6 @@
 
 import { useEffect, useState, useTransition } from "react";
 import { useSearchParams } from "next/navigation";
-import { formatDistanceToNow } from "date-fns";
 import { Download } from "lucide-react";
 import { parseAsString, useQueryStates } from "nuqs";
 import {
@@ -25,9 +24,18 @@ const ENTITY_TYPE_OPTIONS = [
   { value: "invoice", label: "Invoice" },
   { value: "api_key", label: "API Key" },
   { value: "webhook", label: "Webhook" },
+  { value: "plan", label: "Plan" },
+  { value: "subscription", label: "Subscription" },
+  { value: "status_component", label: "Status component" },
+  { value: "feature_flag", label: "Feature flag" },
 ];
 
 const columns: ColumnDef<AdminAuditLogRow>[] = [
+  {
+    key: "source",
+    header: "Source",
+    cell: (log) => <span>{log.source === "platform" ? "Platform admin" : "Workspace"}</span>,
+  },
   {
     key: "action",
     header: "Action",
@@ -36,9 +44,41 @@ const columns: ColumnDef<AdminAuditLogRow>[] = [
         <p className="text-foreground font-mono text-xs font-medium">{log.action}</p>
         <p className="text-muted-foreground text-[10px]">
           {log.entityType}
-          {log.entityId ? ` · ${log.entityId.slice(0, 8)}…` : ""}
+          {log.entityId ? ` · ${log.entityId}` : ""}
         </p>
       </>
+    ),
+  },
+  {
+    key: "details",
+    header: "Details",
+    cell: (log) => (
+      <details>
+        <summary className="cursor-pointer">View audit details</summary>
+        <div className="mt-2 max-w-sm space-y-2 text-xs break-words whitespace-normal">
+          <p>
+            Outcome:{" "}
+            {log.outcome === "completed" ? "Completed" : "Recorded (outcome not established)"}
+          </p>
+          <p>Reason: {log.reason ?? "Not recorded"}</p>
+          <p>Before</p>
+          <pre className="break-all whitespace-pre-wrap">
+            {JSON.stringify(log.beforeSnapshot, null, 2)}
+          </pre>
+          <p>After</p>
+          <pre className="break-all whitespace-pre-wrap">
+            {JSON.stringify(log.afterSnapshot, null, 2)}
+          </pre>
+          {log.metadata && (
+            <>
+              <p>Workspace metadata</p>
+              <pre className="break-all whitespace-pre-wrap">
+                {JSON.stringify(log.metadata, null, 2)}
+              </pre>
+            </>
+          )}
+        </div>
+      </details>
     ),
   },
   {
@@ -74,7 +114,7 @@ const columns: ColumnDef<AdminAuditLogRow>[] = [
     header: "When",
     cell: (log) => (
       <span className="text-muted-foreground text-xs whitespace-nowrap">
-        {formatDistanceToNow(new Date(log.createdAt), { addSuffix: true })}
+        {new Date(log.createdAt).toISOString().replace("T", " ").replace(".000Z", " UTC")}
       </span>
     ),
   },
@@ -89,9 +129,10 @@ export function AuditLogsTable({ data, pagination }: Props) {
   const [, startTransition] = useTransition();
   const searchParams = useSearchParams();
 
-  const [{ entityType, actor }, setFilters] = useQueryStates(
+  const [{ entityType, actor, source }, setFilters] = useQueryStates(
     {
       entityType: parseAsString.withDefault(""),
+      source: parseAsString.withDefault(""),
       actor: parseAsString.withDefault(""),
       page: parseAsString.withDefault(""),
     },
@@ -123,6 +164,8 @@ export function AuditLogsTable({ data, pagination }: Props) {
     const from = searchParams.get("dateFrom");
     const to = searchParams.get("dateTo");
     if (q) url.searchParams.set("q", q);
+    const source = searchParams.get("source");
+    if (source) url.searchParams.set("source", source);
     if (et) url.searchParams.set("entityType", et);
     if (ac) url.searchParams.set("actor", ac);
     if (from) url.searchParams.set("dateFrom", from);
@@ -139,6 +182,7 @@ export function AuditLogsTable({ data, pagination }: Props) {
       searchExtra={
         <>
           <Input
+            aria-label="Filter by actor"
             placeholder="Filter by actor (name or email)"
             value={actorDraft}
             onChange={(e) => setActorDraft(e.target.value)}
@@ -147,6 +191,16 @@ export function AuditLogsTable({ data, pagination }: Props) {
           <DateRangeFilter />
           <FiltersPopover
             filters={[
+              {
+                key: "source",
+                label: "Source",
+                options: [
+                  { value: "platform", label: "Platform admin" },
+                  { value: "workspace", label: "Workspace" },
+                ],
+                value: source,
+                onChange: (v) => setFilters({ source: v || null, page: null }),
+              },
               {
                 key: "entityType",
                 label: "Entity Type",

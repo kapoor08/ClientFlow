@@ -9,15 +9,20 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
  *
  * The raw key is printed ONCE - copy it into your Vercel env as
  * `STATUS_MONITORING_API_KEY`. Only the SHA-256 hash + prefix are stored
- * in the DB, matching how `/admin/api-keys` creates keys.
+ * in the DB, matching the key format in `server/api-keys.ts`.
+ *
+ * Prefer the organization Owner/Admin flow at `/settings/api-keys`.
+ * `/admin/api-keys` provides review/revocation and account-switch guidance.
+ * This legacy operator utility writes directly to the database; it does not
+ * perform the interactive authorization/eligibility checks or issuance audit.
  *
  * Usage:
  *   node scripts/generate-status-monitoring-key.mjs --org-slug <slug>
  *   node scripts/generate-status-monitoring-key.mjs --org-id <uuid>
  *
  * If you haven't created a dedicated monitoring org yet, run the script
- * with no args to list existing orgs and pick one (or create it first
- * via /admin/organizations).
+ * with no args to list existing orgs and pick one. Provision a new organization
+ * through workspace signup/onboarding and confirm its access eligibility first.
  *
  * Requires NEON_DATABASE_URL or DATABASE_URL.
  */
@@ -53,7 +58,9 @@ if (!resolvedOrg) {
   console.error("Organization not found.\n");
   const orgs = await sql`SELECT id, name, slug FROM organizations ORDER BY name LIMIT 50`;
   if (orgs.length === 0) {
-    console.error("No organizations exist yet. Create one via /admin/organizations first.");
+    console.error(
+      "No organizations exist yet. Create one through workspace signup/onboarding first.",
+    );
   } else {
     console.error("Pick one:\n");
     for (const o of orgs) {

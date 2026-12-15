@@ -13,6 +13,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { ControlledInput, ControlledTextarea, ControlledSelect, FormGrid } from "@/components/form";
 import { toast } from "sonner";
+import { FormErrorSummary } from "@/components/form/FormErrorSummary";
 import { componentFormSchema, type ComponentFormValues } from "@/schemas/admin/status-components";
 import {
   createComponentAction,
@@ -58,6 +59,7 @@ export function ComponentFormDialog({ open, onOpenChange, component }: Props) {
     // a generic Resolver<FieldValues> that TS can't unify with the discriminated
     // union ComponentFormValues without an explicit assertion.
     resolver: zodResolver(componentFormSchema) as Resolver<ComponentFormValues>,
+    shouldFocusError: false,
     defaultValues: {
       slug: component?.slug ?? "",
       name: component?.name ?? "",
@@ -104,7 +106,27 @@ export function ComponentFormDialog({ open, onOpenChange, component }: Props) {
           <DialogTitle>{isEdit ? "Edit component" : "New status component"}</DialogTitle>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
+        <form noValidate onSubmit={handleSubmit(onSubmit)} className="space-y-5">
+          <FormErrorSummary
+            errors={form.formState.errors}
+            submitCount={form.formState.submitCount}
+            labels={{
+              name: "Name",
+              slug: "Slug",
+              description: "Description",
+              displayOrder: "Display order",
+              autoOpenIncidentAfterMin: "Auto-open incident after",
+              "probeConfig.kind": "Probe kind",
+              "probeConfig.url": "URL",
+              "probeConfig.method": "Method",
+              "probeConfig.expectedStatus": "Expected status",
+              "probeConfig.authHeader": "Auth header",
+              "probeConfig.authValueEnv": "Auth value env var",
+              "probeConfig.body": "Body",
+              "probeConfig.signalKey": "Signal key",
+              "probeConfig.staleAfterMin": "Stale after",
+            }}
+          />
           <FormGrid cols={2}>
             <ControlledInput control={control} name="name" label="Name" placeholder="Public API" />
             <ControlledInput
@@ -157,7 +179,7 @@ export function ComponentFormDialog({ open, onOpenChange, component }: Props) {
                   name="probeConfig.url"
                   label="URL"
                   placeholder="{APP_URL}/api/health"
-                  description="`{APP_URL}` expands to NEXT_PUBLIC_APP_URL at probe time."
+                  description="Use {APP_URL} or a server-approved public HTTPS origin. Redirects and private destinations are blocked."
                 />
                 <FormGrid cols={2}>
                   <ControlledSelect
@@ -180,13 +202,14 @@ export function ComponentFormDialog({ open, onOpenChange, component }: Props) {
                     name="probeConfig.authHeader"
                     label="Auth header (optional)"
                     placeholder="X-API-Key"
+                    description="Only X-API-Key is supported; leave both auth fields empty for unauthenticated probes."
                   />
                   <ControlledInput
                     control={control}
                     name="probeConfig.authValueEnv"
                     label="Auth value env var (optional)"
                     placeholder="STATUS_MONITORING_API_KEY"
-                    description="Read from process.env at probe time."
+                    description="Only STATUS_MONITORING_API_KEY is supported, for the app's GET /api/v1/clients probe. Arbitrary environment variables are not available."
                   />
                 </FormGrid>
                 <ControlledTextarea

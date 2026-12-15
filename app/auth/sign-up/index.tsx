@@ -37,7 +37,7 @@ const SignUp = () => {
   const {
     control,
     handleSubmit,
-    formState: { errors },
+    formState: { errors, isReady },
   } = useForm<SignUpFormValues>({
     resolver: zodResolver(signUpSchema),
     defaultValues: {
@@ -86,86 +86,93 @@ const SignUp = () => {
       panelTitle="Start your free trial"
       panelDescription="Create your workspace, invite your team, and begin managing projects and clients from day one."
     >
-      <form className="mt-6 space-y-4" onSubmit={handleSubmit(onSubmit)}>
-        {apiError && <AuthNotice tone="error" message={apiError} />}
+      <form
+        method="post"
+        action="/auth/sign-in/fallback"
+        className="mt-6"
+        onSubmit={handleSubmit(onSubmit)}
+      >
+        <fieldset disabled={!isReady} className="space-y-4">
+          {apiError && <AuthNotice tone="error" message={apiError} />}
 
-        <Button
-          type="button"
-          variant="outline"
-          className="w-full cursor-pointer"
-          onClick={handleGoogleSignUp}
-          disabled={signUp.isPending || googleSignIn.isPending}
-        >
-          <GooogleIcon className="mr-2 h-4 w-4" />
-          {googleSignIn.isPending ? "Redirecting..." : "Continue with Google"}
-        </Button>
+          <Button
+            type="button"
+            variant="outline"
+            className="w-full cursor-pointer"
+            onClick={handleGoogleSignUp}
+            disabled={signUp.isPending || googleSignIn.isPending}
+          >
+            <GooogleIcon className="mr-2 h-4 w-4" />
+            {googleSignIn.isPending ? "Redirecting..." : "Continue with Google"}
+          </Button>
 
-        <div className="relative flex items-center gap-3">
-          <div className="bg-border h-px flex-1" />
-          <span className="text-muted-foreground text-xs">OR</span>
-          <div className="bg-border h-px flex-1" />
-        </div>
+          <div className="relative flex items-center gap-3">
+            <div className="bg-border h-px flex-1" />
+            <span className="text-muted-foreground text-xs">OR</span>
+            <div className="bg-border h-px flex-1" />
+          </div>
 
-        <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-3">
+            <ControlledInput
+              name="firstName"
+              label="First Name*"
+              control={control}
+              error={errors.firstName}
+              placeholder="Jane"
+              autoComplete="given-name"
+            />
+            <ControlledInput
+              name="lastName"
+              label="Last Name*"
+              control={control}
+              error={errors.lastName}
+              placeholder="Doe"
+              autoComplete="family-name"
+            />
+          </div>
+
           <ControlledInput
-            name="firstName"
-            label="First Name*"
+            name="email"
+            label="Work email*"
+            type="email"
             control={control}
-            error={errors.firstName}
-            placeholder="Jane"
-            autoComplete="given-name"
+            error={errors.email}
+            placeholder="you@agency.com"
+            autoComplete="email"
           />
+
           <ControlledInput
-            name="lastName"
-            label="Last Name*"
+            name="password"
+            label="Password*"
+            type="password"
             control={control}
-            error={errors.lastName}
-            placeholder="Doe"
-            autoComplete="family-name"
+            error={errors.password}
+            placeholder="Create a strong password"
+            autoComplete="new-password"
+            showPasswordToggle
           />
-        </div>
 
-        <ControlledInput
-          name="email"
-          label="Work email*"
-          type="email"
-          control={control}
-          error={errors.email}
-          placeholder="you@agency.com"
-          autoComplete="email"
-        />
+          <ControlledInput
+            name="confirmPassword"
+            label="Confirm Password*"
+            type="password"
+            control={control}
+            error={errors.confirmPassword}
+            placeholder="Repeat your password"
+            autoComplete="new-password"
+            showPasswordToggle
+          />
 
-        <ControlledInput
-          name="password"
-          label="Password*"
-          type="password"
-          control={control}
-          error={errors.password}
-          placeholder="Create a strong password"
-          autoComplete="new-password"
-          showPasswordToggle
-        />
+          <TurnstileWidget onToken={setCaptchaToken} />
 
-        <ControlledInput
-          name="confirmPassword"
-          label="Confirm Password*"
-          type="password"
-          control={control}
-          error={errors.confirmPassword}
-          placeholder="Repeat your password"
-          autoComplete="new-password"
-          showPasswordToggle
-        />
-
-        <TurnstileWidget onToken={setCaptchaToken} />
-
-        <Button
-          type="submit"
-          className="w-full cursor-pointer"
-          disabled={signUp.isPending || googleSignIn.isPending}
-        >
-          {signUp.isPending ? "Creating account..." : "Create Account"}
-        </Button>
+          <Button
+            type="submit"
+            className="w-full cursor-pointer"
+            disabled={signUp.isPending || googleSignIn.isPending}
+          >
+            {signUp.isPending ? "Creating account..." : "Create Account"}
+          </Button>
+        </fieldset>
       </form>
 
       <p className="text-muted-foreground mt-3 text-center text-xs">

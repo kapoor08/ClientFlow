@@ -1,11 +1,16 @@
 "use client";
 
-import { formatDistanceToNow } from "date-fns";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { LocalDataTable, type ColumnDef } from "@/components/data-table";
-import type { getAdminOrgDetail } from "@/server/admin/organizations";
+import { adminTimestamp } from "@/utils/admin-time";
 
-type Detail = NonNullable<Awaited<ReturnType<typeof getAdminOrgDetail>>>;
+import { RelativeTime } from "@/components/admin/shared/RelativeTime";
+
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { type ColumnDef } from "@/components/data-table";
+import type { AdminOrganizationDetail as Detail } from "@/types/admin/organization-detail";
+import { useTransition } from "react";
+import { useRouter, usePathname, useSearchParams } from "next/navigation";
+import { OrgCollectionTable } from "./OrgCollectionTable";
+import { collectionHref } from "@/components/admin/shared/CollectionNavigation";
 type MemberRow = Detail["members"][number];
 type ProjectRow = Detail["projects"][number];
 type ClientRow = Detail["clients"][number];
@@ -29,12 +34,36 @@ const ROLE_BADGE: Record<string, string> = {
 
 export function OrgDetailTabs({ detail }: { detail: Detail }) {
   const { org, settings, members, projects, clients, subscription } = detail;
+  const router = useRouter();
+  const pathname = usePathname();
+  const params = useSearchParams();
+  const [pending, startTransition] = useTransition();
 
   return (
-    <Tabs defaultValue="overview" className="space-y-6">
-      <TabsList variant="line" className="border-border w-fit border-b pb-1">
+    <Tabs
+      value={detail.tab}
+      onValueChange={(value) =>
+        startTransition(() =>
+          router.push(
+            collectionHref(pathname, new URLSearchParams(params.toString()), { tab: value }),
+            { scroll: false },
+          ),
+        )
+      }
+      className="space-y-6"
+      aria-busy={pending}
+    >
+      <TabsList
+        variant="line"
+        className="border-border w-full flex-wrap justify-start border-b pb-1 group-data-horizontal/tabs:h-auto sm:w-fit"
+      >
         {TABS.map((t) => (
-          <TabsTrigger key={t} value={t} className="cursor-pointer px-4">
+          <TabsTrigger
+            key={t}
+            value={t}
+            disabled={pending}
+            className="h-9 flex-none cursor-pointer px-3 sm:px-4"
+          >
             {TAB_LABELS[t]}
           </TabsTrigger>
         ))}
@@ -45,15 +74,21 @@ export function OrgDetailTabs({ detail }: { detail: Detail }) {
       </TabsContent>
 
       <TabsContent value="members">
-        <MembersTable members={members} />
+        {detail.collection?.key === "members" && (
+          <MembersTable members={members} collection={detail.collection} />
+        )}
       </TabsContent>
 
       <TabsContent value="projects">
-        <ProjectsTable projects={projects} />
+        {detail.collection?.key === "projects" && (
+          <ProjectsTable projects={projects} collection={detail.collection} />
+        )}
       </TabsContent>
 
       <TabsContent value="clients">
-        <ClientsTable clients={clients} />
+        {detail.collection?.key === "clients" && (
+          <ClientsTable clients={clients} collection={detail.collection} />
+        )}
       </TabsContent>
 
       <TabsContent value="subscription">
@@ -69,15 +104,13 @@ export function OrgDetailTabs({ detail }: { detail: Detail }) {
 
 // ─── Tables ──────────────────────────────────────────────────────────────────
 
-function MembersTable({ members }: { members: MemberRow[] }) {
-  const roleOptions = uniqueOptions(members.map((m) => ({ value: m.roleKey, label: m.roleName })));
-  const statusOptions = uniqueOptions(
-    members.map((m) => ({
-      value: m.status,
-      label: m.status.charAt(0).toUpperCase() + m.status.slice(1),
-    })),
-  );
-
+function MembersTable({
+  members,
+  collection,
+}: {
+  members: MemberRow[];
+  collection: NonNullable<Detail["collection"]>;
+}) {
   const columns: ColumnDef<MemberRow>[] = [
     {
       key: "userName",
@@ -120,48 +153,24 @@ function MembersTable({ members }: { members: MemberRow[] }) {
       sortable: true,
       cell: (m) => (
         <span className="text-muted-foreground text-xs">
-          {m.joinedAt ? formatDistanceToNow(new Date(m.joinedAt), { addSuffix: true }) : "-"}
+          {m.joinedAt ? <RelativeTime value={m.joinedAt} /> : "-"}
         </span>
       ),
     },
   ];
 
   return (
-    <LocalDataTable
-      data={members}
-      columns={columns}
-      getRowKey={(m) => m.id}
-      searchPlaceholder="Search members…"
-      searchAccessor={(m) => `${m.userName} ${m.userEmail} ${m.roleName}`}
-      sortAccessors={{
-        userName: (m) => m.userName,
-        roleName: (m) => m.roleName,
-        status: (m) => m.status,
-        joinedAt: (m) => (m.joinedAt ? new Date(m.joinedAt) : null),
-      }}
-      filters={[
-        { key: "role", label: "Role", options: roleOptions, match: (m, v) => m.roleKey === v },
-        {
-          key: "memberStatus",
-          label: "Status",
-          options: statusOptions,
-          match: (m, v) => m.status === v,
-        },
-      ]}
-      emptyTitle="No members."
-      emptyDescription="No one has joined this organization yet."
-    />
+    <OrgCollectionTable data={members} columns={columns} collection={collection} label="Members" />
   );
 }
 
-function ProjectsTable({ projects }: { projects: ProjectRow[] }) {
-  const statusOptions = uniqueOptions(
-    projects.map((p) => ({
-      value: p.status,
-      label: p.status.charAt(0).toUpperCase() + p.status.slice(1),
-    })),
-  );
-
+function ProjectsTable({
+  projects,
+  collection,
+}: {
+  projects: ProjectRow[];
+  collection: NonNullable<Detail["collection"]>;
+}) {
   const columns: ColumnDef<ProjectRow>[] = [
     {
       key: "name",
@@ -185,46 +194,29 @@ function ProjectsTable({ projects }: { projects: ProjectRow[] }) {
       sortable: true,
       cell: (p) => (
         <span className="text-muted-foreground text-xs">
-          {formatDistanceToNow(new Date(p.createdAt), { addSuffix: true })}
+          {<RelativeTime value={p.createdAt} />}
         </span>
       ),
     },
   ];
 
   return (
-    <LocalDataTable
+    <OrgCollectionTable
       data={projects}
       columns={columns}
-      getRowKey={(p) => p.id}
-      searchPlaceholder="Search projects…"
-      searchAccessor={(p) => p.name}
-      sortAccessors={{
-        name: (p) => p.name,
-        status: (p) => p.status,
-        createdAt: (p) => new Date(p.createdAt),
-      }}
-      filters={[
-        {
-          key: "projectStatus",
-          label: "Status",
-          options: statusOptions,
-          match: (p, v) => p.status === v,
-        },
-      ]}
-      emptyTitle="No projects."
-      emptyDescription="This organization has no projects yet."
+      collection={collection}
+      label="Projects"
     />
   );
 }
 
-function ClientsTable({ clients }: { clients: ClientRow[] }) {
-  const statusOptions = uniqueOptions(
-    clients.map((c) => ({
-      value: c.status,
-      label: c.status.charAt(0).toUpperCase() + c.status.slice(1),
-    })),
-  );
-
+function ClientsTable({
+  clients,
+  collection,
+}: {
+  clients: ClientRow[];
+  collection: NonNullable<Detail["collection"]>;
+}) {
   const columns: ColumnDef<ClientRow>[] = [
     {
       key: "name",
@@ -248,35 +240,14 @@ function ClientsTable({ clients }: { clients: ClientRow[] }) {
       sortable: true,
       cell: (c) => (
         <span className="text-muted-foreground text-xs">
-          {formatDistanceToNow(new Date(c.createdAt), { addSuffix: true })}
+          {<RelativeTime value={c.createdAt} />}
         </span>
       ),
     },
   ];
 
   return (
-    <LocalDataTable
-      data={clients}
-      columns={columns}
-      getRowKey={(c) => c.id}
-      searchPlaceholder="Search clients…"
-      searchAccessor={(c) => c.name}
-      sortAccessors={{
-        name: (c) => c.name,
-        status: (c) => c.status,
-        createdAt: (c) => new Date(c.createdAt),
-      }}
-      filters={[
-        {
-          key: "clientStatus",
-          label: "Status",
-          options: statusOptions,
-          match: (c, v) => c.status === v,
-        },
-      ]}
-      emptyTitle="No clients."
-      emptyDescription="This organization has no clients yet."
-    />
+    <OrgCollectionTable data={clients} columns={columns} collection={collection} label="Clients" />
   );
 }
 
@@ -284,9 +255,9 @@ function ClientsTable({ clients }: { clients: ClientRow[] }) {
 
 function InfoCard({ label, value }: { label: string; value: string }) {
   return (
-    <div className="border-border bg-card rounded-xl border p-4">
+    <div className="border-border bg-card min-w-0 rounded-xl border p-4">
       <p className="text-muted-foreground mb-1 text-xs">{label}</p>
-      <p className="text-foreground text-sm font-medium">{value}</p>
+      <p className="text-foreground text-sm font-medium break-words">{value}</p>
     </div>
   );
 }
@@ -296,14 +267,7 @@ function OverviewGrid({ org }: { org: Detail["org"] }) {
     ["Name", org.name],
     ["Slug", org.slug],
     ["Status", org.isActive ? "Active" : "Suspended"],
-    [
-      "Created",
-      new Date(org.createdAt).toLocaleDateString("en-US", {
-        year: "numeric",
-        month: "long",
-        day: "numeric",
-      }),
-    ],
+    ["Created", adminTimestamp(org.createdAt)],
     ["Timezone", org.timezone ?? "-"],
     ["Currency", org.currencyCode ?? "-"],
   ];
@@ -330,9 +294,7 @@ function SubscriptionGrid({ subscription }: { subscription: Detail["subscription
     ["Billing cycle", subscription.billingCycle ?? "-"],
     [
       "Current period end",
-      subscription.currentPeriodEnd
-        ? new Date(subscription.currentPeriodEnd).toLocaleDateString()
-        : "-",
+      subscription.currentPeriodEnd ? adminTimestamp(subscription.currentPeriodEnd) : "-",
     ],
     ["Stripe Customer ID", subscription.stripeCustomerId ?? "-"],
     ["Stripe Subscription ID", subscription.stripeSubscriptionId ?? "-"],
@@ -340,9 +302,9 @@ function SubscriptionGrid({ subscription }: { subscription: Detail["subscription
   return (
     <div className="grid gap-4 sm:grid-cols-2">
       {rows.map(([label, value]) => (
-        <div key={label} className="border-border bg-card rounded-xl border p-4">
+        <div key={label} className="border-border bg-card min-w-0 rounded-xl border p-4">
           <p className="text-muted-foreground mb-1 text-xs">{label}</p>
-          <p className="text-foreground font-mono text-sm font-medium">{value}</p>
+          <p className="text-foreground font-mono text-sm font-medium break-all">{value}</p>
         </div>
       ))}
     </div>
@@ -362,12 +324,10 @@ function SettingsGrid({ settings }: { settings: Detail["settings"] }) {
     ["Session timeout", settings.sessionTimeoutHours ? `${settings.sessionTimeoutHours}h` : "None"],
     ["IP allowlist", settings.ipAllowlist?.length ? settings.ipAllowlist.join(", ") : "None"],
     ["Brand color", settings.brandColor ?? "Default"],
-    ["Logo", settings.logoUrl ? "Set" : "None"],
+    ["Logo", settings.hasLogo ? "Set" : "None"],
     [
       "Onboarding completed",
-      settings.onboardingCompletedAt
-        ? new Date(settings.onboardingCompletedAt).toLocaleDateString()
-        : "No",
+      settings.onboardingCompletedAt ? adminTimestamp(settings.onboardingCompletedAt) : "No",
     ],
   ];
   return (
@@ -380,11 +340,3 @@ function SettingsGrid({ settings }: { settings: Detail["settings"] }) {
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
-
-function uniqueOptions(options: { value: string; label: string }[]) {
-  const seen = new Map<string, string>();
-  for (const o of options) {
-    if (!seen.has(o.value)) seen.set(o.value, o.label);
-  }
-  return Array.from(seen, ([value, label]) => ({ value, label }));
-}

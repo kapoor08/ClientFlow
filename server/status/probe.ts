@@ -5,6 +5,10 @@ import { stripe } from "@/server/third-party/stripe";
 import { db } from "@/server/db/client";
 import { statusServiceSignals } from "@/db/schema";
 import type { ProbeConfig } from "@/db/schemas/status";
+import { approvedHttpProbe } from "./probe-policy";
+import { safeOutboundRequest } from "@/server/security/outbound-http";
+import { localProbeRequest } from "./local-probe";
+import { probeConfigSchema } from "@/schemas/admin/status-components";
 
 export type ProbeResult = {
   success: boolean;
@@ -25,13 +29,23 @@ const PROBE_TIMEOUT_MS = 5_000;
  *                  the live app (e.g. "email_send_success")
  */
 export async function runProbe(config: ProbeConfig): Promise<ProbeResult> {
-  switch (config.kind) {
-    case "http":
-      return runHttpProbe(config);
-    case "stripe_balance":
-      return runStripeProbe();
-    case "signal":
-      return runSignalProbe(config);
+  const startedAt = Date.now();
+  try {
+    const parsed = probeConfigSchema.parse(config);
+    switch (parsed.kind) {
+      case "http":
+        return await runHttpProbe(parsed);
+      case "stripe_balance":
+        return await runStripeProbe();
+      case "signal":
+        return await runSignalProbe(parsed);
+    }
+  } catch {
+    return {
+      success: false,
+      latencyMs: Date.now() - startedAt,
+      error: "Probe configuration invalid or service unavailable.",
+    };
   }
 }
 
@@ -40,49 +54,46 @@ export async function runProbe(config: ProbeConfig): Promise<ProbeResult> {
  * probe time. Lets the same component config work in dev (localhost) and
  * prod (the real domain) without a per-environment seed.
  */
-function expandUrl(template: string): string {
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "") ?? "";
-  return template.replace("{APP_URL}", appUrl);
-}
-
 async function runHttpProbe(config: Extract<ProbeConfig, { kind: "http" }>): Promise<ProbeResult> {
   const startedAt = Date.now();
-  const url = expandUrl(config.url);
-  const headers: Record<string, string> = {};
-
-  if (config.authHeader && config.authValueEnv) {
-    const value = process.env[config.authValueEnv];
-    if (!value) {
-      return {
-        success: false,
-        latencyMs: 0,
-        error: `Auth env "${config.authValueEnv}" is unset`,
-      };
-    }
-    headers[config.authHeader] = value;
-  }
-
   try {
-    const res = await fetch(url, {
-      method: config.method,
-      headers,
-      body: config.body,
-      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-      cache: "no-store",
-    });
+    const target = approvedHttpProbe(config);
+    const headers: Record<string, string> = {};
+    if (target.config.authValueEnv) {
+      const key = process.env.STATUS_MONITORING_API_KEY;
+      if (!key)
+        return {
+          success: false,
+          latencyMs: Date.now() - startedAt,
+          error: "The status monitoring credential is not configured.",
+        };
+      headers["X-API-Key"] = key;
+    }
+    const status = target.local
+      ? await localProbeRequest(target.config, headers)
+      : (
+          await safeOutboundRequest(target.url.href, {
+            method: target.config.method,
+            headers,
+            body: target.config.body,
+            timeoutMs: PROBE_TIMEOUT_MS,
+            discardBody: true,
+          })
+        ).status;
     const latencyMs = Date.now() - startedAt;
-    const success = res.status === config.expectedStatus;
+    const success = status === config.expectedStatus;
     return {
       success,
       latencyMs,
-      httpStatus: res.status,
-      error: success ? undefined : `Expected status ${config.expectedStatus}, got ${res.status}`,
+      httpStatus: status,
+      error: success ? undefined : `Expected status ${config.expectedStatus}, got ${status}`,
     };
-  } catch (err) {
+  } catch {
     return {
       success: false,
       latencyMs: Date.now() - startedAt,
-      error: err instanceof Error ? err.message : String(err),
+      error:
+        "HTTP probe blocked or unavailable. Check the approved origin, credential policy and destination health.",
     };
   }
 }
@@ -95,11 +106,11 @@ async function runStripeProbe(): Promise<ProbeResult> {
   try {
     await stripe.balance.retrieve();
     return { success: true, latencyMs: Date.now() - startedAt };
-  } catch (err) {
+  } catch {
     return {
       success: false,
       latencyMs: Date.now() - startedAt,
-      error: err instanceof Error ? err.message : String(err),
+      error: "Stripe probe unavailable. Check provider configuration and health.",
     };
   }
 }

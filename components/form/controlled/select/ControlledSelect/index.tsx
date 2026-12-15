@@ -1,4 +1,5 @@
 "use client";
+import { useId } from "react";
 
 import {
   type Control,
@@ -6,6 +7,8 @@ import {
   type FieldError,
   type FieldValues,
   type Path,
+  useFormState,
+  get,
 } from "react-hook-form";
 import { Label } from "@/components/ui/label";
 import {
@@ -40,11 +43,18 @@ export function ControlledSelect<T extends FieldValues>({
   label,
   placeholder = "Select an option",
   options,
-  error,
+  error: suppliedError,
   disabled = false,
   onValueChange,
   description,
 }: ControlledSelectProps<T>) {
+  const { errors } = useFormState({ control, name });
+  const error: FieldError | undefined = suppliedError ?? get(errors, name);
+  const messageId = useId();
+  const describedBy =
+    [description && `${messageId}-description`, error?.message && `${messageId}-error`]
+      .filter(Boolean)
+      .join(" ") || undefined;
   return (
     <div className="grid gap-2">
       {label && (
@@ -53,7 +63,9 @@ export function ControlledSelect<T extends FieldValues>({
         </Label>
       )}
       {description && (
-        <p className="text-sm text-muted-foreground -mt-1">{description}</p>
+        <p id={`${messageId}-description`} className="text-muted-foreground -mt-1 text-sm">
+          {description}
+        </p>
       )}
       <Controller
         name={name}
@@ -76,23 +88,21 @@ export function ControlledSelect<T extends FieldValues>({
               <SelectTrigger
                 id={name}
                 className={`w-full cursor-pointer ${
-                  error
-                    ? "border-destructive focus-visible:ring-destructive"
-                    : ""
+                  error ? "border-destructive focus-visible:ring-destructive" : ""
                 }`}
                 aria-invalid={Boolean(error)}
+                aria-describedby={describedBy}
+                ref={field.ref}
+                onBlur={field.onBlur}
               >
                 <SelectValue placeholder={placeholder} />
               </SelectTrigger>
-              <SelectContent
-                position="popper"
-                className="max-h-75 overflow-y-auto"
-              >
+              <SelectContent position="popper" className="max-h-75 overflow-y-auto">
                 {options.map((opt) => (
                   <SelectItem
                     key={opt.value}
                     value={opt.value}
-                    className="cursor-pointer aria-selected:bg-primary aria-selected:text-muted-foreground hover:text-foreground hover:bg-primary!"
+                    className="aria-selected:bg-primary aria-selected:text-muted-foreground hover:text-foreground hover:bg-primary! cursor-pointer"
                   >
                     {opt.icon} {opt.label}
                   </SelectItem>
@@ -102,7 +112,11 @@ export function ControlledSelect<T extends FieldValues>({
           );
         }}
       />
-      {error && <p className="text-sm text-red-500">{error.message}</p>}
+      {error?.message && (
+        <p id={`${messageId}-error`} className="text-destructive text-sm">
+          {error.message}
+        </p>
+      )}
     </div>
   );
 }

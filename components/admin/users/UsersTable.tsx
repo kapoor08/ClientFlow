@@ -1,8 +1,9 @@
 "use client";
 
+import { RelativeTime } from "@/components/admin/shared/RelativeTime";
+
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { formatDistanceToNow } from "date-fns";
 import {
   ShieldCheck,
   ExternalLink,
@@ -150,7 +151,7 @@ function buildColumns(
       hideOnMobile: true,
       cell: (u) => (
         <span className="text-muted-foreground text-xs">
-          {formatDistanceToNow(new Date(u.createdAt), { addSuffix: true })}
+          {<RelativeTime value={u.createdAt} />}
         </span>
       ),
     },

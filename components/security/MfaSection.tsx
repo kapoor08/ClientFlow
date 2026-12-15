@@ -105,7 +105,15 @@ function BackupCodesActions({ codes }: { codes: string[] }) {
 
 // ─── ChangePasswordDialog ─────────────────────────────────────────────────────
 
-function ChangePasswordDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+function ChangePasswordDialog({
+  open,
+  onClose,
+  revokeOtherSessions = false,
+}: {
+  open: boolean;
+  onClose: () => void;
+  revokeOtherSessions?: boolean;
+}) {
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -139,7 +147,7 @@ function ChangePasswordDialog({ open, onClose }: { open: boolean; onClose: () =>
       const res = await authClient.changePassword({
         currentPassword,
         newPassword,
-        revokeOtherSessions: false,
+        revokeOtherSessions,
       });
       if (res.error) throw new Error(res.error.message ?? "Failed to change password.");
       toast.success("Password changed successfully.");
@@ -223,7 +231,15 @@ function ChangePasswordDialog({ open, onClose }: { open: boolean; onClose: () =>
 
 // ─── MfaSection ───────────────────────────────────────────────────────────────
 
-export function MfaSection({ mfaEnabled }: { mfaEnabled: boolean }) {
+export function MfaSection({
+  mfaEnabled,
+  required = false,
+  onChanged,
+}: {
+  mfaEnabled: boolean;
+  required?: boolean;
+  onChanged?: () => void;
+}) {
   const [enableOpen, setEnableOpen] = useState(false);
   const [disableOpen, setDisableOpen] = useState(false);
   const [regenerateOpen, setRegenerateOpen] = useState(false);
@@ -296,6 +312,7 @@ export function MfaSection({ mfaEnabled }: { mfaEnabled: boolean }) {
   }
 
   function handleClose() {
+    if (step === "backup") onChanged?.();
     setEnableOpen(false);
     setStep("password");
     setPassword("");
@@ -356,7 +373,7 @@ export function MfaSection({ mfaEnabled }: { mfaEnabled: boolean }) {
               </p>
             </div>
           </div>
-          {mfaEnabled ? (
+          {mfaEnabled && !required ? (
             <Button
               variant="outline"
               size="sm"
@@ -368,7 +385,7 @@ export function MfaSection({ mfaEnabled }: { mfaEnabled: boolean }) {
             >
               Disable
             </Button>
-          ) : (
+          ) : !mfaEnabled ? (
             <Button
               size="sm"
               onClick={() => {
@@ -380,6 +397,8 @@ export function MfaSection({ mfaEnabled }: { mfaEnabled: boolean }) {
             >
               Enable
             </Button>
+          ) : (
+            <span className="text-muted-foreground text-xs">Required for administration</span>
           )}
         </div>
       </div>
@@ -437,6 +456,7 @@ export function MfaSection({ mfaEnabled }: { mfaEnabled: boolean }) {
 
       {/* Change Password dialog */}
       <ChangePasswordDialog
+        revokeOtherSessions={required}
         open={changePasswordOpen}
         onClose={() => setChangePasswordOpen(false)}
       />
@@ -452,9 +472,10 @@ export function MfaSection({ mfaEnabled }: { mfaEnabled: boolean }) {
           <DialogHeader>
             <DialogTitle>Enable Two-Factor Authentication</DialogTitle>
             <DialogDescription>
-              {step === "password" && "Confirm your password to generate a QR code."}
+              {step === "password" &&
+                "Confirm your password to generate an authenticator setup key."}
               {step === "verify" &&
-                "Scan the QR code with your authenticator app, then enter the 6-digit code."}
+                "Enter the setup key in your authenticator app, then enter the 6-digit code."}
               {step === "backup" && "Save your backup codes somewhere safe."}
             </DialogDescription>
           </DialogHeader>
@@ -497,16 +518,13 @@ export function MfaSection({ mfaEnabled }: { mfaEnabled: boolean }) {
           {step === "verify" && totpUri && (
             <div className="space-y-4 py-2">
               <div className="flex flex-col items-center gap-3">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(totpUri)}`}
-                  alt="QR Code for authenticator app"
-                  width={180}
-                  height={180}
-                  className="border-border rounded-lg border"
-                />
+                <p className="text-sm font-medium">Authenticator setup key</p>
+                <code className="max-w-full break-all" data-testid="authenticator-setup-key">
+                  {new URL(totpUri).searchParams.get("secret")}
+                </code>
+                <CopyButton text={new URL(totpUri).searchParams.get("secret") ?? ""} />
                 <p className="text-muted-foreground text-center text-xs">
-                  Scan with Google Authenticator, Authy, or any TOTP app.
+                  Add a time-based code in your authenticator app. Keep this key private.
                 </p>
               </div>
               <div className="space-y-2">

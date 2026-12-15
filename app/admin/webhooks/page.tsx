@@ -1,3 +1,4 @@
+import { requirePlatformAdminPage } from "@/server/auth/admin-page";
 import { paginationForPage } from "@/schemas/pagination";
 import { adminWebhooksSearchParamsCache } from "@/schemas/admin/webhooks";
 import { listAdminWebhooks } from "@/server/admin/webhooks";
@@ -8,6 +9,7 @@ export default async function Page({
 }: {
   searchParams: Promise<Record<string, string | string[]>>;
 }) {
+  await requirePlatformAdminPage();
   const {
     q,
     page: requestedPage,

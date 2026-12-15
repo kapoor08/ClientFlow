@@ -6,6 +6,7 @@ export const adminAuditLogsSearchParamsCache = createSearchParamsCache({
   page: parsePageNumber.withDefault(1),
   pageSize: parsePageSize.withDefault(20),
   entityType: parseAsString.withDefault(""),
+  source: parseAsString.withDefault(""),
   actor: parseAsString.withDefault(""),
   dateFrom: parseAsString.withDefault(""),
   dateTo: parseAsString.withDefault(""),

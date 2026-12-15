@@ -17,6 +17,7 @@ import { stripe, isStripeConfigured } from "@/server/third-party/stripe";
 import { assertCronAuth, runCron } from "@/server/cron/guard";
 import { logger } from "@/server/observability/logger";
 import { anonymizeExpiredUsers } from "@/server/account/deletion";
+import { cleanupExpiredPlatformMfaProofs } from "@/server/auth/platform-mfa";
 
 /**
  * Nightly housekeeping - runs at 03:00 UTC.
@@ -55,6 +56,12 @@ export async function POST(request: Request) {
     } catch (err) {
       logger.error("cron.housekeeping.sessions_failed", err);
       results.sessionsDeleted = "error";
+    }
+    try {
+      results.platformMfaProofsDeleted = await cleanupExpiredPlatformMfaProofs();
+    } catch (err) {
+      logger.error("cron.housekeeping.sessions_failed", err);
+      results.platformMfaProofsDeleted = "error";
     }
 
     // ── 2. Hard-delete soft-deleted rows past retention ────────────────────────

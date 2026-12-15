@@ -1,3 +1,4 @@
+import { adminTimestamp } from "@/utils/admin-time";
 import type { IncidentState } from "@/db/schemas/status";
 import type { AdminIncidentDetail } from "@/server/admin/status-incidents";
 
@@ -28,9 +29,7 @@ export function Timeline({ updates }: { updates: AdminIncidentDetail["updates"] 
           <li key={u.id} className="space-y-1 px-5 py-4">
             <div className="flex items-center gap-2 text-xs">
               <StateBadge state={u.stateAtPost} />
-              <span className="text-muted-foreground">
-                {new Date(u.createdAt).toLocaleString()}
-              </span>
+              <span className="text-muted-foreground">{adminTimestamp(u.createdAt)}</span>
             </div>
             <p className="text-foreground text-sm whitespace-pre-wrap">{u.body}</p>
           </li>

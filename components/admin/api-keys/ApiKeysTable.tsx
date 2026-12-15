@@ -1,7 +1,8 @@
 "use client";
 
+import { RelativeTime, useAdminNow } from "@/components/admin/shared/RelativeTime";
+
 import { useTransition } from "react";
-import { formatDistanceToNow } from "date-fns";
 import { parseAsString, useQueryStates } from "nuqs";
 import { DataTable, FiltersPopover, type ColumnDef } from "@/components/data-table";
 import { StatusBadge } from "@/components/shared/StatusBadge";
@@ -16,20 +17,27 @@ const STATUS_OPTIONS = [
   { value: "expired", label: "Expired" },
 ];
 
-function getKeyStatus(row: AdminApiKeyRow): string {
+function getKeyStatus(row: AdminApiKeyRow, now: number | null): string {
   if (row.revokedAt) return "revoked";
-  if (row.expiresAt && new Date(row.expiresAt) < new Date()) return "expired";
+  if (row.expiresAt && now === null) return "checking";
+  if (row.expiresAt && now !== null && new Date(row.expiresAt).getTime() <= now) return "expired";
   return "active";
 }
 
-const columns: ColumnDef<AdminApiKeyRow>[] = [
+const columns = (now: number | null): ColumnDef<AdminApiKeyRow>[] => [
   {
     key: "actions",
     header: "Actions",
     headerClassName: "w-12",
     cell: (k) => (
       <div className="flex items-center">
-        <ApiKeyActions keyId={k.id} isActive={getKeyStatus(k) === "active"} />
+        <ApiKeyActions
+          keyId={k.id}
+          keyName={k.name}
+          keyPrefix={k.keyPrefix}
+          orgName={k.orgName}
+          isActive={getKeyStatus(k, now) === "active"}
+        />
       </div>
     ),
   },
@@ -38,8 +46,8 @@ const columns: ColumnDef<AdminApiKeyRow>[] = [
     header: "Key",
     cell: (k) => (
       <>
-        <p className="text-sm font-medium text-foreground">{k.name}</p>
-        <p className="font-mono text-[10px] text-muted-foreground">{k.keyPrefix}…</p>
+        <p className="text-foreground text-sm font-medium">{k.name}</p>
+        <p className="text-muted-foreground font-mono text-[10px]">{k.keyPrefix}…</p>
       </>
     ),
   },
@@ -47,32 +55,28 @@ const columns: ColumnDef<AdminApiKeyRow>[] = [
     key: "orgName",
     header: "Organization",
     hideOnMobile: true,
-    cell: (k) => <span className="text-sm text-muted-foreground">{k.orgName}</span>,
+    cell: (k) => <span className="text-muted-foreground text-sm">{k.orgName}</span>,
   },
   {
     key: "status",
     header: "Status",
     cell: (k) => (
-      <StatusBadge status={getKeyStatus(k)} colorMap={ADMIN_API_KEY_STATUS_COLORS} />
+      <StatusBadge status={getKeyStatus(k, now)} colorMap={ADMIN_API_KEY_STATUS_COLORS} />
     ),
   },
   {
     key: "creatorName",
     header: "Created By",
     hideOnTablet: true,
-    cell: (k) => (
-      <span className="text-xs text-muted-foreground">{k.creatorName ?? "-"}</span>
-    ),
+    cell: (k) => <span className="text-muted-foreground text-xs">{k.creatorName ?? "-"}</span>,
   },
   {
     key: "lastUsedAt",
     header: "Last Used",
     hideOnMobile: true,
     cell: (k) => (
-      <span className="text-xs text-muted-foreground whitespace-nowrap">
-        {k.lastUsedAt
-          ? formatDistanceToNow(new Date(k.lastUsedAt), { addSuffix: true })
-          : "Never"}
+      <span className="text-muted-foreground text-xs whitespace-nowrap">
+        {k.lastUsedAt ? <RelativeTime value={k.lastUsedAt} /> : "Never"}
       </span>
     ),
   },
@@ -81,8 +85,8 @@ const columns: ColumnDef<AdminApiKeyRow>[] = [
     header: "Created",
     hideOnTablet: true,
     cell: (k) => (
-      <span className="text-xs text-muted-foreground whitespace-nowrap">
-        {formatDistanceToNow(new Date(k.createdAt), { addSuffix: true })}
+      <span className="text-muted-foreground text-xs whitespace-nowrap">
+        {<RelativeTime value={k.createdAt} />}
       </span>
     ),
   },
@@ -94,6 +98,7 @@ type Props = {
 };
 
 export function ApiKeysTable({ data, pagination }: Props) {
+  const now = useAdminNow();
   const [, startTransition] = useTransition();
 
   const [{ status }, setFilters] = useQueryStates(
@@ -107,7 +112,7 @@ export function ApiKeysTable({ data, pagination }: Props) {
   return (
     <DataTable
       data={data}
-      columns={columns}
+      columns={columns(now)}
       getRowKey={(row) => row.id}
       searchPlaceholder="Search by key name or organization…"
       searchExtra={

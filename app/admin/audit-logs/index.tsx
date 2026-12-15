@@ -11,7 +11,10 @@ type Props = {
 export default function AdminAuditLogsPage({ data, pagination }: Props) {
   return (
     <div>
-      <PageHeader title="Audit Logs" description="Platform-wide activity trail" />
+      <PageHeader
+        title="Audit Logs"
+        description="Platform-admin actions and workspace activity. Recorded events do not establish success; details show reviewed snapshot fields only. CSV exports include up to 10,000 matching events."
+      />
       <AuditLogsTable data={data} pagination={pagination} />
     </div>
   );

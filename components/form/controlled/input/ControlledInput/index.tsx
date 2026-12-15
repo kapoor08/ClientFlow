@@ -2,13 +2,15 @@
 
 import { Eye, EyeOff } from "lucide-react";
 import type * as React from "react";
-import { useState } from "react";
+import { useId, useState } from "react";
 import {
   type Control,
   Controller,
   type FieldError,
   type FieldValues,
   type Path,
+  useFormState,
+  get,
 } from "react-hook-form";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -31,6 +33,8 @@ export interface ControlledInputProps<T extends FieldValues> {
   showPasswordToggle?: boolean;
   inputMode?: React.HTMLAttributes<HTMLInputElement>["inputMode"];
   autoComplete?: string;
+  /** Numeric forms receive numbers; string-based amount forms can retain raw text. */
+  numericValueMode?: "number" | "string";
 }
 
 export const ControlledInput = <T extends FieldValues>({
@@ -39,7 +43,7 @@ export const ControlledInput = <T extends FieldValues>({
   labelAddon,
   control,
   placeholder,
-  error,
+  error: suppliedError,
   type = "text",
   min,
   max,
@@ -51,7 +55,15 @@ export const ControlledInput = <T extends FieldValues>({
   showPasswordToggle = false,
   inputMode,
   autoComplete,
+  numericValueMode = "number",
 }: ControlledInputProps<T>) => {
+  const { errors } = useFormState({ control, name });
+  const error: FieldError | undefined = suppliedError ?? get(errors, name);
+  const messageId = useId();
+  const describedBy =
+    [description && `${messageId}-description`, error?.message && `${messageId}-error`]
+      .filter(Boolean)
+      .join(" ") || undefined;
   const [showPassword, setShowPassword] = useState(false);
 
   // Determine actual input type
@@ -72,10 +84,7 @@ export const ControlledInput = <T extends FieldValues>({
     <div className="grid gap-2">
       {label && (
         <div className={labelAddon ? "flex items-center justify-between" : undefined}>
-          <Label
-            htmlFor={name}
-            className={error ? "text-destructive" : (labelClassName ?? "")}
-          >
+          <Label htmlFor={name} className={error ? "text-destructive" : (labelClassName ?? "")}>
             {label}
           </Label>
           {labelAddon}
@@ -89,11 +98,18 @@ export const ControlledInput = <T extends FieldValues>({
             <Input
               id={name}
               {...field}
-              value={value ?? ""}
+              value={typeof value === "number" && Number.isNaN(value) ? "" : (value ?? "")}
               onChange={(e) => {
                 if (type === "number") {
-                  const val = e.target.valueAsNumber;
-                  onChange(Number.isNaN(val) ? 0 : val);
+                  // A genuinely empty field is different from zero. Invalid
+                  // partial numbers must fail validation, not become an unset amount.
+                  onChange(
+                    e.target.validity.badInput
+                      ? Number.NaN
+                      : e.target.value === "" || numericValueMode === "string"
+                        ? e.target.value
+                        : e.target.valueAsNumber,
+                  );
                 } else {
                   onChange(e.target.value);
                 }
@@ -101,6 +117,7 @@ export const ControlledInput = <T extends FieldValues>({
               placeholder={placeholder}
               type={inputType}
               aria-invalid={Boolean(error)}
+              aria-describedby={describedBy}
               min={min}
               max={max}
               step={step}
@@ -115,21 +132,23 @@ export const ControlledInput = <T extends FieldValues>({
           <button
             type="button"
             onClick={() => setShowPassword(!showPassword)}
-            className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+            className="text-muted-foreground hover:text-foreground absolute top-1/2 right-3 -translate-y-1/2 cursor-pointer transition-colors"
             tabIndex={-1}
           >
-            {showPassword ? (
-              <EyeOff className="h-4 w-4" />
-            ) : (
-              <Eye className="h-4 w-4" />
-            )}
+            {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
           </button>
         )}
       </div>
       {description && (
-        <p className="text-sm text-muted-foreground">{description}</p>
+        <p id={`${messageId}-description`} className="text-muted-foreground text-sm">
+          {description}
+        </p>
       )}
-      {error && <p className="text-sm text-red-500">{error.message}</p>}
+      {error?.message && (
+        <p id={`${messageId}-error`} className="text-destructive text-sm">
+          {error.message}
+        </p>
+      )}
     </div>
   );
 };

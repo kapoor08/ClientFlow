@@ -1,8 +1,9 @@
 "use client";
 
+import { RelativeTime } from "@/components/admin/shared/RelativeTime";
+
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { formatDistanceToNow } from "date-fns";
 import { Building2, ExternalLink, Loader2, PowerOff, Power, X } from "lucide-react";
 import { parseAsString, useQueryStates } from "nuqs";
 import { toast } from "sonner";
@@ -33,13 +34,6 @@ const PLAN_COLORS: Record<string, string> = {
   enterprise: "bg-success/10 text-success",
 };
 
-const PLAN_OPTIONS = [
-  { value: "free", label: "Free" },
-  { value: "starter", label: "Starter" },
-  { value: "professional", label: "Professional" },
-  { value: "enterprise", label: "Enterprise" },
-];
-
 const STATUS_OPTIONS = [
   { value: "active", label: "Active" },
   { value: "suspended", label: "Suspended" },
@@ -55,7 +49,13 @@ function buildColumns(
   return [
     {
       key: "select",
-      header: "",
+      header: (
+        <Checkbox
+          checked={allChecked ? true : someChecked ? "indeterminate" : false}
+          onCheckedChange={(v) => toggleAll(v === true)}
+          aria-label="Select all on this page"
+        />
+      ),
       headerClassName: "w-8",
       cell: (org) => (
         <Checkbox
@@ -86,16 +86,7 @@ function buildColumns(
     },
     {
       key: "name",
-      header: (
-        <div className="flex items-center gap-2">
-          <Checkbox
-            checked={allChecked ? true : someChecked ? "indeterminate" : false}
-            onCheckedChange={(v) => toggleAll(v === true)}
-            aria-label="Select all on this page"
-          />
-          <span>Organization</span>
-        </div>
-      ),
+      header: "Organization",
       sortable: true,
       cell: (org) => (
         <div className="flex items-center gap-2">
@@ -112,7 +103,7 @@ function buildColumns(
     {
       key: "plan",
       header: "Plan",
-      cell: (org) => <StatusBadge status={org.planCode ?? "free"} colorMap={PLAN_COLORS} />,
+      cell: (org) => <StatusBadge status={org.planCode ?? "No plan"} colorMap={PLAN_COLORS} />,
     },
     {
       key: "memberCount",
@@ -139,7 +130,7 @@ function buildColumns(
       hideOnMobile: true,
       cell: (org) => (
         <span className="text-muted-foreground text-xs">
-          {formatDistanceToNow(new Date(org.createdAt), { addSuffix: true })}
+          {<RelativeTime value={org.createdAt} />}
         </span>
       ),
     },
@@ -160,9 +151,10 @@ function buildColumns(
 type Props = {
   data: AdminOrgRow[];
   pagination: PaginationMeta;
+  planFilterOptions?: { value: string; label: string }[];
 };
 
-export function OrganizationsTable({ data, pagination }: Props) {
+export function OrganizationsTable({ data, pagination, planFilterOptions = [] }: Props) {
   const router = useRouter();
   const [, startUrlTransition] = useTransition();
   const [isBulkPending, startBulkTransition] = useTransition();
@@ -293,7 +285,7 @@ export function OrganizationsTable({ data, pagination }: Props) {
               {
                 key: "plan",
                 label: "Plan",
-                options: PLAN_OPTIONS,
+                options: planFilterOptions,
                 value: plan,
                 onChange: (v) => setFilters({ plan: v || null, page: null }),
               },

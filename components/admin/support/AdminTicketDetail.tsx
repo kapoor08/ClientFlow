@@ -1,7 +1,10 @@
 "use client";
 
+import { adminTimestamp } from "@/utils/admin-time";
+
+import { RelativeTime, useAdminNow } from "@/components/admin/shared/RelativeTime";
+
 import { useState, useTransition } from "react";
-import { formatDistanceToNow, format } from "date-fns";
 import { Send, Lock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/shared/StatusBadge";
@@ -32,7 +35,7 @@ const STATUS_OPTIONS = ["open", "in_progress", "waiting_on_user", "resolved", "c
 
 function SlaStatus({ ticket }: { ticket: DetailType }) {
   const { firstResponseDueAt, firstRespondedAt, resolutionDueAt, resolvedAt } = ticket;
-  const now = new Date();
+  const now = useAdminNow();
 
   const items = [
     {
@@ -53,8 +56,8 @@ function SlaStatus({ ticket }: { ticket: DetailType }) {
         if (!dueAt) return null;
         const due = new Date(dueAt);
         const met = metAt ? new Date(metAt) : null;
-        const isBreached = !met && now > due;
-        const isAtRisk = !met && !isBreached && due.getTime() - now.getTime() < 30 * 60_000;
+        const isBreached = !met && now !== null && now > due.getTime();
+        const isAtRisk = !met && now !== null && !isBreached && due.getTime() - now < 30 * 60_000;
         const status = met ? "met" : isBreached ? "breached" : isAtRisk ? "at-risk" : "ok";
         const color =
           status === "met"
@@ -66,15 +69,17 @@ function SlaStatus({ ticket }: { ticket: DetailType }) {
                 : "text-muted-foreground";
         return (
           <div key={label} className="flex items-center justify-between">
-            <span className="text-xs text-muted-foreground">{label}</span>
+            <span className="text-muted-foreground text-xs">{label}</span>
             <span className={`text-xs font-medium ${color}`}>
-              {status === "met"
-                ? "Met"
-                : status === "breached"
-                  ? "Breached"
-                  : status === "at-risk"
-                    ? "At risk"
-                    : formatDistanceToNow(due, { addSuffix: true })}
+              {status === "met" ? (
+                "Met"
+              ) : status === "breached" ? (
+                "Breached"
+              ) : status === "at-risk" ? (
+                "At risk"
+              ) : (
+                <RelativeTime value={due} />
+              )}
             </span>
           </div>
         );
@@ -125,26 +130,25 @@ export function AdminTicketDetail({ detail, adminOptions }: Props) {
       {/* Main thread */}
       <div className="space-y-4">
         {/* Description */}
-        <div className="rounded-xl border border-border bg-card p-5 shadow-cf-1">
+        <div className="border-border bg-card shadow-cf-1 rounded-xl border p-5">
           <div className="mb-3 flex items-center justify-between">
             <div>
-              <p className="text-xs font-semibold text-muted-foreground">
-                {detail.createdByName ?? "Unknown"} •{" "}
-                {formatDistanceToNow(new Date(detail.createdAt), { addSuffix: true })}
+              <p className="text-muted-foreground text-xs font-semibold">
+                {detail.createdByName ?? "Unknown"} • {<RelativeTime value={detail.createdAt} />}
               </p>
             </div>
-            <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground bg-secondary px-2 py-0.5 rounded-full">
+            <span className="text-muted-foreground bg-secondary rounded-full px-2 py-0.5 text-[10px] font-medium tracking-wide uppercase">
               Original
             </span>
           </div>
-          <p className="text-sm text-foreground whitespace-pre-wrap">{detail.description}</p>
+          <p className="text-foreground text-sm whitespace-pre-wrap">{detail.description}</p>
         </div>
 
         {/* Messages */}
         {detail.messages.map((msg) => (
           <div
             key={msg.id}
-            className={`rounded-xl border p-5 shadow-cf-1 ${
+            className={`shadow-cf-1 rounded-xl border p-5 ${
               msg.isInternal
                 ? "border-warning/30 bg-warning/5"
                 : msg.authorRole === "admin"
@@ -153,11 +157,11 @@ export function AdminTicketDetail({ detail, adminOptions }: Props) {
             }`}
           >
             <div className="mb-2 flex items-center gap-2">
-              <p className="text-xs font-semibold text-muted-foreground">
+              <p className="text-muted-foreground text-xs font-semibold">
                 {msg.authorName ?? "Unknown"}
               </p>
               <span
-                className={`text-[9px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded-full ${
+                className={`rounded-full px-1.5 py-0.5 text-[9px] font-semibold tracking-wide uppercase ${
                   msg.authorRole === "admin"
                     ? "bg-primary/10 text-primary"
                     : "bg-secondary text-muted-foreground"
@@ -166,23 +170,23 @@ export function AdminTicketDetail({ detail, adminOptions }: Props) {
                 {msg.authorRole === "admin" ? "Support" : "User"}
               </span>
               {msg.isInternal && (
-                <span className="flex items-center gap-0.5 text-[9px] font-semibold uppercase tracking-wide text-warning">
+                <span className="text-warning flex items-center gap-0.5 text-[9px] font-semibold tracking-wide uppercase">
                   <Lock size={9} />
                   Internal
                 </span>
               )}
-              <span className="ml-auto text-[10px] text-muted-foreground">
-                {formatDistanceToNow(new Date(msg.createdAt), { addSuffix: true })}
+              <span className="text-muted-foreground ml-auto text-[10px]">
+                {<RelativeTime value={msg.createdAt} />}
               </span>
             </div>
-            <p className="text-sm text-foreground whitespace-pre-wrap">{msg.body}</p>
+            <p className="text-foreground text-sm whitespace-pre-wrap">{msg.body}</p>
           </div>
         ))}
 
         {/* Reply form */}
-        <div className="rounded-xl border border-border bg-card p-5 shadow-cf-1">
+        <div className="border-border bg-card shadow-cf-1 rounded-xl border p-5">
           <div className="mb-3 flex items-center justify-between">
-            <p className="text-sm font-medium text-foreground">
+            <p className="text-foreground text-sm font-medium">
               {isInternal ? "Internal note" : "Reply to user"}
             </p>
             <button
@@ -202,7 +206,7 @@ export function AdminTicketDetail({ detail, adminOptions }: Props) {
             onChange={(e) => setBody(e.target.value)}
             placeholder={isInternal ? "Add an internal note..." : "Type your reply..."}
             rows={4}
-            className="w-full resize-none rounded-lg border border-border bg-background px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+            className="border-border bg-background text-foreground placeholder:text-muted-foreground focus:ring-ring w-full resize-none rounded-lg border px-3 py-2.5 text-sm focus:ring-2 focus:outline-none"
           />
           <div className="mt-3 flex justify-end">
             <Button
@@ -221,8 +225,8 @@ export function AdminTicketDetail({ detail, adminOptions }: Props) {
       {/* Sidebar */}
       <div className="space-y-4">
         {/* Status & Priority */}
-        <div className="rounded-xl border border-border bg-card p-4 shadow-cf-1">
-          <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+        <div className="border-border bg-card shadow-cf-1 rounded-xl border p-4">
+          <p className="text-muted-foreground mb-3 text-xs font-semibold tracking-wide uppercase">
             Status
           </p>
           <div className="flex flex-wrap gap-1.5">
@@ -244,23 +248,23 @@ export function AdminTicketDetail({ detail, adminOptions }: Props) {
         </div>
 
         {/* Priority */}
-        <div className="rounded-xl border border-border bg-card p-4 shadow-cf-1">
-          <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+        <div className="border-border bg-card shadow-cf-1 rounded-xl border p-4">
+          <p className="text-muted-foreground mb-2 text-xs font-semibold tracking-wide uppercase">
             Priority
           </p>
           <StatusBadge status={detail.priority} colorMap={PRIORITY_COLORS} />
         </div>
 
         {/* Assignment */}
-        <div className="rounded-xl border border-border bg-card p-4 shadow-cf-1">
-          <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+        <div className="border-border bg-card shadow-cf-1 rounded-xl border p-4">
+          <p className="text-muted-foreground mb-2 text-xs font-semibold tracking-wide uppercase">
             Assigned to
           </p>
           <select
             value={detail.assignedAdminId ?? ""}
             onChange={(e) => handleAssign(e.target.value)}
             disabled={isPending}
-            className="w-full rounded-lg border border-border bg-background px-2 py-1.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+            className="border-border bg-background text-foreground focus:ring-ring w-full rounded-lg border px-2 py-1.5 text-xs focus:ring-2 focus:outline-none"
           >
             <option value="">Unassigned</option>
             {adminOptions.map((a) => (
@@ -272,30 +276,30 @@ export function AdminTicketDetail({ detail, adminOptions }: Props) {
         </div>
 
         {/* Info */}
-        <div className="rounded-xl border border-border bg-card p-4 shadow-cf-1 space-y-2">
-          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-1">
+        <div className="border-border bg-card shadow-cf-1 space-y-2 rounded-xl border p-4">
+          <p className="text-muted-foreground mb-1 text-xs font-semibold tracking-wide uppercase">
             Details
           </p>
           <div className="flex justify-between">
-            <span className="text-xs text-muted-foreground">Org</span>
-            <span className="text-xs font-medium text-foreground">{detail.orgName}</span>
+            <span className="text-muted-foreground text-xs">Org</span>
+            <span className="text-foreground text-xs font-medium">{detail.orgName}</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-xs text-muted-foreground">Category</span>
-            <span className="text-xs font-medium text-foreground capitalize">
+            <span className="text-muted-foreground text-xs">Category</span>
+            <span className="text-foreground text-xs font-medium capitalize">
               {detail.category.replace(/_/g, " ")}
             </span>
           </div>
           <div className="flex justify-between">
-            <span className="text-xs text-muted-foreground">Opened</span>
-            <span className="text-xs text-muted-foreground">
-              {format(new Date(detail.createdAt), "MMM d, yyyy")}
+            <span className="text-muted-foreground text-xs">Opened</span>
+            <span className="text-muted-foreground text-xs">
+              {adminTimestamp(detail.createdAt)}
             </span>
           </div>
           {detail.escalationLevel > 0 && (
             <div className="flex justify-between">
-              <span className="text-xs text-muted-foreground">Escalation</span>
-              <span className="text-xs font-semibold text-danger">
+              <span className="text-muted-foreground text-xs">Escalation</span>
+              <span className="text-danger text-xs font-semibold">
                 Level {detail.escalationLevel}
               </span>
             </div>
@@ -303,8 +307,8 @@ export function AdminTicketDetail({ detail, adminOptions }: Props) {
         </div>
 
         {/* SLA */}
-        <div className="rounded-xl border border-border bg-card p-4 shadow-cf-1">
-          <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+        <div className="border-border bg-card shadow-cf-1 rounded-xl border p-4">
+          <p className="text-muted-foreground mb-3 text-xs font-semibold tracking-wide uppercase">
             SLA
           </p>
           <SlaStatus ticket={detail} />
@@ -312,23 +316,23 @@ export function AdminTicketDetail({ detail, adminOptions }: Props) {
 
         {/* Event log */}
         {detail.events.length > 0 && (
-          <div className="rounded-xl border border-border bg-card p-4 shadow-cf-1">
-            <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          <div className="border-border bg-card shadow-cf-1 rounded-xl border p-4">
+            <p className="text-muted-foreground mb-3 text-xs font-semibold tracking-wide uppercase">
               Activity
             </p>
             <div className="space-y-2">
               {detail.events.map((ev) => (
                 <div key={ev.id} className="flex items-start gap-2">
-                  <div className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-muted-foreground/40" />
+                  <div className="bg-muted-foreground/40 mt-1 h-1.5 w-1.5 shrink-0 rounded-full" />
                   <div>
-                    <p className="text-xs text-muted-foreground">
-                      <span className="font-medium text-foreground">
+                    <p className="text-muted-foreground text-xs">
+                      <span className="text-foreground font-medium">
                         {ev.actorName ?? "System"}
                       </span>{" "}
                       {ev.eventType.replace(/_/g, " ")}
                     </p>
-                    <p className="text-[10px] text-muted-foreground">
-                      {formatDistanceToNow(new Date(ev.createdAt), { addSuffix: true })}
+                    <p className="text-muted-foreground text-[10px]">
+                      {<RelativeTime value={ev.createdAt} />}
                     </p>
                   </div>
                 </div>

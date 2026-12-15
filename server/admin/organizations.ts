@@ -1,3 +1,11 @@
+import {
+  collectionQuery,
+  orgDetailTab,
+  ORG_COLLECTION_SORTS,
+  type AdminSearchParams,
+  type OrgCollection,
+} from "@/schemas/admin/collection-views";
+import { getAdminOrgCollection } from "./organization-collections";
 import { boundedPaginationOptions } from "@/schemas/pagination";
 import "server-only";
 
@@ -8,15 +16,15 @@ import {
   organizationSettings,
   organizationMemberships,
   platformAdminActions,
-  roles,
   plans,
   subscriptions,
   organizationCurrentSubscriptions,
   clients,
   projects,
 } from "@/db/schema";
-import { user, session } from "@/db/auth-schema";
+import { session } from "@/db/auth-schema";
 import { buildPaginationMeta, paginationOffset, type PaginatedResult } from "@/utils/pagination";
+import type { AdminOrganizationDetail } from "@/types/admin/organization-detail";
 
 export type AdminOrgRow = {
   id: string;
@@ -62,6 +70,16 @@ export async function listAdminOrganizations(
     conditions.push(or(ilike(organizations.name, q), ilike(organizations.slug, q))!);
   }
   if (status) conditions.push(eq(organizations.status, status));
+  if (plan) {
+    // Qualify the outer reference explicitly: this must correlate to each
+    // organization, and must run before both count and page selection.
+    conditions.push(sql`EXISTS (
+      SELECT 1 FROM organization_current_subscriptions c
+      JOIN subscriptions s ON s.id = c.subscription_id AND s.organization_id = organizations.id
+      JOIN plans p ON p.id = s.plan_id
+      WHERE c.organization_id = organizations.id AND p.code = ${plan}
+    )`);
+  }
 
   const where = and(...conditions);
 
@@ -90,7 +108,7 @@ export async function listAdminOrganizations(
     })
     .from(organizations)
     .where(where)
-    .orderBy(orderFn(sortCol))
+    .orderBy(orderFn(sortCol), asc(organizations.id))
     .limit(pagination.pageSize)
     .offset(paginationOffset(pagination.page, pagination.pageSize));
 
@@ -155,7 +173,7 @@ export async function listAdminOrganizations(
   const clientMap = Object.fromEntries(clientCounts.map((r) => [r.organizationId, r.count]));
   const subMap = Object.fromEntries(subRows.map((r) => [r.organizationId, r]));
 
-  let data: AdminOrgRow[] = rows.map((org) => ({
+  const data: AdminOrgRow[] = rows.map((org) => ({
     ...org,
     memberCount: memberMap[org.id] ?? 0,
     projectCount: projectMap[org.id] ?? 0,
@@ -165,94 +183,80 @@ export async function listAdminOrganizations(
     subscriptionStatus: subMap[org.id]?.status ?? null,
   }));
 
-  // Post-filter by plan (done in JS since plan comes from a joined table)
-  if (plan) {
-    data = data.filter((r) => r.planCode === plan);
-  }
-
   return { data, pagination };
 }
 
-export async function getAdminOrgDetail(orgId: string) {
-  const [org] = await db.select().from(organizations).where(eq(organizations.id, orgId)).limit(1);
+export async function getAdminOrgDetail(
+  orgId: string,
+  params: AdminSearchParams = {},
+): Promise<AdminOrganizationDetail | null> {
+  // Project at the query boundary: new database fields must never reach client props by default.
+  const [org] = await db
+    .select({
+      id: organizations.id,
+      name: organizations.name,
+      slug: organizations.slug,
+      isActive: organizations.isActive,
+      status: organizations.status,
+      createdAt: organizations.createdAt,
+      timezone: organizations.timezone,
+      currencyCode: organizations.currencyCode,
+      suspendedReason: organizations.suspendedReason,
+    })
+    .from(organizations)
+    .where(eq(organizations.id, orgId))
+    .limit(1);
 
   if (!org) return null;
 
-  const [settings, members, orgProjects, orgClients, subRow] = await Promise.all([
-    db
-      .select()
-      .from(organizationSettings)
-      .where(eq(organizationSettings.organizationId, orgId))
-      .limit(1),
-
-    db
-      .select({
-        id: organizationMemberships.id,
-        userId: organizationMemberships.userId,
-        status: organizationMemberships.status,
-        joinedAt: organizationMemberships.joinedAt,
-        roleName: roles.name,
-        roleKey: roles.key,
-        userName: user.name,
-        userEmail: user.email,
-        userImage: user.image,
-      })
-      .from(organizationMemberships)
-      .innerJoin(roles, eq(organizationMemberships.roleId, roles.id))
-      .innerJoin(user, eq(organizationMemberships.userId, user.id))
-      .where(eq(organizationMemberships.organizationId, orgId))
-      .orderBy(organizationMemberships.joinedAt),
-
-    db
-      .select({
-        id: projects.id,
-        name: projects.name,
-        status: projects.status,
-        createdAt: projects.createdAt,
-      })
-      .from(projects)
-      .where(and(eq(projects.organizationId, orgId), isNull(projects.deletedAt)))
-      .orderBy(desc(projects.createdAt)),
-
-    db
-      .select({
-        id: clients.id,
-        name: clients.name,
-        status: clients.status,
-        createdAt: clients.createdAt,
-      })
-      .from(clients)
-      .where(and(eq(clients.organizationId, orgId), isNull(clients.deletedAt)))
-      .orderBy(desc(clients.createdAt)),
-
-    db
-      .select({
-        planCode: plans.code,
-        planName: plans.name,
-        status: subscriptions.status,
-        billingCycle: subscriptions.billingCycle,
-        currentPeriodEnd: subscriptions.currentPeriodEnd,
-        monthlyPriceCents: plans.monthlyPriceCents,
-        yearlyPriceCents: plans.yearlyPriceCents,
-        stripeCustomerId: subscriptions.stripeCustomerId,
-        stripeSubscriptionId: subscriptions.stripeSubscriptionId,
-      })
-      .from(organizationCurrentSubscriptions)
-      .innerJoin(
-        subscriptions,
-        eq(organizationCurrentSubscriptions.subscriptionId, subscriptions.id),
-      )
-      .innerJoin(plans, eq(subscriptions.planId, plans.id))
-      .where(eq(organizationCurrentSubscriptions.organizationId, orgId))
-      .limit(1),
+  const tab = orgDetailTab(params.tab);
+  const [settings, subRow, related] = await Promise.all([
+    tab === "settings"
+      ? db
+          .select({
+            requireEmailVerification: organizationSettings.requireEmailVerification,
+            sessionTimeoutHours: organizationSettings.sessionTimeoutHours,
+            ipAllowlist: organizationSettings.ipAllowlist,
+            brandColor: organizationSettings.brandColor,
+            hasLogo: sql<boolean>`coalesce(length(${organizationSettings.logoUrl}) > 0, false)`,
+            onboardingCompletedAt: organizationSettings.onboardingCompletedAt,
+          })
+          .from(organizationSettings)
+          .where(eq(organizationSettings.organizationId, orgId))
+          .limit(1)
+      : Promise.resolve([]),
+    tab === "subscription"
+      ? db
+          .select({
+            planName: plans.name,
+            status: subscriptions.status,
+            billingCycle: subscriptions.billingCycle,
+            currentPeriodEnd: subscriptions.currentPeriodEnd,
+            stripeCustomerId: subscriptions.stripeCustomerId,
+            stripeSubscriptionId: subscriptions.stripeSubscriptionId,
+          })
+          .from(organizationCurrentSubscriptions)
+          .innerJoin(
+            subscriptions,
+            eq(organizationCurrentSubscriptions.subscriptionId, subscriptions.id),
+          )
+          .innerJoin(plans, eq(subscriptions.planId, plans.id))
+          .where(eq(organizationCurrentSubscriptions.organizationId, orgId))
+          .limit(1)
+      : Promise.resolve([]),
+    tab in ORG_COLLECTION_SORTS
+      ? getAdminOrgCollection(
+          orgId,
+          tab as OrgCollection,
+          collectionQuery(params, tab, ORG_COLLECTION_SORTS[tab as OrgCollection]),
+        )
+      : Promise.resolve({ members: [], projects: [], clients: [], collection: null }),
   ]);
-
   return {
     org,
     settings: settings[0] ?? null,
-    members,
-    projects: orgProjects,
-    clients: orgClients,
+    tab,
+    ...related,
     subscription: subRow[0] ?? null,
   };
 }

@@ -7,6 +7,7 @@ import { getOrganizationSettingsContextForUser } from "@/server/organization-set
 import { finishOnboardingAction } from "@/server/actions/onboarding";
 import { WORKSPACE_META } from "@/config/workspace";
 import { AuthenticatedQueryProvider } from "@/providers/QueryProvider";
+import { AccountAccessControls } from "@/components/auth/AccountAccessControls";
 
 export default async function OnboardingLayout({ children }: { children: ReactNode }) {
   const session = await getServerSession({ action: "onboarding" });
@@ -52,7 +53,15 @@ export default async function OnboardingLayout({ children }: { children: ReactNo
         </header>
 
         {/* Content */}
-        <main className="mx-auto max-w-2xl px-6 py-12">{children}</main>
+        <main className="mx-auto max-w-2xl px-6 py-12">
+          <div className="mb-8">
+            <AccountAccessControls
+              email={session.user.email}
+              workspaceName={ctx?.organizationName}
+            />
+          </div>
+          {children}
+        </main>
       </div>
     </AuthenticatedQueryProvider>
   );

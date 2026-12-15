@@ -83,7 +83,11 @@ export default async function RootLayout({
 }>) {
   // Reading request headers opts the HTML tree into request-time rendering.
   // A build-time/ISR shell cannot share the per-response CSP nonce.
-  const nonce = (await headers()).get("x-nonce") ?? undefined;
+  const requestHeaders = await headers();
+  const nonce = requestHeaders.get("x-nonce") ?? undefined;
+  const passwordForm = /^\/auth\/(?:sign-in|sign-up|reset-password)$/.test(
+    requestHeaders.get("x-pathname") ?? "",
+  );
   return (
     <html
       lang="en"
@@ -104,6 +108,13 @@ export default async function RootLayout({
         />
       </head>
       <body className={`${GeistSans.variable} ${GeistMono.variable} scrollbar-thin antialiased`}>
+        {passwordForm && (
+          <noscript>
+            <p className="text-muted-foreground p-6 text-sm">
+              JavaScript is required to use this account form. Enable it and reload this page.
+            </p>
+          </noscript>
+        )}
         <NextTopLoader
           nonce={nonce}
           color="#ffffff33"

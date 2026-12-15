@@ -1,7 +1,8 @@
 "use client";
 
+import { RelativeTime, useAdminNow } from "@/components/admin/shared/RelativeTime";
+
 import { useState, useTransition } from "react";
-import { formatDistanceToNow } from "date-fns";
 import { parseAsString, useQueryStates } from "nuqs";
 import { toast } from "sonner";
 import { RefreshCw } from "lucide-react";
@@ -28,13 +29,14 @@ const STATUS_COLORS: Record<string, string> = {
   effects_review: "bg-destructive/10 text-destructive",
 };
 
-function statusOf(row: BillingWebhookEventRow): string {
+function statusOf(row: BillingWebhookEventRow, now: number | null): string {
   if (row.uncertainEffects) return "effects_review";
   if (row.processingState === "completed") return "processed";
   if (
     row.processingState === "processing" &&
     row.leaseExpiresAt &&
-    new Date(row.leaseExpiresAt).getTime() <= Date.now()
+    now !== null &&
+    new Date(row.leaseExpiresAt).getTime() <= now
   )
     return "interrupted";
   return row.processingState;
@@ -76,13 +78,13 @@ function ReplayButton({ rowId, status }: { rowId: string; status: string }) {
   );
 }
 
-const columns: ColumnDef<BillingWebhookEventRow>[] = [
+const columns = (now: number | null): ColumnDef<BillingWebhookEventRow>[] => [
   {
     key: "receivedAt",
     header: "When",
     cell: (e) => (
       <span className="text-muted-foreground text-xs whitespace-nowrap">
-        {formatDistanceToNow(new Date(e.receivedAt), { addSuffix: true })}
+        {<RelativeTime value={e.receivedAt} />}
       </span>
     ),
   },
@@ -101,7 +103,7 @@ const columns: ColumnDef<BillingWebhookEventRow>[] = [
   {
     key: "status",
     header: "Status",
-    cell: (e) => <StatusBadge status={statusOf(e)} colorMap={STATUS_COLORS} />,
+    cell: (e) => <StatusBadge status={statusOf(e, now)} colorMap={STATUS_COLORS} />,
   },
   {
     key: "error",
@@ -120,7 +122,7 @@ const columns: ColumnDef<BillingWebhookEventRow>[] = [
   {
     key: "actions",
     header: "Actions",
-    cell: (e) => <ReplayButton rowId={e.id} status={statusOf(e)} />,
+    cell: (e) => <ReplayButton rowId={e.id} status={statusOf(e, now)} />,
   },
 ];
 
@@ -130,6 +132,7 @@ type Props = {
 };
 
 export function BillingWebhookEventsTable({ data, pagination }: Props) {
+  const now = useAdminNow();
   const [, startTransition] = useTransition();
   const [{ status }, setFilters] = useQueryStates(
     {
@@ -142,7 +145,7 @@ export function BillingWebhookEventsTable({ data, pagination }: Props) {
   return (
     <DataTable
       data={data}
-      columns={columns}
+      columns={columns(now)}
       getRowKey={(row) => row.id}
       searchPlaceholder=""
       searchExtra={

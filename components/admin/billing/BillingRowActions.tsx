@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useTransition } from "react";
-import { CalendarPlus, ArrowLeftRight, Ban, Loader2, RefreshCcw } from "lucide-react";
+import { useState } from "react";
+import { CalendarPlus, ArrowLeftRight, Ban, RefreshCcw } from "lucide-react";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
 import { cancelAtPeriodEndAction } from "@/server/actions/admin/billing";
@@ -10,6 +10,7 @@ import { ChangePlanDialog } from "./ChangePlanDialog";
 import { RefundInvoiceDialog } from "./RefundInvoiceDialog";
 import type { AdminSubscriptionRow } from "@/server/admin/billing";
 import { TipButton, TooltipProvider } from "@/components/data-table/RowActions";
+import { AdminActionConfirmation } from "@/components/admin/shared/AdminActionConfirmation";
 
 type PlanOption = { value: string; label: string };
 
@@ -20,61 +21,72 @@ type Props = {
 
 export function BillingRowActions({ subscription, planOptions }: Props) {
   const router = useRouter();
-  const [isPending, startTransition] = useTransition();
   const [extendOpen, setExtendOpen] = useState(false);
   const [changePlanOpen, setChangePlanOpen] = useState(false);
   const [refundOpen, setRefundOpen] = useState(false);
 
-  function handleCancelAtPeriodEnd() {
-    startTransition(async () => {
-      const result = await cancelAtPeriodEndAction(subscription.id, true);
-      if (result.error) {
-        toast.error(result.error);
-      } else {
-        toast.success(`Subscription set to cancel at period end.`);
-        router.refresh();
-      }
-    });
-  }
-
   const isTrialing = subscription.status === "trialing";
+  const canManageRenewal =
+    !!subscription.stripeSubscriptionId &&
+    ["active", "trialing", "past_due", "unpaid"].includes(subscription.status);
 
   return (
     <>
       <TooltipProvider>
         <div className="flex items-center gap-0.5">
           {isTrialing && (
-            <TipButton
-              label="Extend trial"
-              onClick={() => setExtendOpen(true)}
-              disabled={isPending}
-            >
+            <TipButton label="Extend trial" onClick={() => setExtendOpen(true)}>
               <CalendarPlus size={14} />
             </TipButton>
           )}
-          <TipButton
-            label="Change plan"
-            onClick={() => setChangePlanOpen(true)}
-            disabled={isPending}
-          >
+          <TipButton label="Change plan" onClick={() => setChangePlanOpen(true)}>
             <ArrowLeftRight size={14} />
           </TipButton>
-          <TipButton
-            label="Refund invoice"
-            onClick={() => setRefundOpen(true)}
-            disabled={isPending}
-            variant="warning"
-          >
+          <TipButton label="Refund invoice" onClick={() => setRefundOpen(true)} variant="warning">
             <RefreshCcw size={14} />
           </TipButton>
-          <TipButton
-            label="Cancel at period end"
-            onClick={handleCancelAtPeriodEnd}
-            disabled={isPending}
-            variant="danger"
-          >
-            {isPending ? <Loader2 size={14} className="animate-spin" /> : <Ban size={14} />}
-          </TipButton>
+          {canManageRenewal && (
+            <AdminActionConfirmation
+              key={subscription.cancelAtPeriodEnd ? "resume" : "cancel"}
+              triggerLabel={
+                subscription.cancelAtPeriodEnd ? "Resume renewal" : "Cancel at period end"
+              }
+              title={
+                subscription.cancelAtPeriodEnd
+                  ? `Resume renewal for ${subscription.orgName}?`
+                  : `Schedule cancellation for ${subscription.orgName}?`
+              }
+              description={
+                subscription.cancelAtPeriodEnd
+                  ? `Remove the scheduled cancellation for ${subscription.orgName} in Stripe. The subscription will renew and may be charged at the next billing period.`
+                  : `Schedule cancellation for ${subscription.orgName} in Stripe at the end of the billing period. Access continues until the period ends; renewal will stop.`
+              }
+              confirmLabel={
+                subscription.cancelAtPeriodEnd ? "Resume renewal" : "Schedule cancellation"
+              }
+              pendingLabel="Updating billing…"
+              icon={
+                subscription.cancelAtPeriodEnd ? (
+                  <RefreshCcw size={14} aria-hidden="true" />
+                ) : (
+                  <Ban size={14} aria-hidden="true" />
+                )
+              }
+              destructive={!subscription.cancelAtPeriodEnd}
+              failureMessage="Unable to confirm the billing change. Refresh billing and check Stripe before retrying."
+              onConfirm={() =>
+                cancelAtPeriodEndAction(subscription.id, !subscription.cancelAtPeriodEnd)
+              }
+              onSuccess={() => {
+                toast.success(
+                  subscription.cancelAtPeriodEnd
+                    ? "Scheduled cancellation removed in Stripe. Renewal resumed."
+                    : "Cancellation scheduled in Stripe for the end of the billing period.",
+                );
+                router.refresh();
+              }}
+            />
+          )}
         </div>
       </TooltipProvider>
 
@@ -87,7 +99,8 @@ export function BillingRowActions({ subscription, planOptions }: Props) {
       <ChangePlanDialog
         subscriptionId={subscription.id}
         orgName={subscription.orgName}
-        currentPlanId={subscription.organizationId}
+        currentPlanId={subscription.planId}
+        currentPlanName={subscription.planName}
         planOptions={planOptions}
         open={changePlanOpen}
         onOpenChange={setChangePlanOpen}

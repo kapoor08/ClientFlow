@@ -1,5 +1,5 @@
+import { RelativeTime } from "@/components/admin/shared/RelativeTime";
 import Image from "next/image";
-import { formatDistanceToNow } from "date-fns";
 import { MailCheck, KeyRound, ShieldCheck } from "lucide-react";
 import { UserDetailTabs } from "@/components/admin/users";
 import type { getAdminUserDetail } from "@/server/admin/users";
@@ -60,7 +60,7 @@ export default function AdminUserDetailPage({ detail }: { detail: Detail }) {
             </span>
           </div>
           <div className="text-muted-foreground text-sm">
-            Joined {formatDistanceToNow(new Date(u.createdAt), { addSuffix: true })}
+            Joined {<RelativeTime value={u.createdAt} />}
           </div>
         </div>
       </div>

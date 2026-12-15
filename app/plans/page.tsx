@@ -6,6 +6,7 @@ import { PlansPage } from "@/components/plans";
 import { getOrganizationSettingsContextForUser } from "@/server/organization-settings";
 import { WORKSPACE_META } from "@/config/workspace";
 import { AuthenticatedQueryProvider } from "@/providers/QueryProvider";
+import { getBillingRecovery } from "@/server/subscription/recovery";
 
 export default async function PlansRoute() {
   const session = await getServerSession({ action: "onboarding" });
@@ -16,15 +17,16 @@ export default async function PlansRoute() {
 
   const sub = await getSubscriptionContextForUser(session.user.id);
 
-  // Already has active (non-expired) subscription - send to app
-  if (sub && sub.hasAccess && !sub.isTrialExpired) {
+  // Use the shared access decision, including provider-authoritative paid trial status.
+  if (sub?.hasAccess) {
     redirect("/dashboard");
   }
 
-  const isExpired = sub?.isTrialExpired ?? false;
   const plans = await getPublicPlans();
 
   const organization = await getOrganizationSettingsContextForUser(session.user.id);
+  if (!organization) redirect("/onboarding");
+  const recovery = await getBillingRecovery(organization.organizationId);
   return (
     <>
       {organization && <meta name={WORKSPACE_META} content={organization.organizationId} />}
@@ -35,7 +37,12 @@ export default async function PlansRoute() {
           organizationId: organization?.organizationId,
         }}
       >
-        <PlansPage isExpired={isExpired} plans={plans} />
+        <PlansPage
+          account={{ email: session.user.email, workspaceName: organization.organizationName }}
+          recovery={recovery}
+          canManageBilling={organization.canManageSettings}
+          plans={plans.filter((plan) => plan.code !== "free")}
+        />
       </AuthenticatedQueryProvider>
     </>
   );

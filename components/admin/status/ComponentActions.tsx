@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Pencil, Power, Trash2, ArrowUp, ArrowDown, Zap, Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { TipButton, TooltipProvider } from "@/components/data-table/RowActions";
+import { TipButton, TipLink, TooltipProvider } from "@/components/data-table/RowActions";
 import {
   toggleComponentActiveAction,
   deleteComponentAction,
@@ -66,6 +66,12 @@ export function ComponentActions({ component, isFirst, isLast }: Props) {
     <>
       <TooltipProvider>
         <div className="flex items-center gap-0.5">
+          <TipLink
+            label="View probe diagnostics"
+            href={`/admin/status/components/${encodeURIComponent(component.id)}`}
+          >
+            <Zap size={14} />
+          </TipLink>
           <TipButton
             label="Move up"
             onClick={() =>

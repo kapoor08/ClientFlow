@@ -39,6 +39,7 @@ export async function getServerSession(
   try {
     return (await getSessionAccess(options))?.session ?? null;
   } catch (error) {
+    if (error instanceof SessionAccessError && error.code === "PLATFORM_MFA_REQUIRED") throw error;
     if (
       error instanceof SessionAccessError &&
       (options.action === "authentication" || options.action === "platform-admin")

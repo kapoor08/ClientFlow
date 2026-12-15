@@ -3,7 +3,16 @@ import { DomainError } from "@/server/domain-errors";
 import "server-only";
 
 import { addDays } from "date-fns";
-import { and, count, desc, eq, gte, ilike, isNotNull, sql } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
+import { reportDiagnostic } from "@/server/observability/diagnostics";
+import {
+  currentSubscriptionScope,
+  getCurrentRevenueStats,
+  monthlyRevenueCents,
+  revenueEligibility,
+} from "./revenue";
+import { and, count, desc, eq, exists, gte, ilike, isNotNull, sql, type SQL } from "drizzle-orm";
+import { billingOperationReasonSchema } from "@/schemas/admin/billing";
 import { db } from "@/server/db/client";
 import {
   invoices,
@@ -27,12 +36,16 @@ type ListAdminSubscriptionsOptions = {
 
 export type AdminSubscriptionRow = {
   id: string;
+  planId: string;
   organizationId: string;
   status: string;
+  cancelAtPeriodEnd: boolean;
+  stripeSubscriptionId: string | null;
   billingCycle: string | null;
   currentPeriodEnd: Date | null;
   monthlyPriceCents: number | null;
   yearlyPriceCents: number | null;
+  mrrCents: number | null;
   stripeCustomerId: string | null;
   planCode: string;
   planName: string;
@@ -46,7 +59,7 @@ export async function listAdminSubscriptions(
   const { query, page = 1, pageSize = 20, status, plan, cycle } = opts;
 
   // ── WHERE conditions ────────────────────────────────────────────────────────
-  const conditions = [];
+  const conditions = [currentSubscriptionScope];
 
   if (query?.trim()) {
     conditions.push(ilike(organizations.name, `%${query.trim()}%`));
@@ -74,12 +87,18 @@ export async function listAdminSubscriptions(
   const rows = await db
     .select({
       id: subscriptions.id,
+      planId: subscriptions.planId,
       organizationId: organizationCurrentSubscriptions.organizationId,
       status: subscriptions.status,
+      cancelAtPeriodEnd: subscriptions.cancelAtPeriodEnd,
+      stripeSubscriptionId: subscriptions.stripeSubscriptionId,
       billingCycle: subscriptions.billingCycle,
       currentPeriodEnd: subscriptions.currentPeriodEnd,
       monthlyPriceCents: plans.monthlyPriceCents,
       yearlyPriceCents: plans.yearlyPriceCents,
+      mrrCents: sql<
+        number | null
+      >`CASE WHEN ${revenueEligibility} THEN ${monthlyRevenueCents} ELSE NULL END`.mapWith(Number),
       stripeCustomerId: subscriptions.stripeCustomerId,
       planCode: plans.code,
       planName: plans.name,
@@ -90,7 +109,7 @@ export async function listAdminSubscriptions(
     .innerJoin(plans, eq(subscriptions.planId, plans.id))
     .innerJoin(organizations, eq(organizationCurrentSubscriptions.organizationId, organizations.id))
     .where(where)
-    .orderBy(desc(subscriptions.updatedAt))
+    .orderBy(desc(subscriptions.updatedAt), desc(subscriptions.id))
     .limit(pagination.pageSize)
     .offset(paginationOffset(pagination.page, pagination.pageSize));
 
@@ -101,42 +120,20 @@ export async function getAdminBillingStats() {
   const now = new Date();
   const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
 
-  const [activeRows, trialingRows, canceledThisMonth, mrrRows] = await Promise.all([
-    db
-      .select({ value: count(subscriptions.id) })
-      .from(subscriptions)
-      .where(eq(subscriptions.status, "active")),
-    db
-      .select({ value: count(subscriptions.id) })
-      .from(subscriptions)
-      .where(eq(subscriptions.status, "trialing")),
+  const [revenue, canceledThisMonth] = await Promise.all([
+    getCurrentRevenueStats(),
     db
       .select({ value: count(subscriptions.id) })
       .from(subscriptions)
       .where(and(eq(subscriptions.status, "canceled"), gte(subscriptions.updatedAt, startOfMonth))),
-    db
-      .select({
-        status: subscriptions.status,
-        billingCycle: subscriptions.billingCycle,
-        monthlyPriceCents: plans.monthlyPriceCents,
-        yearlyPriceCents: plans.yearlyPriceCents,
-      })
-      .from(subscriptions)
-      .innerJoin(plans, eq(subscriptions.planId, plans.id))
-      .where(eq(subscriptions.status, "active")),
   ]);
 
-  const mrrCents = mrrRows.reduce((sum, s) => {
-    if (s.billingCycle === "yearly") return sum + Math.round((s.yearlyPriceCents ?? 0) / 12);
-    return sum + (s.monthlyPriceCents ?? 0);
-  }, 0);
-
   return {
-    activeCount: activeRows[0]?.value ?? 0,
-    trialingCount: trialingRows[0]?.value ?? 0,
+    activeCount: revenue.activeCount,
+    trialingCount: revenue.trialingCount,
     canceledThisMonth: canceledThisMonth[0]?.value ?? 0,
-    mrrCents,
-    arrCents: mrrCents * 12,
+    mrrCents: revenue.mrrCents,
+    arrCents: revenue.arrCents,
   };
 }
 
@@ -163,32 +160,54 @@ export async function getSubscriptionById(subscriptionId: string) {
   return row ?? null;
 }
 
-async function logPlatformAdminAction(opts: {
-  adminUserId: string;
-  action: string;
-  subscriptionId: string;
-  afterSnapshot: Record<string, unknown>;
-}) {
-  const [sub] = await db
-    .select({ organizationId: subscriptions.organizationId })
-    .from(subscriptions)
-    .where(eq(subscriptions.id, opts.subscriptionId))
-    .limit(1);
-
-  await db.insert(platformAdminActions).values({
-    id: sql`gen_random_uuid()`,
-    platformAdminUserId: opts.adminUserId,
-    action: opts.action,
-    entityType: "subscription",
-    entityId: opts.subscriptionId,
-    organizationId: sub?.organizationId ?? null,
-    afterSnapshot: opts.afterSnapshot,
-  });
+function validatedReason(reason: string) {
+  const parsed = billingOperationReasonSchema.safeParse(reason);
+  if (!parsed.success)
+    throw DomainError.validation("Provide a reason between 3 and 500 characters.");
+  return parsed.data;
 }
 
-export async function extendTrial(subscriptionId: string, days: number, adminUserId: string) {
+// A data-modifying CTE commits the subscription and its audit record together.
+// The guarded mutation returns no rows for a stale subscription, so no audit is inserted.
+async function persistBillingChange(
+  mutation: SQL,
+  audit: {
+    adminUserId: string;
+    action: string;
+    reason?: string;
+    before: Record<string, unknown>;
+    after: Record<string, unknown>;
+  },
+) {
+  const result = await db.execute(sql`
+    WITH changed AS (${mutation})
+    INSERT INTO ${platformAdminActions}
+      (id, platform_admin_user_id, action, entity_type, entity_id,
+       organization_id, reason, before_snapshot, after_snapshot)
+    SELECT gen_random_uuid()::text, ${audit.adminUserId}, ${audit.action},
+      'subscription', changed.id, changed.organization_id, ${audit.reason ?? null},
+      ${JSON.stringify(audit.before)}::jsonb, ${JSON.stringify(audit.after)}::jsonb
+    FROM changed
+    RETURNING entity_id
+  `);
+  if (result.rows.length === 0)
+    throw DomainError.conflict("The subscription or plan changed. Refresh billing and try again.");
+}
+
+export async function extendTrial(
+  subscriptionId: string,
+  days: number,
+  adminUserId: string,
+  reason: string,
+) {
+  const auditReason = validatedReason(reason);
+  if (!Number.isInteger(days) || days < 1 || days > 365)
+    throw DomainError.validation("Trial extension must be between 1 and 365 days.");
   const [sub] = await db
-    .select({ trialEndsAt: subscriptions.trialEndsAt })
+    .select({
+      trialEndsAt: subscriptions.trialEndsAt,
+      organizationId: subscriptions.organizationId,
+    })
     .from(subscriptions)
     .where(eq(subscriptions.id, subscriptionId))
     .limit(1);
@@ -198,16 +217,34 @@ export async function extendTrial(subscriptionId: string, days: number, adminUse
   const baseDate = sub.trialEndsAt && sub.trialEndsAt > new Date() ? sub.trialEndsAt : new Date();
   const newTrialEnd = addDays(baseDate, days);
 
-  await db
+  const mutation = db
     .update(subscriptions)
     .set({ trialEndsAt: newTrialEnd, updatedAt: new Date() })
-    .where(eq(subscriptions.id, subscriptionId));
+    .where(
+      and(
+        eq(subscriptions.id, subscriptionId),
+        sql`${subscriptions.trialEndsAt} IS NOT DISTINCT FROM ${sub.trialEndsAt?.toISOString() ?? null}::timestamp`,
+        exists(
+          db
+            .select({ id: organizationCurrentSubscriptions.id })
+            .from(organizationCurrentSubscriptions)
+            .where(
+              and(
+                eq(organizationCurrentSubscriptions.subscriptionId, subscriptionId),
+                eq(organizationCurrentSubscriptions.organizationId, sub.organizationId),
+              ),
+            ),
+        ),
+      ),
+    )
+    .returning({ id: subscriptions.id, organization_id: subscriptions.organizationId });
 
-  await logPlatformAdminAction({
+  await persistBillingChange(mutation.getSQL(), {
     adminUserId,
     action: "extend_trial",
-    subscriptionId,
-    afterSnapshot: { days, newTrialEnd: newTrialEnd.toISOString() },
+    reason: auditReason,
+    before: { trialEndsAt: sub.trialEndsAt?.toISOString() ?? null },
+    after: { days, trialEndsAt: newTrialEnd.toISOString(), newTrialEnd: newTrialEnd.toISOString() },
   });
 
   return newTrialEnd;
@@ -217,17 +254,58 @@ export async function changeSubscriptionPlan(
   subscriptionId: string,
   newPlanId: string,
   adminUserId: string,
+  reason: string,
 ) {
-  await db
+  const auditReason = validatedReason(reason);
+  const [subscription] = await db
+    .select({ planId: subscriptions.planId, organizationId: subscriptions.organizationId })
+    .from(subscriptions)
+    .where(eq(subscriptions.id, subscriptionId))
+    .limit(1);
+  if (!subscription) throw DomainError.notFound("Subscription not found.");
+  if (subscription.planId === newPlanId) throw DomainError.validation("Select a different plan.");
+
+  const [plan] = await db
+    .select({ isActive: plans.isActive })
+    .from(plans)
+    .where(eq(plans.id, newPlanId))
+    .limit(1);
+  if (!plan) throw DomainError.notFound("Plan not found.");
+  if (!plan.isActive)
+    throw DomainError.validation("The selected plan is inactive. Select an active plan.");
+
+  const activeTarget = db
+    .select({ id: plans.id })
+    .from(plans)
+    .where(and(eq(plans.id, newPlanId), eq(plans.isActive, true)));
+  const currentPointer = db
+    .select({ id: organizationCurrentSubscriptions.id })
+    .from(organizationCurrentSubscriptions)
+    .where(
+      and(
+        eq(organizationCurrentSubscriptions.subscriptionId, subscriptionId),
+        eq(organizationCurrentSubscriptions.organizationId, subscription.organizationId),
+      ),
+    );
+  const mutation = db
     .update(subscriptions)
     .set({ planId: newPlanId, updatedAt: new Date() })
-    .where(eq(subscriptions.id, subscriptionId));
+    .where(
+      and(
+        eq(subscriptions.id, subscriptionId),
+        eq(subscriptions.planId, subscription.planId),
+        exists(activeTarget),
+        exists(currentPointer),
+      ),
+    )
+    .returning({ id: subscriptions.id, organization_id: subscriptions.organizationId });
 
-  await logPlatformAdminAction({
+  await persistBillingChange(mutation.getSQL(), {
     adminUserId,
     action: "change_subscription_plan",
-    subscriptionId,
-    afterSnapshot: { newPlanId },
+    reason: auditReason,
+    before: { planId: subscription.planId },
+    after: { planId: newPlanId, newPlanId },
   });
 }
 
@@ -236,17 +314,114 @@ export async function setCancelAtPeriodEnd(
   value: boolean,
   adminUserId: string,
 ) {
-  await db
+  if (typeof value !== "boolean") throw DomainError.validation("Choose cancellation or resume.");
+  const [sub] = await db
+    .select()
+    .from(subscriptions)
+    .where(eq(subscriptions.id, subscriptionId))
+    .limit(1);
+  if (!sub) throw DomainError.notFound("Subscription not found.");
+  const [pointer] = await db
+    .select({ id: organizationCurrentSubscriptions.id })
+    .from(organizationCurrentSubscriptions)
+    .where(
+      and(
+        eq(organizationCurrentSubscriptions.subscriptionId, subscriptionId),
+        eq(organizationCurrentSubscriptions.organizationId, sub.organizationId),
+      ),
+    )
+    .limit(1);
+  if (!pointer)
+    throw DomainError.conflict("This is no longer the current subscription. Refresh billing.");
+  const eligible = ["active", "trialing", "past_due", "unpaid"];
+  if (!eligible.includes(sub.status))
+    throw DomainError.validation(
+      "Only running subscriptions can schedule cancellation or resume renewal.",
+    );
+  if (!sub.stripeSubscriptionId)
+    throw DomainError.validation(
+      "This subscription is not linked to Stripe. Cancellation cannot be scheduled here.",
+    );
+  if (!isStripeConfigured)
+    throw DomainError.validation("Stripe is not configured. No cancellation change was made.");
+
+  const provider = await withStripeBreaker("subscriptions.retrieve", () =>
+    stripe.subscriptions.retrieve(sub.stripeSubscriptionId!),
+  );
+  const customerId =
+    typeof provider.customer === "string" ? provider.customer : provider.customer.id;
+  if (
+    provider.id !== sub.stripeSubscriptionId ||
+    !sub.stripeCustomerId ||
+    customerId !== sub.stripeCustomerId ||
+    (provider.metadata.organizationId && provider.metadata.organizationId !== sub.organizationId)
+  )
+    throw DomainError.conflict(
+      "Stripe subscription identity does not match this organization. No change was made.",
+    );
+  if (!eligible.includes(provider.status))
+    throw DomainError.validation("The Stripe subscription is no longer running. Refresh billing.");
+  const confirmed =
+    provider.cancel_at_period_end === value
+      ? provider
+      : await withStripeBreaker("subscriptions.update", () =>
+          stripe.subscriptions.update(
+            sub.stripeSubscriptionId!,
+            { cancel_at_period_end: value },
+            { idempotencyKey: `admin-cancel-${randomUUID()}` },
+          ),
+        );
+  if (
+    confirmed.id !== sub.stripeSubscriptionId ||
+    confirmed.cancel_at_period_end !== value ||
+    !eligible.includes(confirmed.status)
+  )
+    throw DomainError.conflict(
+      "Stripe did not confirm the requested cancellation state. Refresh billing before trying again.",
+    );
+
+  const mutation = db
     .update(subscriptions)
     .set({ cancelAtPeriodEnd: value, updatedAt: new Date() })
-    .where(eq(subscriptions.id, subscriptionId));
-
-  await logPlatformAdminAction({
-    adminUserId,
-    action: value ? "set_cancel_at_period_end" : "resume_subscription",
-    subscriptionId,
-    afterSnapshot: { cancelAtPeriodEnd: value },
-  });
+    .where(
+      and(
+        eq(subscriptions.id, subscriptionId),
+        eq(subscriptions.status, sub.status),
+        eq(subscriptions.stripeSubscriptionId, sub.stripeSubscriptionId),
+        eq(subscriptions.cancelAtPeriodEnd, sub.cancelAtPeriodEnd),
+        exists(
+          db
+            .select({ id: organizationCurrentSubscriptions.id })
+            .from(organizationCurrentSubscriptions)
+            .where(
+              and(
+                eq(organizationCurrentSubscriptions.id, pointer.id),
+                eq(organizationCurrentSubscriptions.subscriptionId, subscriptionId),
+                eq(organizationCurrentSubscriptions.organizationId, sub.organizationId),
+              ),
+            ),
+        ),
+      ),
+    )
+    .returning({ id: subscriptions.id, organization_id: subscriptions.organizationId });
+  try {
+    await persistBillingChange(mutation.getSQL(), {
+      adminUserId,
+      action: value ? "set_cancel_at_period_end" : "resume_subscription",
+      before: { cancelAtPeriodEnd: sub.cancelAtPeriodEnd },
+      after: { cancelAtPeriodEnd: value, stripeSubscriptionId: sub.stripeSubscriptionId },
+    });
+  } catch (error) {
+    reportDiagnostic(
+      "error",
+      "application.server.admin.billing",
+      "cancellation_sync_failed",
+      error,
+    );
+    throw DomainError.conflict(
+      "Stripe confirmed the change, but local confirmation failed. Refresh billing to reconcile before retrying; do not assume the change failed at Stripe.",
+    );
+  }
 }
 
 // ─── Refunds ─────────────────────────────────────────────────────────────────

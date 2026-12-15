@@ -1,7 +1,8 @@
 "use client";
 
+import { RelativeTime } from "@/components/admin/shared/RelativeTime";
+
 import { useTransition } from "react";
-import { formatDistanceToNow } from "date-fns";
 import { parseAsString, useQueryStates } from "nuqs";
 import { DataTable, FiltersPopover, type ColumnDef } from "@/components/data-table";
 import { StatusBadge } from "@/components/shared/StatusBadge";
@@ -22,13 +23,6 @@ const STATUS_COLORS: Record<string, string> = {
   past_due: "bg-warning/10 text-warning",
   canceled: "bg-secondary text-muted-foreground",
 };
-
-const PLAN_OPTIONS = [
-  { value: "free", label: "Free" },
-  { value: "starter", label: "Starter" },
-  { value: "professional", label: "Professional" },
-  { value: "enterprise", label: "Enterprise" },
-];
 
 const STATUS_OPTIONS = [
   { value: "active", label: "Active" },
@@ -67,7 +61,7 @@ function buildColumns(planOptions: PlanOption[]): ColumnDef<AdminSubscriptionRow
     {
       key: "orgName",
       header: "Organization",
-      cell: (s) => <span className="font-medium text-foreground">{s.orgName}</span>,
+      cell: (s) => <span className="text-foreground font-medium">{s.orgName}</span>,
     },
     {
       key: "plan",
@@ -78,41 +72,42 @@ function buildColumns(planOptions: PlanOption[]): ColumnDef<AdminSubscriptionRow
       key: "status",
       header: "Status",
       hideOnMobile: true,
-      cell: (s) => <StatusBadge status={s.status} colorMap={STATUS_COLORS} />,
+      cell: (s) => (
+        <div className="space-y-1">
+          <StatusBadge status={s.status} colorMap={STATUS_COLORS} />
+          {s.cancelAtPeriodEnd && (
+            <p className="text-muted-foreground text-xs">Cancellation scheduled</p>
+          )}
+        </div>
+      ),
     },
     {
       key: "billingCycle",
       header: "Cycle",
       hideOnTablet: true,
       cell: (s) => (
-        <span className="text-xs text-muted-foreground capitalize">{s.billingCycle ?? "-"}</span>
+        <span className="text-muted-foreground text-xs capitalize">{s.billingCycle ?? "-"}</span>
       ),
     },
     {
       key: "mrr",
-      header: "MRR",
+      header: "MRR (USD)",
       hideOnMobile: true,
       cell: (s) => {
-        const mrr =
-          s.billingCycle === "yearly"
-            ? Math.round((s.yearlyPriceCents ?? 0) / 12)
-            : (s.monthlyPriceCents ?? 0);
         return (
-          <span className="text-sm font-medium text-foreground">
-            {s.status === "active" ? fmt(mrr) : "-"}
+          <span className="text-foreground text-sm font-medium">
+            {s.mrrCents != null ? fmt(s.mrrCents) : "-"}
           </span>
         );
       },
     },
     {
       key: "currentPeriodEnd",
-      header: "Renews",
+      header: "Period end",
       hideOnMobile: true,
       cell: (s) => (
-        <span className="text-xs text-muted-foreground">
-          {s.currentPeriodEnd
-            ? formatDistanceToNow(new Date(s.currentPeriodEnd), { addSuffix: true })
-            : "-"}
+        <span className="text-muted-foreground text-xs">
+          {s.currentPeriodEnd ? <RelativeTime value={s.currentPeriodEnd} /> : "-"}
         </span>
       ),
     },
@@ -122,10 +117,16 @@ function buildColumns(planOptions: PlanOption[]): ColumnDef<AdminSubscriptionRow
 type Props = {
   data: AdminSubscriptionRow[];
   pagination: PaginationMeta;
+  planFilterOptions?: { value: string; label: string }[];
   planOptions?: PlanOption[];
 };
 
-export function SubscriptionsTable({ data, pagination, planOptions = [] }: Props) {
+export function SubscriptionsTable({
+  data,
+  pagination,
+  planOptions = [],
+  planFilterOptions = [],
+}: Props) {
   const [, startTransition] = useTransition();
   const columns = buildColumns(planOptions);
 
@@ -151,7 +152,7 @@ export function SubscriptionsTable({ data, pagination, planOptions = [] }: Props
             {
               key: "plan",
               label: "Plan",
-              options: PLAN_OPTIONS,
+              options: planFilterOptions,
               value: plan,
               onChange: (v) => setFilters({ plan: v || null, page: null }),
             },

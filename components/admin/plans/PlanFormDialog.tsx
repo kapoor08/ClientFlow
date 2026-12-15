@@ -15,12 +15,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { ControlledInput, ControlledTextarea, ControlledSelect, FormGrid } from "@/components/form";
 import { toast } from "sonner";
-import {
-  createPlanSchema,
-  planFormSchema,
-  type CreatePlanValues,
-  type PlanFormValues,
-} from "@/schemas/admin/plans";
+import { FormErrorSummary } from "@/components/form/FormErrorSummary";
+import { createPlanSchema, planFormSchema, type CreatePlanValues } from "@/schemas/admin/plans";
 import { createPlanAction, updatePlanAction } from "@/server/actions/admin/plans";
 import type { getAdminPlansWithLimits } from "@/server/admin/plans";
 
@@ -61,9 +57,11 @@ export function PlanFormDialog({ open, onOpenChange, plan }: Props) {
     control,
     handleSubmit,
     reset,
-    formState: { errors },
+    setValue,
+    formState: { errors, submitCount, isSubmitted },
   } = useForm<CreatePlanValues>({
     resolver: zodResolver(schema as typeof createPlanSchema) as Resolver<CreatePlanValues>,
+    shouldFocusError: false,
     defaultValues: {
       code: "",
       name: plan?.name ?? "",
@@ -77,6 +75,7 @@ export function PlanFormDialog({ open, onOpenChange, plan }: Props) {
       monthlyApiCallsLimit: plan?.monthlyApiCallsLimit ?? undefined,
       displayOrder: plan?.displayOrder ?? 0,
       recommendedBadge: toSelectBadge(plan?.recommendedBadge),
+      features: plan?.features ?? [],
     },
   });
 
@@ -95,6 +94,7 @@ export function PlanFormDialog({ open, onOpenChange, plan }: Props) {
         monthlyApiCallsLimit: plan?.monthlyApiCallsLimit ?? undefined,
         displayOrder: plan?.displayOrder ?? 0,
         recommendedBadge: toSelectBadge(plan?.recommendedBadge),
+        features: plan?.features ?? [],
       });
       // eslint-disable-next-line react-hooks/set-state-in-effect -- Initialize the editable feature-text draft when a plan dialog opens or changes identity.
       setFeaturesText((plan?.features ?? []).join("\n"));
@@ -133,9 +133,29 @@ export function PlanFormDialog({ open, onOpenChange, plan }: Props) {
         </DialogHeader>
 
         <form
+          noValidate
           onSubmit={handleSubmit(onSubmit as SubmitHandler<CreatePlanValues>)}
           className="space-y-4"
         >
+          <FormErrorSummary
+            errors={errors}
+            submitCount={submitCount}
+            labels={{
+              code: "Code",
+              name: "Name",
+              description: "Description",
+              monthlyPriceCents: "Monthly price",
+              yearlyPriceCents: "Yearly price",
+              trialDays: "Trial days",
+              displayOrder: "Display order",
+              maxSeats: "Max seats",
+              maxProjects: "Max projects",
+              maxClients: "Max clients",
+              monthlyApiCallsLimit: "Monthly API call limit",
+              recommendedBadge: "Badge",
+              features: "Features",
+            }}
+          />
           {!isEdit && (
             <ControlledInput
               control={control}
@@ -242,13 +262,32 @@ export function PlanFormDialog({ open, onOpenChange, plan }: Props) {
             <Textarea
               id="features"
               value={featuresText}
-              onChange={(e) => setFeaturesText(e.target.value)}
+              onChange={(e) => {
+                setFeaturesText(e.target.value);
+                setValue(
+                  "features",
+                  e.target.value
+                    .split("\n")
+                    .map((value) => value.trim())
+                    .filter(Boolean),
+                  { shouldValidate: isSubmitted },
+                );
+              }}
+              aria-invalid={!!errors.features}
+              aria-describedby={
+                errors.features ? "features-description features-error" : "features-description"
+              }
               placeholder={"Unlimited projects\nPriority support\nAPI access"}
               rows={5}
             />
-            <p className="text-muted-foreground text-xs">
+            <p id="features-description" className="text-muted-foreground text-xs">
               Bullet points shown on the public pricing page. One feature per line.
             </p>
+            {errors.features && (
+              <p id="features-error" className="text-destructive text-sm">
+                {errors.features.message ?? "Review the feature list for invalid entries."}
+              </p>
+            )}
           </div>
 
           <DialogFooter>

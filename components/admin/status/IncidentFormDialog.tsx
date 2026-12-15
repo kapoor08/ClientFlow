@@ -13,6 +13,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { ControlledInput, ControlledTextarea, ControlledSelect, FormGrid } from "@/components/form";
 import { toast } from "sonner";
+import { FormErrorSummary } from "@/components/form/FormErrorSummary";
 import {
   createIncidentSchema,
   INCIDENT_STATES,
@@ -43,6 +44,7 @@ export function IncidentFormDialog({ open, onOpenChange, components }: Props) {
 
   const form = useForm<CreateIncidentValues>({
     resolver: zodResolver(createIncidentSchema) as Resolver<CreateIncidentValues>,
+    shouldFocusError: false,
     defaultValues: {
       title: "",
       impact: "minor",
@@ -78,7 +80,20 @@ export function IncidentFormDialog({ open, onOpenChange, components }: Props) {
           <DialogTitle>Open new incident</DialogTitle>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
+        <form noValidate onSubmit={handleSubmit(onSubmit)} className="space-y-5">
+          <FormErrorSummary
+            errors={form.formState.errors}
+            submitCount={form.formState.submitCount}
+            labels={{
+              title: "Title",
+              impact: "Impact",
+              initialState: "Initial state",
+              initialBody: "Initial update",
+              componentIds: "Affected components",
+              scheduledFor: "Start",
+              scheduledUntil: "End",
+            }}
+          />
           <ControlledInput
             control={control}
             name="title"
@@ -116,7 +131,14 @@ export function IncidentFormDialog({ open, onOpenChange, components }: Props) {
               name="componentIds"
               render={({ field, fieldState }) => (
                 <>
-                  <div className="border-border bg-card max-h-48 space-y-2 overflow-y-auto rounded-lg border p-3">
+                  <div
+                    id="componentIds"
+                    tabIndex={-1}
+                    role="group"
+                    aria-label="Affected components"
+                    aria-describedby={fieldState.error ? "componentIds-error" : undefined}
+                    className="border-border bg-card max-h-48 space-y-2 overflow-y-auto rounded-lg border p-3"
+                  >
                     {components.length === 0 ? (
                       <p className="text-muted-foreground text-xs">
                         No components configured. Create one first.
@@ -131,6 +153,8 @@ export function IncidentFormDialog({ open, onOpenChange, components }: Props) {
                           >
                             <input
                               type="checkbox"
+                              aria-invalid={!!fieldState.error}
+                              aria-describedby={fieldState.error ? "componentIds-error" : undefined}
                               className="border-border rounded"
                               checked={checked}
                               onChange={(e) => {
@@ -151,7 +175,9 @@ export function IncidentFormDialog({ open, onOpenChange, components }: Props) {
                     )}
                   </div>
                   {fieldState.error && (
-                    <p className="text-destructive mt-1 text-xs">{fieldState.error.message}</p>
+                    <p id="componentIds-error" className="text-destructive mt-1 text-xs">
+                      {fieldState.error.message}
+                    </p>
                   )}
                 </>
               )}

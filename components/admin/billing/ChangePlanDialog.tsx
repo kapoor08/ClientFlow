@@ -1,7 +1,7 @@
 "use client";
 
-import { useTransition } from "react";
-import { useForm } from "react-hook-form";
+import { useEffect, useTransition } from "react";
+import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ArrowLeftRight } from "lucide-react";
 import {
@@ -24,6 +24,7 @@ type Props = {
   subscriptionId: string;
   orgName: string;
   currentPlanId: string;
+  currentPlanName: string;
   planOptions: PlanOption[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -33,6 +34,7 @@ export function ChangePlanDialog({
   subscriptionId,
   orgName,
   currentPlanId,
+  currentPlanName,
   planOptions,
   open,
   onOpenChange,
@@ -50,7 +52,18 @@ export function ChangePlanDialog({
     defaultValues: { subscriptionId, newPlanId: currentPlanId, reason: "" },
   });
 
+  useEffect(() => {
+    if (open) reset({ subscriptionId, newPlanId: currentPlanId, reason: "" });
+  }, [open, subscriptionId, currentPlanId, reset]);
+  const selectedPlan = useWatch({ control, name: "newPlanId" });
+  const canChange =
+    selectedPlan !== currentPlanId && planOptions.some((plan) => plan.value === selectedPlan);
+  const options = planOptions.some((plan) => plan.value === currentPlanId)
+    ? planOptions
+    : [{ value: currentPlanId, label: `${currentPlanName} (current, inactive)` }, ...planOptions];
+
   function onSubmit(values: ChangePlanValues) {
+    if (isPending || !canChange) return;
     startTransition(async () => {
       const result = await changePlanAction(values);
       if (result.error) {
@@ -75,19 +88,22 @@ export function ChangePlanDialog({
         </DialogHeader>
 
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-          <p className="text-sm text-muted-foreground">
-            Manually change the plan for{" "}
-            <strong className="text-foreground">{orgName}</strong>. This does not affect
-            billing - Stripe is not called.
+          <p className="text-muted-foreground text-sm">
+            Manually change the plan for <strong className="text-foreground">{orgName}</strong>.
+            This does not affect billing - Stripe is not called.
           </p>
 
           <ControlledSelect
             control={control}
             name="newPlanId"
             label="New plan"
-            options={planOptions}
+            options={options}
             error={errors.newPlanId}
+            disabled={isPending}
           />
+          <p className="text-muted-foreground text-xs">
+            Choose a different active plan to change this subscription.
+          </p>
           <ControlledTextarea
             control={control}
             name="reason"
@@ -95,6 +111,7 @@ export function ChangePlanDialog({
             placeholder="Why is this plan being changed?"
             rows={2}
             error={errors.reason}
+            disabled={isPending}
           />
 
           <DialogFooter>
@@ -106,7 +123,7 @@ export function ChangePlanDialog({
             >
               Cancel
             </Button>
-            <Button type="submit" disabled={isPending}>
+            <Button type="submit" disabled={isPending || !canChange}>
               {isPending ? "Changing…" : "Change plan"}
             </Button>
           </DialogFooter>

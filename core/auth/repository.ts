@@ -42,8 +42,10 @@ export async function signInWithEmail(input: SignInInput) {
   return result.data;
 }
 
-export async function verifyTwoFactorCode(code: string) {
-  const result = await authClient.twoFactor.verifyTotp({ code });
+export async function verifyTwoFactorCode(code: string, backup = false) {
+  const result = backup
+    ? await authClient.twoFactor.verifyBackupCode({ code })
+    : await authClient.twoFactor.verifyTotp({ code });
   if (result.error) {
     throw new Error(result.error.message || "Invalid verification code.");
   }

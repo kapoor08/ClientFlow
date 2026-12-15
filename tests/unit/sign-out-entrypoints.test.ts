@@ -53,8 +53,10 @@ describe("CF-062 sign-out entrypoint inventory", () => {
   });
   it.each([
     ["components/auth/SignOutButton.tsx", "useSignOut"],
+    ["components/auth/AccountAccessControls.tsx", "signOutAndNavigate"],
     ["components/layout/public/PublicHeader.tsx", "useSignOut"],
     ["components/layout/admin/AdminShell.tsx", "signOutUser"],
+    ["components/admin/api-keys/ApiKeyIssuanceGuide.tsx", "signOutAndNavigate"],
     ["components/security/SsoIdentitySection.tsx", "signOutAndNavigate"],
   ])("keeps %s connected to the shared logout path", (file, helper) => {
     const source = readFileSync(file, "utf8");

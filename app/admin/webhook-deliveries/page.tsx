@@ -1,3 +1,4 @@
+import { requirePlatformAdminPage } from "@/server/auth/admin-page";
 import { paginationForPage } from "@/schemas/pagination";
 import { PageHeader } from "@/components/ui/page-header";
 import { WebhookDeliveriesTable } from "@/components/admin/webhook-deliveries/WebhookDeliveriesTable";
@@ -9,6 +10,7 @@ export default async function Page({
 }: {
   searchParams: Promise<Record<string, string | string[]>>;
 }) {
+  await requirePlatformAdminPage();
   const {
     page: requestedPage,
     pageSize: requestedPageSize,

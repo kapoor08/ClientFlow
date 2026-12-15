@@ -1,5 +1,7 @@
 "use client";
 
+import { adminTimestamp } from "@/utils/admin-time";
+
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
@@ -41,10 +43,8 @@ export default function AdminIncidentDetailPage({ detail, components }: Props) {
           </span>
         </div>
         <div className="text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 text-xs">
-          <span>Started {new Date(incident.startedAt!).toLocaleString()}</span>
-          {incident.resolvedAt && (
-            <span>Resolved {new Date(incident.resolvedAt).toLocaleString()}</span>
-          )}
+          <span>Started {adminTimestamp(incident.startedAt!)}</span>
+          {incident.resolvedAt && <span>Resolved {adminTimestamp(incident.resolvedAt)}</span>}
           <span>Impact: {incident.impact}</span>
           {incident.isScheduled && <span>Scheduled maintenance</span>}
           {incident.isAutoOpened && <span>Auto-opened</span>}

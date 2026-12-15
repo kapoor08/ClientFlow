@@ -5,7 +5,8 @@ import { exportAdminAuditLogs } from "@/server/admin/audit-logs";
 
 function escape(v: unknown): string {
   const s = v == null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v);
-  return s.includes(",") || s.includes('"') || s.includes("\n") ? `"${s.replace(/"/g, '""')}"` : s;
+  const safe = /^[\s]*[=+@-]/.test(s) ? `'${s}` : s;
+  return /[,"\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 
 export async function GET(req: NextRequest) {
@@ -18,6 +19,7 @@ export async function GET(req: NextRequest) {
     const rows = await exportAdminAuditLogs({
       query: sp.get("q") || undefined,
       entityType: sp.get("entityType") || undefined,
+      source: sp.get("source") || undefined,
       actor: sp.get("actor") || undefined,
       dateFrom: sp.get("dateFrom") || undefined,
       dateTo: sp.get("dateTo") || undefined,
@@ -33,6 +35,11 @@ export async function GET(req: NextRequest) {
       "orgName",
       "ipAddress",
       "metadata",
+      "source",
+      "reason",
+      "outcome",
+      "beforeSnapshot",
+      "afterSnapshot",
     ];
 
     const lines = [
@@ -48,6 +55,11 @@ export async function GET(req: NextRequest) {
           escape(r.orgName),
           escape(r.ipAddress),
           escape(r.metadata),
+          escape(r.source),
+          escape(r.reason),
+          escape(r.outcome),
+          escape(r.beforeSnapshot),
+          escape(r.afterSnapshot),
         ].join(","),
       ),
     ];

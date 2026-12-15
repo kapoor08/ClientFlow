@@ -12,6 +12,7 @@ import { validatePassword } from "@/lib/password-policy";
 import { verifyTurnstileToken, isTurnstileConfigured } from "@/server/security/turnstile";
 import { desktopExchangePlugin } from "@/server/auth/desktop-exchange-plugin";
 import { ssoSessionPlugin } from "@/server/auth/sso-session-plugin";
+import { platformMfaPlugin } from "@/server/auth/platform-mfa-plugin";
 import { authUserOptions, authTwoFactorOptions } from "@/server/auth/schema-options";
 import { deliverAuthEmail } from "@/server/auth/email-delivery";
 import {
@@ -174,6 +175,7 @@ export const auth = betterAuth({
   },
   plugins: [
     twoFactor(authTwoFactorOptions),
+    platformMfaPlugin(),
     /**
      * Email-OTP fallback. Lets users sign in with a 6-digit code emailed to
      * them when their password is unavailable (forgotten, away from password

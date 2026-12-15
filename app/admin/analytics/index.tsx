@@ -93,7 +93,7 @@ export default function AdminAnalyticsPage({
 
       {/* Charts row */}
       <div className="grid gap-6 lg:grid-cols-2">
-        <ChartCard title="New MRR by Month (last 12mo)">
+        <ChartCard title="Current USD MRR by subscription start month (last 12mo)">
           <MrrTrendChart data={mrrTrend} />
         </ChartCard>
         <ChartCard title="Growth Trend (last 6mo)">

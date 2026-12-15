@@ -1,5 +1,31 @@
 # API-key access policy (CF-021)
 
+## Interactive key issuance (PO-004)
+
+`/admin/api-keys` is the platform-wide review/revocation screen. Issuance remains
+in `/settings/api-keys` for an organization Owner/Admin with an active workspace
+and subscription/plan access to settings. Platform-admin sessions are deliberately
+denied workspace requests, including key creation; do not bypass this boundary
+or promote an organization account to work around it.
+
+The admin screen explains these requirements and provides an explicit sign-out
+and account-switch action. It uses the shared session/cache transition and a
+fresh document navigation to `/auth/sign-in?redirectTo=%2Fsettings%2Fapi-keys`.
+The operator then authenticates as the appropriate organization account and
+selects the intended workspace before creating a key. A canceled subscription
+still requires legitimate billing recovery. Switching accounts does not change
+organization memberships, roles or subscriptions.
+
+For status monitoring, create a dedicated key in an eligible organization and
+copy the raw value shown once into the deployment's `STATUS_MONITORING_API_KEY`.
+The generated value already includes `cf_`; do not add another prefix or `Bearer`.
+Use component auth header `X-API-Key` and auth-value environment variable
+`STATUS_MONITORING_API_KEY`, then redeploy. These keys grant organization API
+access and are not scoped to a monitoring-only endpoint. Organization eligibility,
+subscription access, IP policy, expiration and revocation continue to apply.
+
+## Machine request boundary
+
 `authenticateApiKeyRequest` is the shared boundary for `/api/v1` and the API-key
 branch of `requireSessionOrApiKeyAuth`. `validateApiKey` only validates the hashed
 credential; it does not authorize organization access or record accepted usage.

@@ -45,7 +45,15 @@ export type QueryIdentity = { userId: string; sessionId: string; organizationId?
 export function queryIdentityKey(identity: QueryIdentity) {
   return JSON.stringify([identity.userId, identity.sessionId, identity.organizationId ?? null]);
 }
-function SessionGuard({ identity, children }: { identity: QueryIdentity; children: ReactNode }) {
+function SessionGuard({
+  identity,
+  children,
+  allowSessionRotation = false,
+}: {
+  identity: QueryIdentity;
+  children: ReactNode;
+  allowSessionRotation?: boolean;
+}) {
   const session = authClient.useSession();
   const documentWorkspace = identity.organizationId ? getDocumentWorkspaceId() : undefined;
   const changedWorkspace =
@@ -58,7 +66,7 @@ function SessionGuard({ identity, children }: { identity: QueryIdentity; childre
         (!session.error &&
           (!session.data ||
             session.data.user.id !== identity.userId ||
-            session.data.session.id !== identity.sessionId))));
+            (!allowSessionRotation && session.data.session.id !== identity.sessionId)))));
   useEffect(() => {
     if (!changed) return;
     if (!queryTransitionSnapshot().blocked) beginQueryTransition();
@@ -70,13 +78,17 @@ function SessionGuard({ identity, children }: { identity: QueryIdentity; childre
 export function AuthenticatedQueryProvider({
   identity,
   children,
+  allowSessionRotation = false,
 }: {
   identity: QueryIdentity;
   children: ReactNode;
+  allowSessionRotation?: boolean;
 }) {
   return (
     <QueryProvider key={queryIdentityKey(identity)}>
-      <SessionGuard identity={identity}>{children}</SessionGuard>
+      <SessionGuard identity={identity} allowSessionRotation={allowSessionRotation}>
+        {children}
+      </SessionGuard>
     </QueryProvider>
   );
 }

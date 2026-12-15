@@ -1,3 +1,4 @@
+import { requirePlatformAdminPage } from "@/server/auth/admin-page";
 import { notFound } from "next/navigation";
 import { eq } from "drizzle-orm";
 import { db } from "@/server/db/client";
@@ -15,6 +16,7 @@ export default async function Page({
   params: Promise<{ id: string }>;
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }) {
+  await requirePlatformAdminPage();
   const { id } = await params;
   const query: Record<string, string | string[] | undefined> = await (searchParams ??
     Promise.resolve({}));

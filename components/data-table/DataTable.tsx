@@ -392,7 +392,8 @@ export function DataTable<T>({
   const [{ sort, order }, setSort] = useQueryStates(
     {
       sort: parseAsString.withDefault(""),
-      order: parseAsString.withDefault("asc"),
+      // Server-backed tables may default to descending; retain an explicit ascending choice.
+      order: parseAsString.withDefault("asc").withOptions({ clearOnDefault: false }),
       page: parseAsInteger.withDefault(1),
     },
     { shallow: false, startTransition, clearOnDefault: true },
@@ -487,6 +488,15 @@ export function DataTable<T>({
                 {columns.map((col) => (
                   <TableHead
                     key={col.key}
+                    aria-sort={
+                      col.sortable
+                        ? sort === col.key
+                          ? order === "asc"
+                            ? "ascending"
+                            : "descending"
+                          : "none"
+                        : undefined
+                    }
                     className={cn(
                       "text-muted-foreground px-4 py-3 font-medium",
                       col.hideOnMobile && "hidden sm:table-cell",

@@ -1,8 +1,9 @@
 "use client";
 
+import { RelativeTime, useAdminNow } from "@/components/admin/shared/RelativeTime";
+
 import { useTransition } from "react";
 import Link from "next/link";
-import { formatDistanceToNow } from "date-fns";
 import { ExternalLink } from "lucide-react";
 import { parseAsString, useQueryStates } from "nuqs";
 import { DataTable, FiltersPopover, type ColumnDef } from "@/components/data-table";
@@ -49,15 +50,16 @@ const CATEGORY_OPTIONS = [
 ];
 
 function SlaIndicator({ ticket }: { ticket: AdminTicketRow }) {
+  const now = useAdminNow();
+  if (now === null) return null;
   if (!ticket.firstResponseDueAt || ticket.firstRespondedAt) return null;
-  const now = new Date();
   const due = new Date(ticket.firstResponseDueAt);
-  const isBreached = now > due;
-  const isAtRisk = !isBreached && due.getTime() - now.getTime() < 30 * 60_000;
+  const isBreached = now > due.getTime();
+  const isAtRisk = !isBreached && due.getTime() - now < 30 * 60_000;
   if (!isBreached && !isAtRisk) return null;
   return (
     <span
-      className={`ml-1 rounded-full px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide ${
+      className={`ml-1 rounded-full px-1.5 py-0.5 text-[9px] font-semibold tracking-wide uppercase ${
         isBreached ? "bg-danger/15 text-danger" : "bg-warning/15 text-warning"
       }`}
     >
@@ -74,7 +76,7 @@ const columns: ColumnDef<AdminTicketRow>[] = [
     cell: (t) => (
       <Link
         href={`/admin/support/${t.id}`}
-        className="flex items-center rounded-lg p-1.5 text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors"
+        className="text-muted-foreground hover:bg-secondary hover:text-foreground flex items-center rounded-lg p-1.5 transition-colors"
       >
         <ExternalLink size={13} />
       </Link>
@@ -84,8 +86,8 @@ const columns: ColumnDef<AdminTicketRow>[] = [
     key: "subject",
     header: "Subject",
     cell: (t) => (
-      <div className="flex items-center gap-1 min-w-0">
-        <span className="font-medium text-foreground truncate max-w-xs">{t.subject}</span>
+      <div className="flex min-w-0 items-center gap-1">
+        <span className="text-foreground max-w-xs truncate font-medium">{t.subject}</span>
         <SlaIndicator ticket={t} />
       </div>
     ),
@@ -94,7 +96,7 @@ const columns: ColumnDef<AdminTicketRow>[] = [
     key: "orgName",
     header: "Organization",
     hideOnMobile: true,
-    cell: (t) => <span className="text-xs text-muted-foreground">{t.orgName}</span>,
+    cell: (t) => <span className="text-muted-foreground text-xs">{t.orgName}</span>,
   },
   {
     key: "priority",
@@ -111,15 +113,15 @@ const columns: ColumnDef<AdminTicketRow>[] = [
     key: "messageCount",
     header: "Replies",
     hideOnTablet: true,
-    cell: (t) => <span className="text-xs text-muted-foreground">{t.messageCount}</span>,
+    cell: (t) => <span className="text-muted-foreground text-xs">{t.messageCount}</span>,
   },
   {
     key: "lastActivityAt",
     header: "Last Activity",
     hideOnMobile: true,
     cell: (t) => (
-      <span className="text-xs text-muted-foreground">
-        {formatDistanceToNow(new Date(t.lastActivityAt), { addSuffix: true })}
+      <span className="text-muted-foreground text-xs">
+        {<RelativeTime value={t.lastActivityAt} />}
       </span>
     ),
   },

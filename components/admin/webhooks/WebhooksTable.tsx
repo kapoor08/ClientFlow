@@ -1,7 +1,8 @@
 "use client";
 
+import { RelativeTime } from "@/components/admin/shared/RelativeTime";
+
 import { useTransition } from "react";
-import { formatDistanceToNow } from "date-fns";
 import { parseAsString, useQueryStates } from "nuqs";
 import { DataTable, FiltersPopover, type ColumnDef } from "@/components/data-table";
 import { StatusBadge } from "@/components/shared/StatusBadge";
@@ -26,7 +27,12 @@ const columns: ColumnDef<AdminWebhookRow>[] = [
     headerClassName: "w-12",
     cell: (w) => (
       <div className="flex items-center">
-        <WebhookActions webhookId={w.id} isActive={w.isActive} />
+        <WebhookActions
+          webhookId={w.id}
+          webhookName={w.name}
+          orgName={w.orgName}
+          isActive={w.isActive}
+        />
       </div>
     ),
   },
@@ -35,8 +41,10 @@ const columns: ColumnDef<AdminWebhookRow>[] = [
     header: "Webhook",
     cell: (w) => (
       <>
-        <p className="text-sm font-medium text-foreground">{w.name}</p>
-        <p className="font-mono text-[10px] text-muted-foreground truncate max-w-[200px]">{w.url}</p>
+        <p className="text-foreground text-sm font-medium">{w.name}</p>
+        <p className="text-muted-foreground max-w-[200px] truncate font-mono text-[10px]">
+          {w.url}
+        </p>
       </>
     ),
   },
@@ -44,16 +52,13 @@ const columns: ColumnDef<AdminWebhookRow>[] = [
     key: "orgName",
     header: "Organization",
     hideOnMobile: true,
-    cell: (w) => <span className="text-sm text-muted-foreground">{w.orgName}</span>,
+    cell: (w) => <span className="text-muted-foreground text-sm">{w.orgName}</span>,
   },
   {
     key: "isActive",
     header: "Status",
     cell: (w) => (
-      <StatusBadge
-        status={w.isActive ? "active" : "inactive"}
-        colorMap={WEBHOOK_STATUS_COLORS}
-      />
+      <StatusBadge status={w.isActive ? "active" : "inactive"} colorMap={WEBHOOK_STATUS_COLORS} />
     ),
   },
   {
@@ -61,7 +66,7 @@ const columns: ColumnDef<AdminWebhookRow>[] = [
     header: "Events",
     hideOnTablet: true,
     cell: (w) => (
-      <span className="text-xs text-muted-foreground">
+      <span className="text-muted-foreground text-xs">
         {w.events?.length ? `${w.events.length} event${w.events.length !== 1 ? "s" : ""}` : "All"}
       </span>
     ),
@@ -71,10 +76,8 @@ const columns: ColumnDef<AdminWebhookRow>[] = [
     header: "Last Triggered",
     hideOnMobile: true,
     cell: (w) => (
-      <span className="text-xs text-muted-foreground whitespace-nowrap">
-        {w.lastTriggeredAt
-          ? formatDistanceToNow(new Date(w.lastTriggeredAt), { addSuffix: true })
-          : "Never"}
+      <span className="text-muted-foreground text-xs whitespace-nowrap">
+        {w.lastTriggeredAt ? <RelativeTime value={w.lastTriggeredAt} /> : "Never"}
       </span>
     ),
   },
@@ -83,8 +86,8 @@ const columns: ColumnDef<AdminWebhookRow>[] = [
     header: "Created",
     hideOnTablet: true,
     cell: (w) => (
-      <span className="text-xs text-muted-foreground whitespace-nowrap">
-        {formatDistanceToNow(new Date(w.createdAt), { addSuffix: true })}
+      <span className="text-muted-foreground text-xs whitespace-nowrap">
+        {<RelativeTime value={w.createdAt} />}
       </span>
     ),
   },

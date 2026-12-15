@@ -1,6 +1,7 @@
 "use client";
 
-import { formatDistanceToNow } from "date-fns";
+import { RelativeTime } from "@/components/admin/shared/RelativeTime";
+
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { LocalDataTable, type ColumnDef } from "@/components/data-table";
 import { RevokeSessionButton } from "./RevokeSessionButton";
@@ -91,7 +92,7 @@ function OrganizationsTable({ orgs }: { orgs: OrgRow[] }) {
       hideOnMobile: true,
       cell: (o) => (
         <span className="text-muted-foreground text-xs">
-          {o.joinedAt ? formatDistanceToNow(new Date(o.joinedAt), { addSuffix: true }) : "-"}
+          {o.joinedAt ? <RelativeTime value={o.joinedAt} /> : "-"}
         </span>
       ),
     },
@@ -153,7 +154,7 @@ function SessionsTable({ sessions, userId }: { sessions: SessionRow[]; userId: s
       sortable: true,
       cell: (s) => (
         <span className="text-muted-foreground text-xs">
-          {formatDistanceToNow(new Date(s.createdAt), { addSuffix: true })}
+          {<RelativeTime value={s.createdAt} />}
         </span>
       ),
     },
@@ -163,7 +164,7 @@ function SessionsTable({ sessions, userId }: { sessions: SessionRow[]; userId: s
       sortable: true,
       cell: (s) => (
         <span className="text-muted-foreground text-xs">
-          {formatDistanceToNow(new Date(s.expiresAt), { addSuffix: true })}
+          {<RelativeTime value={s.expiresAt} />}
         </span>
       ),
     },
@@ -229,7 +230,7 @@ function ActivityTable({ auditLogs }: { auditLogs: AuditRow[] }) {
       sortable: true,
       cell: (l) => (
         <span className="text-muted-foreground text-xs whitespace-nowrap">
-          {formatDistanceToNow(new Date(l.createdAt), { addSuffix: true })}
+          {<RelativeTime value={l.createdAt} />}
         </span>
       ),
     },

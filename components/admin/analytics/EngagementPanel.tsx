@@ -60,6 +60,7 @@ export function EngagementPanel({ dailyMetrics, totals }: EngagementPanelProps) 
                   <TableCell className="text-muted-foreground text-xs">
                     {row.date
                       ? new Date(row.date).toLocaleDateString("en-US", {
+                          timeZone: "UTC",
                           month: "short",
                           day: "numeric",
                         })

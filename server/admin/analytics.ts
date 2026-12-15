@@ -4,6 +4,12 @@ import { and, count, desc, eq, gte, isNull, sql, sum } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { analyticsDailyOrgMetrics, organizations, plans, subscriptions } from "@/db/schema";
 import { user } from "@/db/auth-schema";
+import {
+  currentSubscriptionScope,
+  getCurrentRevenueStats,
+  monthlyRevenueCents,
+  revenueEligibility,
+} from "./revenue";
 
 export async function getAdminAnalyticsData() {
   const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
@@ -31,7 +37,10 @@ export async function getAdminAnalyticsData() {
         totalActiveUsers: sum(analyticsDailyOrgMetrics.activeUsers),
       })
       .from(organizations)
-      .leftJoin(analyticsDailyOrgMetrics, eq(analyticsDailyOrgMetrics.organizationId, organizations.id))
+      .leftJoin(
+        analyticsDailyOrgMetrics,
+        eq(analyticsDailyOrgMetrics.organizationId, organizations.id),
+      )
       .where(isNull(organizations.deletedAt))
       .groupBy(organizations.id, organizations.name, organizations.createdAt)
       .orderBy(desc(sum(analyticsDailyOrgMetrics.tasksCreated)))
@@ -50,7 +59,7 @@ export async function getPlatformStats(days: number) {
 
   const n = (v: unknown) => Number(v ?? 0);
 
-  const [orgRow, userRow, subRow] = await Promise.all([
+  const [orgRow, userRow, subRow, revenue] = await Promise.all([
     db
       .select({
         total: count(),
@@ -68,9 +77,7 @@ export async function getPlatformStats(days: number) {
     db
       .select({
         total: count(),
-        newCurrent: sum(
-          sql`CASE WHEN ${user.createdAt} >= ${currentStart} THEN 1 ELSE 0 END`,
-        ),
+        newCurrent: sum(sql`CASE WHEN ${user.createdAt} >= ${currentStart} THEN 1 ELSE 0 END`),
         newPrevious: sum(
           sql`CASE WHEN ${user.createdAt} >= ${previousStart} AND ${user.createdAt} < ${currentStart} THEN 1 ELSE 0 END`,
         ),
@@ -89,19 +96,13 @@ export async function getPlatformStats(days: number) {
         newPrevious: sum(
           sql`CASE WHEN ${subscriptions.createdAt} >= ${previousStart} AND ${subscriptions.createdAt} < ${currentStart} THEN 1 ELSE 0 END`,
         ),
-        mrrCents: sum(
-          sql`CASE
-            WHEN ${subscriptions.status} = 'active' AND ${subscriptions.billingCycle} = 'yearly'
-              THEN ROUND(COALESCE(${plans.yearlyPriceCents}, 0) / 12.0)
-            WHEN ${subscriptions.status} = 'active'
-              THEN COALESCE(${plans.monthlyPriceCents}, 0)
-            ELSE 0
-          END`,
-        ),
       })
       .from(subscriptions)
       .leftJoin(plans, eq(subscriptions.planId, plans.id))
+      .innerJoin(organizations, eq(subscriptions.organizationId, organizations.id))
+      .where(currentSubscriptionScope)
       .then((r) => r[0]),
+    getCurrentRevenueStats(),
   ]);
 
   return {
@@ -120,7 +121,7 @@ export async function getPlatformStats(days: number) {
       newCurrent: n(subRow?.newCurrent),
       newPrevious: n(subRow?.newPrevious),
     },
-    mrrCents: n(subRow?.mrrCents),
+    mrrCents: revenue.mrrCents,
   };
 }
 
@@ -137,17 +138,12 @@ export async function getMrrTrend(months: number) {
   const rows = await db
     .select({
       month: sql<string>`to_char(date_trunc('month', ${subscriptions.createdAt}), 'YYYY-MM')`,
-      mrrCents: sum(
-        sql`CASE
-          WHEN ${subscriptions.billingCycle} = 'yearly'
-            THEN ROUND(COALESCE(${plans.yearlyPriceCents}, 0) / 12.0)
-          ELSE COALESCE(${plans.monthlyPriceCents}, 0)
-        END`,
-      ),
+      mrrCents: sum(monthlyRevenueCents),
     })
     .from(subscriptions)
     .leftJoin(plans, eq(subscriptions.planId, plans.id))
-    .where(gte(subscriptions.createdAt, start))
+    .innerJoin(organizations, eq(subscriptions.organizationId, organizations.id))
+    .where(and(currentSubscriptionScope, revenueEligibility, gte(subscriptions.createdAt, start)))
     .groupBy(sql`date_trunc('month', ${subscriptions.createdAt})`)
     .orderBy(sql`date_trunc('month', ${subscriptions.createdAt})`);
 

@@ -1,143 +1,57 @@
-/**
- * Seed script: create or promote a platform admin user.
- *
- * Usage:
- *   node scripts/seed-platform-admin.mjs
- *
- * Environment overrides (all optional):
- *   PLATFORM_ADMIN_NAME     Display name          (default: "Platform Admin")
- *   PLATFORM_ADMIN_EMAIL    Email address         (default: "platformadmin@clientflow.local")
- *   PLATFORM_ADMIN_PASSWORD Password              (default: "Admin@123456")
- *
- * If a user with the given email already exists, the script just sets
- * is_platform_admin = true on that row - no duplicate is created.
- */
-
-import "dotenv/config";
+/** Privileged operator tool. Never auto-load .env or accept password arguments. */
 import { neon } from "@neondatabase/serverless";
-import { hashPassword } from "better-auth/crypto";
-
-const connectionString =
-  process.env.NEON_DATABASE_URL || process.env.DATABASE_URL;
-
-if (!connectionString) {
-  throw new Error(
-    "Set NEON_DATABASE_URL or DATABASE_URL before running this script.",
+import {
+  parseBootstrapOptions,
+  readBootstrapPassword,
+  executeAdminBootstrap,
+  BootstrapError,
+} from "./platform-admin/bootstrap.mjs";
+if (process.argv.slice(2).length === 1 && process.argv[2] === "--help") {
+  console.log(
+    "Usage: npm run db:seed:platform-admin -- --mode create|promote --email EMAIL --reason REASON --approval-ref REF --database-host HOST --database-name NAME [--name NAME] [--actor-id ID | --first-admin] [--allow-remote] [--apply] [--password-stdin]",
   );
-}
-
-const sql = neon(connectionString);
-
-const config = {
-  name: process.env.PLATFORM_ADMIN_NAME || "Platform Admin",
-  email: (process.env.PLATFORM_ADMIN_EMAIL || "platformadmin@clientflow.local").toLowerCase(),
-  password: process.env.PLATFORM_ADMIN_PASSWORD || "Admin@123456",
-};
-
-function createId() {
-  return crypto.randomUUID();
-}
-
-async function main() {
-  console.log(`\nSetting up platform admin: ${config.email}\n`);
-
-  // Check if user already exists
-  const existing = await sql`
-    select id, name, email, is_platform_admin
-    from "user"
-    where email = ${config.email}
-    limit 1
-  `;
-
-  let userId;
-
-  if (existing[0]) {
-    userId = existing[0].id;
-    console.log(`User already exists (id: ${userId}). Promoting to platform admin…`);
-
-    await sql`
-      update "user"
-      set
-        is_platform_admin = true,
-        updated_at = now()
-      where id = ${userId}
-    `;
-  } else {
-    userId = createId();
-    const passwordHash = await hashPassword(config.password);
-
-    console.log("Creating new platform admin user…");
-
-    await sql`
-      insert into "user" (
-        id,
-        name,
-        email,
-        email_verified,
-        is_platform_admin,
-        image,
-        created_at,
-        updated_at
-      )
-      values (
-        ${userId},
-        ${config.name},
-        ${config.email},
-        true,
-        true,
-        null,
-        now(),
-        now()
-      )
-    `;
-
-    await sql`
-      insert into account (
-        id,
-        account_id,
-        provider_id,
-        user_id,
-        password,
-        created_at,
-        updated_at
-      )
-      values (
-        ${createId()},
-        ${userId},
-        'credential',
-        ${userId},
-        ${passwordHash},
-        now(),
-        now()
-      )
-    `;
-
-    console.log("Credential account created.");
+  console.log(
+    "Dry run by default: no database connection. Create requires --password-stdin with --apply. See docs/PLATFORM_ADMIN_BOOTSTRAP.md.",
+  );
+} else {
+  try {
+    const config = parseBootstrapOptions(process.argv.slice(2), process.env);
+    if (!config.apply)
+      console.log(
+        JSON.stringify({
+          mode: config.mode,
+          databaseHost: config.host,
+          databaseName: config.database,
+          targetEmail: config.email,
+          apply: false,
+          databaseContacted: false,
+        }),
+      );
+    else {
+      let password =
+        config.mode === "create" ? await readBootstrapPassword(process.stdin) : undefined;
+      try {
+        const result = await executeAdminBootstrap(neon(config.connection), config, password);
+        console.log(
+          JSON.stringify({
+            mode: config.mode,
+            targetUserId: result.id,
+            outcome: "completed",
+            passwordDisclosed: false,
+            mfaRequired: true,
+          }),
+        );
+      } finally {
+        password = undefined;
+      }
+    }
+  } catch (error) {
+    // Driver errors can contain connection strings, bound values or hashes.
+    console.error(
+      error instanceof BootstrapError
+        ? error.message
+        : "Bootstrap failed. No success was confirmed. Review database state and the approval record before retrying.",
+    );
+    process.exitCode = 1;
   }
-
-  // Verify the final state
-  const result = await sql`
-    select id, name, email, email_verified, is_platform_admin
-    from "user"
-    where id = ${userId}
-    limit 1
-  `;
-
-  console.log("\nPlatform admin ready:\n");
-  console.table([
-    {
-      name: result[0].name,
-      email: result[0].email,
-      password: existing[0] ? "(existing - unchanged)" : config.password,
-      is_platform_admin: result[0].is_platform_admin,
-      email_verified: result[0].email_verified,
-    },
-  ]);
-
-  console.log("Navigate to /admin after signing in.\n");
 }
-
-main().catch((error) => {
-  console.error("Script failed:", error);
-  process.exit(1);
-});

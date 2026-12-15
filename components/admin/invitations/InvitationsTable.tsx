@@ -1,8 +1,9 @@
 "use client";
 
+import { RelativeTime } from "@/components/admin/shared/RelativeTime";
+
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { formatDistanceToNow } from "date-fns";
 import { Loader2, XCircle, X } from "lucide-react";
 import { parseAsString, useQueryStates } from "nuqs";
 import { toast } from "sonner";
@@ -103,7 +104,7 @@ function buildColumns(
       hideOnMobile: true,
       cell: (inv) => (
         <span className="text-muted-foreground text-xs whitespace-nowrap">
-          {formatDistanceToNow(new Date(inv.expiresAt), { addSuffix: true })}
+          {<RelativeTime value={inv.expiresAt} />}
         </span>
       ),
     },
@@ -113,7 +114,7 @@ function buildColumns(
       hideOnTablet: true,
       cell: (inv) => (
         <span className="text-muted-foreground text-xs whitespace-nowrap">
-          {formatDistanceToNow(new Date(inv.createdAt), { addSuffix: true })}
+          {<RelativeTime value={inv.createdAt} />}
         </span>
       ),
     },

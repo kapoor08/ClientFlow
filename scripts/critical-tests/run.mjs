@@ -49,7 +49,9 @@ export async function runCriticalTests(options = {}) {
         : process.env.CLIENTFLOW_CRITICAL_DB_PORT) || "5432";
   await runDatabaseTests(async ({ databaseUrl, httpEndpoint }) => {
     console.log("Seeding synthetic critical-test records.");
-    await seedCriticalDatabase(databaseUrl);
+    await seedCriticalDatabase(databaseUrl, {
+      platformMfaSecret: "cf087-disposable-auth-secret-with-at-least-32-characters",
+    });
     if (quality) {
       const { seedPublicPlans } = await import("../quality/seed.mjs");
       await seedPublicPlans(databaseUrl);

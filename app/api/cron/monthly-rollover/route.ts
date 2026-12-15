@@ -8,11 +8,10 @@ import {
   analyticsMonthlyOrgMetrics,
   platformAnalyticsDailyMetrics,
   platformAnalyticsMonthlyMetrics,
-  subscriptions,
-  plans,
 } from "@/db/schema";
 import { assertCronAuth } from "@/server/cron/guard";
 import { logger } from "@/server/observability/logger";
+import { getCurrentRevenueStats } from "@/server/admin/revenue";
 
 const METERED_FEATURES = [
   "tasks_per_month",
@@ -143,20 +142,7 @@ export async function POST(request: Request) {
       );
 
     // Current MRR / ARR from live subscriptions
-    const activeSubs = await db
-      .select({
-        billingCycle: subscriptions.billingCycle,
-        monthlyPriceCents: plans.monthlyPriceCents,
-        yearlyPriceCents: plans.yearlyPriceCents,
-      })
-      .from(subscriptions)
-      .innerJoin(plans, eq(subscriptions.planId, plans.id))
-      .where(eq(subscriptions.status, "active"));
-
-    const mrrCents = activeSubs.reduce((sum, s) => {
-      if (s.billingCycle === "yearly") return sum + Math.round((s.yearlyPriceCents ?? 0) / 12);
-      return sum + (s.monthlyPriceCents ?? 0);
-    }, 0);
+    const { mrrCents } = await getCurrentRevenueStats();
 
     const totalSubsLast = (platformAgg?.newSubs ?? 0) + (platformAgg?.canceledSubs ?? 0);
     const churnRate =

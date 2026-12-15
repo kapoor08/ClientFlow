@@ -41,6 +41,7 @@ const SignIn = () => {
   const [apiError, setApiError] = useState<string | null>(null);
   const [twoFactorRequired, setTwoFactorRequired] = useState(false);
   const [totpCode, setTotpCode] = useState("");
+  const [backupCodeMode, setBackupCodeMode] = useState(false);
   const [desktopHandoff, setDesktopHandoff] = useState(false);
   const [openingWorkspace, setOpeningWorkspace] = useState(false);
 
@@ -50,7 +51,7 @@ const SignIn = () => {
   }
 
   const verifyTotp = useMutation({
-    mutationFn: () => verifyTwoFactorCode(totpCode),
+    mutationFn: () => verifyTwoFactorCode(totpCode, backupCodeMode),
     onSuccess: () => {
       openWorkspace();
     },
@@ -62,17 +63,18 @@ const SignIn = () => {
   const {
     control,
     handleSubmit,
-    formState: { errors, isSubmitting },
+    formState: { errors, isSubmitting, isReady },
   } = useForm<SignInFormValues>({
     resolver: zodResolver(signInSchema),
     defaultValues: { email: "", password: "" },
   });
   const watchedEmail = useWatch({ control, name: "email" });
   const challengeRequired = challengeEmail === watchedEmail.trim().toLowerCase();
-  const busy = signIn.isPending || googleSignIn.isPending || isSubmitting || openingWorkspace;
+  const busy =
+    !isReady || signIn.isPending || googleSignIn.isPending || isSubmitting || openingWorkspace;
 
   const onSubmit = async (values: SignInFormValues) => {
-    if (openingWorkspace || signIn.isPending) return;
+    if (!isReady || openingWorkspace || signIn.isPending) return;
     setApiError(null);
     try {
       // Authenticate the account (including MFA) before workspace-specific SSO enforcement.
@@ -130,7 +132,11 @@ const SignIn = () => {
     return (
       <AuthSplitLayout
         title="Two-factor authentication"
-        description="Enter the 6-digit code from your authenticator app."
+        description={
+          backupCodeMode
+            ? "Enter one of your saved one-time backup codes."
+            : "Enter the 6-digit code from your authenticator app."
+        }
         panelTitle="Welcome back"
         panelDescription="Sign in to manage clients, projects, billing, and your internal operations from one place."
       >
@@ -139,22 +145,28 @@ const SignIn = () => {
           {apiError && <AuthNotice tone="error" message={apiError} />}
           <div className="space-y-1.5">
             <label className="text-foreground text-sm font-medium" htmlFor="totp-code">
-              Verification code
+              {backupCodeMode ? "Backup code" : "Verification code"}
             </label>
             <Input
               id="totp-code"
               value={totpCode}
               disabled={verifyTotp.isPending || openingWorkspace}
-              onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+              onChange={(e) =>
+                setTotpCode(
+                  backupCodeMode
+                    ? e.target.value.slice(0, 100)
+                    : e.target.value.replace(/\D/g, "").slice(0, 6),
+                )
+              }
               onKeyDown={(e) =>
                 e.key === "Enter" &&
-                totpCode.length === 6 &&
+                (backupCodeMode ? totpCode.trim().length > 0 : totpCode.length === 6) &&
                 !verifyTotp.isPending &&
                 !openingWorkspace &&
                 verifyTotp.mutate()
               }
-              placeholder="000000"
-              maxLength={6}
+              placeholder={backupCodeMode ? "Backup code" : "000000"}
+              maxLength={backupCodeMode ? 100 : 6}
               className="text-center font-mono text-lg tracking-widest"
               autoFocus
             />
@@ -162,13 +174,28 @@ const SignIn = () => {
           <Button
             className="w-full cursor-pointer"
             onClick={() => verifyTotp.mutate()}
-            disabled={totpCode.length < 6 || verifyTotp.isPending || openingWorkspace}
+            disabled={
+              (backupCodeMode ? !totpCode.trim() : totpCode.length < 6) ||
+              verifyTotp.isPending ||
+              openingWorkspace
+            }
           >
             {openingWorkspace
               ? "Opening your workspace..."
               : verifyTotp.isPending
                 ? "Verifying..."
                 : "Verify"}
+          </Button>
+          <Button
+            variant="outline"
+            disabled={verifyTotp.isPending || openingWorkspace}
+            onClick={() => {
+              setBackupCodeMode(!backupCodeMode);
+              setTotpCode("");
+              setApiError(null);
+            }}
+          >
+            {backupCodeMode ? "Use authenticator" : "Use a backup code"}
           </Button>
           <div className="text-center">
             <button
@@ -196,7 +223,19 @@ const SignIn = () => {
       panelTitle="Welcome back"
       panelDescription="Sign in to manage clients, projects, billing, and your internal operations from one place."
     >
-      <form className="mt-6 space-y-4" onSubmit={handleSubmit(onSubmit)} aria-busy={busy}>
+      <form
+        method="post"
+        action="/auth/sign-in/fallback"
+        className="mt-6 space-y-4"
+        onSubmit={handleSubmit(onSubmit)}
+        aria-busy={busy}
+      >
+        {reason === "javascript_required" && (
+          <AuthNotice
+            tone="info"
+            message="Sign-in could not start. Enable JavaScript or reload the page, then try again."
+          />
+        )}
         {oauthError && (
           <AuthNotice
             tone="error"
@@ -276,7 +315,13 @@ const SignIn = () => {
           className="w-full cursor-pointer"
           disabled={busy || (challengeRequired && !captchaToken)}
         >
-          {openingWorkspace ? "Opening your workspace..." : busy ? "Signing in..." : "Sign In"}
+          {!isReady
+            ? "Preparing sign-in..."
+            : openingWorkspace
+              ? "Opening your workspace..."
+              : busy
+                ? "Signing in..."
+                : "Sign In"}
         </Button>
       </form>
 

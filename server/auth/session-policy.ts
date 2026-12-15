@@ -9,6 +9,7 @@ import { getSubscriptionAccessForOrganization } from "@/server/subscription/acce
 import { getClientIp, isIpAllowed } from "@/server/security/ip-allowlist";
 import { canAccessHref } from "@/config/plan-limits";
 import { isAccountEligible } from "./account-eligibility";
+import { hasPlatformMfaProof } from "./platform-mfa";
 
 export const FEATURE_PATHS = {
   dashboard: "/dashboard",
@@ -39,6 +40,7 @@ export type SessionAction =
   | "invitation"
   | "authentication"
   | "platform-admin"
+  | "platform-security"
   | "sign-out";
 export type SessionPolicyOptions = { action?: SessionAction; feature?: WorkspaceFeature };
 const actions = new Set<SessionAction>([
@@ -51,6 +53,7 @@ const actions = new Set<SessionAction>([
   "invitation",
   "authentication",
   "platform-admin",
+  "platform-security",
   "sign-out",
 ]);
 
@@ -137,13 +140,20 @@ export async function evaluateSessionPolicy(
   };
   if (["authentication", "session-controls", "workspace-switch", "invitation"].includes(action))
     return { session: current, organization: null, subscription: null };
-  if (action === "platform-admin") {
+  if (action === "platform-admin" || action === "platform-security") {
     if (account.isPlatformAdmin !== true)
       throw new SessionAccessError(
         "PLATFORM_ACCESS_DENIED",
         403,
         "/dashboard",
         "Platform administrator access is required.",
+      );
+    if (action === "platform-admin" && !(await hasPlatformMfaProof(current)))
+      throw new SessionAccessError(
+        "PLATFORM_MFA_REQUIRED",
+        403,
+        "/account/security",
+        "Verify multi-factor authentication before accessing platform administration.",
       );
     return { session: current, organization: null, subscription: null };
   }

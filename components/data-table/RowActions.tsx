@@ -20,12 +20,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 
 export { TooltipProvider };
 
@@ -88,6 +83,7 @@ export function TipLink({ href, label, target, rel, download, children }: TipLin
       <TooltipTrigger asChild>
         <Link
           href={href}
+          aria-label={label}
           target={target}
           rel={rel}
           download={download}
@@ -116,12 +112,19 @@ const VARIANT_CLS: Record<NonNullable<TipButtonProps["variant"]>, string> = {
   success: SUCCESS_BTN,
 };
 
-export function TipButton({ label, onClick, disabled, variant = "default", children }: TipButtonProps) {
+export function TipButton({
+  label,
+  onClick,
+  disabled,
+  variant = "default",
+  children,
+}: TipButtonProps) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <button
           type="button"
+          aria-label={label}
           onClick={onClick}
           disabled={disabled}
           className={VARIANT_CLS[variant]}
@@ -159,7 +162,7 @@ function ConfirmDialog({
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
-        <p className="text-sm text-muted-foreground">{description}</p>
+        <p className="text-muted-foreground text-sm">{description}</p>
         <DialogFooter>
           <Button
             variant="outline"
@@ -169,12 +172,7 @@ function ConfirmDialog({
           >
             Cancel
           </Button>
-          <Button
-            variant={variant}
-            size="sm"
-            onClick={onConfirm}
-            className="cursor-pointer"
-          >
+          <Button variant={variant} size="sm" onClick={onConfirm} className="cursor-pointer">
             {confirmLabel}
           </Button>
         </DialogFooter>
@@ -207,7 +205,6 @@ export function RowActions({
   return (
     <TooltipProvider>
       <div className="flex items-center gap-0.5">
-
         {/* View - Eye as navigation link */}
         {viewHref && (
           <TipLink href={viewHref} label="View">
@@ -252,11 +249,7 @@ export function RowActions({
         {/* Resend - RefreshCw */}
         {onResend && (
           <TipButton label="Resend" onClick={onResend} disabled={isResending}>
-            {isResending ? (
-              <Loader2 size={14} className="animate-spin" />
-            ) : (
-              <RefreshCw size={14} />
-            )}
+            {isResending ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
           </TipButton>
         )}
 
@@ -268,11 +261,7 @@ export function RowActions({
             disabled={isRevoking}
             variant="danger"
           >
-            {isRevoking ? (
-              <Loader2 size={14} className="animate-spin" />
-            ) : (
-              <XCircle size={14} />
-            )}
+            {isRevoking ? <Loader2 size={14} className="animate-spin" /> : <XCircle size={14} />}
           </TipButton>
         )}
 
@@ -284,14 +273,9 @@ export function RowActions({
             disabled={isDeleting}
             variant="danger"
           >
-            {isDeleting ? (
-              <Loader2 size={14} className="animate-spin" />
-            ) : (
-              <Trash2 size={14} />
-            )}
+            {isDeleting ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
           </TipButton>
         )}
-
       </div>
 
       {/* Revoke confirmation */}

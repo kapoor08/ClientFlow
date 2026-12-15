@@ -13,6 +13,7 @@ type Props = {
   data: AdminSubscriptionRow[];
   pagination: PaginationMeta;
   planOptions: PlanOption[];
+  planFilterOptions: PlanOption[];
 };
 
 function fmt(cents: number) {
@@ -23,31 +24,45 @@ function fmt(cents: number) {
   }).format(cents / 100);
 }
 
-export default function AdminBillingPage({ stats, data, pagination, planOptions }: Props) {
+export default function AdminBillingPage({
+  stats,
+  data,
+  pagination,
+  planOptions,
+  planFilterOptions,
+}: Props) {
   return (
     <div>
-      <PageHeader title="Billing" description="Platform revenue overview" />
+      <PageHeader
+        title="Billing"
+        description="USD plan revenue estimates from current active subscriptions"
+      />
 
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4 mb-8">
+      <div className="mb-8 grid grid-cols-2 gap-4 lg:grid-cols-4">
         {[
           { label: "MRR", value: fmt(stats.mrrCents), icon: TrendingUp },
           { label: "ARR", value: fmt(stats.arrCents), icon: TrendingUp },
           { label: "Active", value: stats.activeCount, icon: CreditCard },
           { label: "Trialing", value: stats.trialingCount, icon: UserCheck },
         ].map(({ label, value, icon: Icon }) => (
-          <div key={label} className="rounded-xl border border-border bg-card p-5 shadow-cf-1">
-            <div className="flex items-center justify-between mb-3">
-              <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+          <div key={label} className="border-border bg-card shadow-cf-1 rounded-xl border p-5">
+            <div className="mb-3 flex items-center justify-between">
+              <p className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
                 {label}
               </p>
               <Icon size={14} className="text-muted-foreground" />
             </div>
-            <p className="font-display text-2xl font-bold text-foreground">{value}</p>
+            <p className="font-display text-foreground text-2xl font-bold">{value}</p>
           </div>
         ))}
       </div>
 
-      <SubscriptionsTable data={data} pagination={pagination} planOptions={planOptions} />
+      <SubscriptionsTable
+        data={data}
+        pagination={pagination}
+        planOptions={planOptions}
+        planFilterOptions={planFilterOptions}
+      />
     </div>
   );
 }

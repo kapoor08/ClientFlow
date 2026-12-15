@@ -216,6 +216,7 @@ export function RefundInvoiceDialog({ open, onOpenChange, subscriptionId, orgNam
             <ControlledInput
               control={control}
               name="amountDollars"
+              numericValueMode="string"
               label="Amount (optional)"
               type="number"
               step="0.01"

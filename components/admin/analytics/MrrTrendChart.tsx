@@ -30,7 +30,7 @@ type Props = { data: MrrTrendRow[] };
 export function MrrTrendChart({ data }: Props) {
   if (data.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center gap-2 py-12 text-muted-foreground">
+      <div className="text-muted-foreground flex flex-col items-center justify-center gap-2 py-12">
         <BarChart3 size={24} className="opacity-40" />
         <p className="text-xs">No subscription data yet.</p>
       </div>
@@ -72,7 +72,7 @@ export function MrrTrendChart({ data }: Props) {
             borderRadius: "8px",
             fontSize: 12,
           }}
-          formatter={(v: number) => [`$${v.toLocaleString()}`, "New MRR"]}
+          formatter={(v: number) => [`$${v.toLocaleString()}`, "Current MRR (USD)"]}
           labelStyle={{ color: "hsl(var(--foreground))" }}
         />
         <Area

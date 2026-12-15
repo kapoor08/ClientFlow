@@ -1,42 +1,59 @@
 import "server-only";
 
-import { asc, desc, eq } from "drizzle-orm";
+import { asc, count, desc, eq, isNull, isNotNull, sql } from "drizzle-orm";
+import { boundedPaginationOptions } from "@/schemas/pagination";
+import { buildPaginationMeta, paginationOffset, type PaginatedResult } from "@/utils/pagination";
 import { db } from "@/server/db/client";
-import {
-  statusIncidents,
-  statusIncidentUpdates,
-  statusIncidentComponents,
-  statusComponents,
-} from "@/db/schema";
+import { statusIncidents, statusIncidentUpdates, statusIncidentComponents } from "@/db/schema";
 
 export type AdminIncident = typeof statusIncidents.$inferSelect;
 export type AdminIncidentUpdate = typeof statusIncidentUpdates.$inferSelect;
 
-export type AdminIncidentSummary = AdminIncident & {
+export type AdminIncidentSummary = Pick<
+  AdminIncident,
+  | "id"
+  | "title"
+  | "startedAt"
+  | "resolvedAt"
+  | "currentState"
+  | "impact"
+  | "isScheduled"
+  | "isAutoOpened"
+> & {
   componentNames: string[];
+  componentCount: number;
 };
 
-export async function listAdminIncidents(): Promise<AdminIncidentSummary[]> {
-  const rows = await db.select().from(statusIncidents).orderBy(desc(statusIncidents.startedAt));
-
-  if (rows.length === 0) return [];
-
-  const links = await db
+export async function listAdminIncidents(
+  options: { state?: "active" | "resolved"; page?: number; pageSize?: number } = {},
+): Promise<PaginatedResult<AdminIncidentSummary>> {
+  const { page, pageSize, state } = boundedPaginationOptions(options, 20, 100);
+  const where =
+    state === "resolved"
+      ? isNotNull(statusIncidents.resolvedAt)
+      : isNull(statusIncidents.resolvedAt);
+  const [summary] = await db.select({ total: count() }).from(statusIncidents).where(where);
+  const rows = await db
     .select({
-      incidentId: statusIncidentComponents.incidentId,
-      componentName: statusComponents.name,
+      id: statusIncidents.id,
+      title: statusIncidents.title,
+      startedAt: statusIncidents.startedAt,
+      resolvedAt: statusIncidents.resolvedAt,
+      currentState: statusIncidents.currentState,
+      impact: statusIncidents.impact,
+      isScheduled: statusIncidents.isScheduled,
+      isAutoOpened: statusIncidents.isAutoOpened,
+      componentNames: sql<
+        string[]
+      >`ARRAY(SELECT c.name FROM status_incident_components l JOIN status_components c ON c.id=l.component_id WHERE l.incident_id=status_incidents.id ORDER BY c.name, c.id LIMIT 20)`,
+      componentCount: sql<number>`(SELECT count(*)::int FROM status_incident_components l WHERE l.incident_id=status_incidents.id)`,
     })
-    .from(statusIncidentComponents)
-    .innerJoin(statusComponents, eq(statusIncidentComponents.componentId, statusComponents.id));
-
-  const byIncident = new Map<string, string[]>();
-  for (const l of links) {
-    const arr = byIncident.get(l.incidentId) ?? [];
-    arr.push(l.componentName);
-    byIncident.set(l.incidentId, arr);
-  }
-
-  return rows.map((r) => ({ ...r, componentNames: byIncident.get(r.id) ?? [] }));
+    .from(statusIncidents)
+    .where(where)
+    .orderBy(desc(statusIncidents.startedAt), desc(statusIncidents.id))
+    .limit(pageSize)
+    .offset(paginationOffset(page, pageSize));
+  return { data: rows, pagination: buildPaginationMeta(summary.total, page, pageSize) };
 }
 
 export type AdminIncidentDetail = {

@@ -1,3 +1,4 @@
+import { adminTimestamp } from "@/utils/admin-time";
 import Link from "next/link";
 import { Trash2 } from "lucide-react";
 import { TipButton, TooltipProvider } from "@/components/data-table/RowActions";
@@ -84,6 +85,8 @@ export function IncidentsTable({
                   <td className="hidden px-4 py-3 md:table-cell">
                     <p className="text-muted-foreground text-xs">
                       {inc.componentNames.join(", ") || "—"}
+                      {inc.componentCount > inc.componentNames.length &&
+                        ` (+${inc.componentCount - inc.componentNames.length} more; open incident to view)`}
                     </p>
                   </td>
                   <td className="px-4 py-3">
@@ -101,7 +104,7 @@ export function IncidentsTable({
                     </span>
                   </td>
                   <td className="text-muted-foreground hidden px-4 py-3 text-xs sm:table-cell">
-                    {inc.startedAt ? new Date(inc.startedAt).toLocaleString() : "—"}
+                    {inc.startedAt ? adminTimestamp(inc.startedAt) : "—"}
                   </td>
                   <td className="px-4 py-3 text-right">
                     <TooltipProvider>

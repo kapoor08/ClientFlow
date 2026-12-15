@@ -104,7 +104,7 @@ export default function AdminStatusComponentsPage({ components }: Props) {
 
   return (
     <div>
-      <div className="mb-6 flex items-center justify-between">
+      <div className="mb-6 flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
         <div>
           <h1 className="font-display text-foreground text-2xl font-bold">Status Components</h1>
           <p className="text-muted-foreground mt-1 text-sm">

@@ -15,6 +15,7 @@ import {
 import { getServerSession } from "@/server/auth/session";
 import { getOrganizationSettingsContextForUser } from "@/server/organization-settings";
 import { logger } from "@/server/observability/logger";
+import { getBillingRecovery } from "@/server/subscription/recovery";
 
 export const POST = withWorkspaceRequest(async function POST(req: Request) {
   try {
@@ -27,6 +28,21 @@ export const POST = withWorkspaceRequest(async function POST(req: Request) {
     if (!context) {
       return NextResponse.json({ error: "No organization found" }, { status: 403 });
     }
+    if (!context.canManageSettings)
+      return NextResponse.json(
+        { error: "Workspace administrators manage billing recovery." },
+        { status: 403 },
+      );
+    const recovery = await getBillingRecovery(context.organizationId);
+    if (!recovery.canCheckout)
+      return NextResponse.json(
+        {
+          error:
+            "Manage the existing subscription from Billing instead of creating another subscription.",
+          code: "BILLING_MANAGEMENT_REQUIRED",
+        },
+        { status: 409 },
+      );
 
     const body = await readJsonBody(req, planRequestSchema);
     const planCode = (body.planCode as string)?.toLowerCase();
@@ -44,7 +60,10 @@ export const POST = withWorkspaceRequest(async function POST(req: Request) {
       .where(and(eq(plans.code, planCode), eq(plans.isActive, true)))
       .limit(1);
 
-    const priceId = plan?.stripeMonthlyPriceId ?? STRIPE_PRICE_MAP[planCode];
+    const priceId =
+      plan && planCode !== "free"
+        ? (plan.stripeMonthlyPriceId ?? STRIPE_PRICE_MAP[planCode])
+        : null;
     if (!priceId) {
       return NextResponse.json({ error: "Plan is not available for checkout." }, { status: 404 });
     }

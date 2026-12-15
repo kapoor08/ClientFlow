@@ -1,3 +1,4 @@
+import { requirePlatformAdminPage } from "@/server/auth/admin-page";
 import { paginationForPage } from "@/schemas/pagination";
 import { adminAuditLogsSearchParamsCache } from "@/schemas/admin/audit-logs";
 import { listAdminAuditLogs } from "@/server/admin/audit-logs";
@@ -8,11 +9,13 @@ export default async function Page({
 }: {
   searchParams: Promise<Record<string, string | string[]>>;
 }) {
+  await requirePlatformAdminPage();
   const {
     q,
     page: requestedPage,
     pageSize: requestedPageSize,
     entityType,
+    source,
     actor,
     dateFrom,
     dateTo,
@@ -24,6 +27,7 @@ export default async function Page({
     page,
     pageSize,
     entityType: entityType || undefined,
+    source: source || undefined,
     actor: actor || undefined,
     dateFrom: dateFrom || undefined,
     dateTo: dateTo || undefined,

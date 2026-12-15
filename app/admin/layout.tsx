@@ -2,7 +2,7 @@ import "server-only";
 import { redirect } from "next/navigation";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
-import { getServerSession } from "@/server/auth/session";
+import { requirePlatformAdminPage } from "@/server/auth/admin-page";
 import { AdminShell } from "@/components/layout/admin/AdminShell";
 import { AuthenticatedQueryProvider } from "@/providers/QueryProvider";
 
@@ -12,7 +12,7 @@ export const metadata: Metadata = {
 };
 
 export default async function AdminLayout({ children }: { children: ReactNode }) {
-  const session = await getServerSession({ action: "platform-admin" });
+  const session = await requirePlatformAdminPage();
 
   if (!session?.user || !session.user.isPlatformAdmin) {
     redirect("/dashboard");

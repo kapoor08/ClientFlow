@@ -1,7 +1,8 @@
 "use client";
 
+import { RelativeTime } from "@/components/admin/shared/RelativeTime";
+
 import { useTransition } from "react";
-import { formatDistanceToNow } from "date-fns";
 import { parseAsString, useQueryStates } from "nuqs";
 import { DataTable, FiltersPopover, type ColumnDef } from "@/components/data-table";
 import { StatusBadge } from "@/components/shared/StatusBadge";
@@ -37,7 +38,7 @@ function MarkProcessedButton({ row }: { row: AdminContactSubmissionRow }) {
         })
       }
       disabled={isPending}
-      className="text-xs text-primary hover:underline disabled:opacity-50"
+      className="text-primary text-xs hover:underline disabled:opacity-50"
     >
       {isPending ? "Marking…" : "Mark processed"}
     </button>
@@ -60,8 +61,8 @@ const columns: ColumnDef<AdminContactSubmissionRow>[] = [
     header: "Name",
     cell: (r) => (
       <div>
-        <p className="font-medium text-foreground text-sm">{r.name}</p>
-        <p className="text-xs text-muted-foreground font-mono">{r.email}</p>
+        <p className="text-foreground text-sm font-medium">{r.name}</p>
+        <p className="text-muted-foreground font-mono text-xs">{r.email}</p>
       </div>
     ),
   },
@@ -69,7 +70,7 @@ const columns: ColumnDef<AdminContactSubmissionRow>[] = [
     key: "subject",
     header: "Subject",
     hideOnMobile: true,
-    cell: (r) => <span className="text-sm text-foreground">{r.subject}</span>,
+    cell: (r) => <span className="text-foreground text-sm">{r.subject}</span>,
   },
   {
     key: "status",
@@ -81,9 +82,7 @@ const columns: ColumnDef<AdminContactSubmissionRow>[] = [
     header: "Received",
     hideOnMobile: true,
     cell: (r) => (
-      <span className="text-xs text-muted-foreground">
-        {formatDistanceToNow(new Date(r.createdAt), { addSuffix: true })}
-      </span>
+      <span className="text-muted-foreground text-xs">{<RelativeTime value={r.createdAt} />}</span>
     ),
   },
 ];
