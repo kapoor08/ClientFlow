@@ -9,6 +9,7 @@
     "CHANGELOG.md"
   ],
   "maintained": [
+    "docs/STRIPE_PLAN_SETUP.md",
     "docs/ACCOUNT_ERASURE.md",
     "docs/ACCOUNT_LIFECYCLE_POLICY.md",
     "docs/API_ERROR_CONTRACT.md",

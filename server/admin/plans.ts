@@ -1,5 +1,6 @@
 import { DomainError } from "@/server/domain-errors";
 import "server-only";
+import { stripePlanEncryptionKey } from "@/lib/billing/stripe-plan-crypto.mjs";
 
 import { and, count, eq, sql } from "drizzle-orm";
 import { db } from "@/server/db/client";
@@ -66,6 +67,7 @@ export type PlanInput = {
 };
 
 export async function createPlan(code: string, input: PlanInput, adminUserId: string) {
+  stripePlanEncryptionKey();
   const id = crypto.randomUUID();
   const currencyCode = (input.currencyCode ?? "USD").toUpperCase();
 
@@ -118,7 +120,7 @@ export async function createPlan(code: string, input: PlanInput, adminUserId: st
       name: input.name,
       monthlyPriceCents: input.monthlyPriceCents ?? null,
       yearlyPriceCents: input.yearlyPriceCents ?? null,
-      stripeProductId: stripeResult?.productId ?? null,
+      stripeSynced: !!stripeResult,
     },
   });
 
@@ -126,6 +128,7 @@ export async function createPlan(code: string, input: PlanInput, adminUserId: st
 }
 
 export async function updatePlan(planId: string, input: PlanInput, adminUserId: string) {
+  stripePlanEncryptionKey();
   const [existing] = await db.select().from(plans).where(eq(plans.id, planId)).limit(1);
   if (!existing) throw DomainError.notFound("Plan not found.");
 
@@ -244,6 +247,7 @@ export async function clonePlan(
   newName: string,
   adminUserId: string,
 ) {
+  stripePlanEncryptionKey();
   const [source] = await db.select().from(plans).where(eq(plans.id, sourcePlanId)).limit(1);
   if (!source) throw DomainError.notFound("Source plan not found.");
 
@@ -314,7 +318,7 @@ export async function clonePlan(
       sourcePlanId,
       newCode,
       newName,
-      stripeProductId: stripeResult?.productId ?? null,
+      stripeSynced: !!stripeResult,
     },
   });
 

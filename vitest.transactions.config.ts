@@ -7,6 +7,7 @@ if (process.env.CLIENTFLOW_TRANSACTION_TEST_LOCAL !== "1")
 export default defineConfig({
   test: {
     environment: "node",
+    env: { STRIPE_PLAN_ENCRYPTION_KEY: "11".repeat(32) },
     include: ["tests/integration/*.test.ts"],
     pool: "forks",
     // Every file owns a distinct schema; global-queue database tests remain serial.

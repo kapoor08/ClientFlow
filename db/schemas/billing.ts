@@ -1,4 +1,5 @@
 import { businessChecks } from "./business-checks";
+import { encryptedStripeId } from "./encrypted-stripe-id";
 import {
   check,
   boolean,
@@ -37,9 +38,9 @@ export const plans = pgTable(
     displayOrder: integer("display_order").notNull().default(0),
     recommendedBadge: text("recommended_badge"),
     features: jsonb("features").$type<string[]>(),
-    stripeProductId: text("stripe_product_id"),
-    stripeMonthlyPriceId: text("stripe_monthly_price_id"),
-    stripeYearlyPriceId: text("stripe_yearly_price_id"),
+    stripeProductId: encryptedStripeId("stripe_product_id"),
+    stripeMonthlyPriceId: encryptedStripeId("stripe_monthly_price_id"),
+    stripeYearlyPriceId: encryptedStripeId("stripe_yearly_price_id"),
     isActive: boolean("is_active").default(true).notNull(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),

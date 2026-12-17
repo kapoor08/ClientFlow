@@ -1,5 +1,8 @@
 # ClientFlow documentation
 
+[Encrypted Stripe plan mappings and account setup](STRIPE_PLAN_SETUP.md) covers
+the encryption-key rollout, existing-row conversion and verified account linking.
+
 [UTC business timestamp policy (CF-106)](UTC_TIMESTAMP_POLICY.md) documents
 database clock semantics, migration rollout and historical-data review.
 

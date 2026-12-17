@@ -1,9 +1,12 @@
 import "dotenv/config";
 import { neon } from "@neondatabase/serverless";
 import Stripe from "stripe";
+import {
+  encryptStripePlanId,
+  stripePlanEncryptionKey,
+} from "../lib/billing/stripe-plan-crypto.mjs";
 
-const connectionString =
-  process.env.NEON_DATABASE_URL || process.env.DATABASE_URL;
+const connectionString = process.env.NEON_DATABASE_URL || process.env.DATABASE_URL;
 
 if (!connectionString) {
   throw new Error("Set NEON_DATABASE_URL or DATABASE_URL before running.");
@@ -14,6 +17,8 @@ if (!process.env.STRIPE_SECRET_KEY) {
 }
 
 const sql = neon(connectionString);
+// Fail before creating any remote products when encryption is unavailable.
+stripePlanEncryptionKey();
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY, {
   apiVersion: "2026-02-25.clover",
 });
@@ -85,9 +90,9 @@ async function backfill() {
 
     await sql`
       update plans
-      set stripe_product_id = ${product.id},
-          stripe_monthly_price_id = ${monthlyPriceId},
-          stripe_yearly_price_id = ${yearlyPriceId},
+      set stripe_product_id = ${encryptStripePlanId(product.id, "stripe_product_id")},
+          stripe_monthly_price_id = ${encryptStripePlanId(monthlyPriceId, "stripe_monthly_price_id")},
+          stripe_yearly_price_id = ${encryptStripePlanId(yearlyPriceId, "stripe_yearly_price_id")},
           updated_at = now()
       where id = ${plan.id}
     `;
