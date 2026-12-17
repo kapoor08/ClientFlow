@@ -147,3 +147,4 @@ temp_interactive_push.bat
 
 .vercel
 .env*
+!.env.example

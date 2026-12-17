@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: ["**"]
   pull_request:
-    branches: [main]
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -44,8 +44,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 22
+          node-version: 24.17.0
           cache: npm
+      - name: Use the validated npm lockfile resolver
+        run: npm install --global npm@11.13.0
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - name: Run real sign-in and tenant/role flows on owned local data
@@ -67,8 +69,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 22
+          node-version: 24.17.0
           cache: npm
+      - name: Use the validated npm lockfile resolver
+        run: npm install --global npm@11.13.0
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: node scripts/test-csp-production.mjs
@@ -96,8 +100,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 22
+          node-version: 24.17.0
           cache: npm
+      - name: Use the validated npm lockfile resolver
+        run: npm install --global npm@11.13.0
       - run: npm ci
       - name: Execute real migrations using the installed Neon driver
         env:
@@ -155,6 +161,7 @@ jobs:
       RESEND_WEBHOOK_SECRET: whsec_ci_dummy
       STRIPE_SECRET_KEY: sk_test_ci_dummy
       STRIPE_WEBHOOK_SECRET: whsec_ci_dummy
+      STRIPE_PLAN_ENCRYPTION_KEY: "0000000000000000000000000000000000000000000000000000000000000001"
       CRON_SECRET: ci-cron-secret
       NEXT_TELEMETRY_DISABLED: "1"
 
@@ -217,10 +224,11 @@ jobs:
         run: npm run lint:prove
 
       - name: Unit tests
+        id: unit_tests
         run: npm run test:coverage
 
       - name: Report critical and changed-module coverage
-        if: always()
+        if: ${{ always() && steps.unit_tests.outcome != 'skipped' && steps.unit_tests.outcome != '' }}
         env:
           COVERAGE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: npm run coverage:report

@@ -1,5 +1,38 @@
 # Dependency security maintenance
 
+December 17, 2026 CI repair: the development PR's browser, database and public
+quality jobs failed during `npm ci`, before executing their tests. An isolated
+npm 10.9.4 reproduction rejected the lockfile with missing esbuild 0.27.7 entries.
+Every clean-install workflow now uses Node 24.17.0 and npm 11.13.0, matching the
+previously pinned audit/main jobs; package.json records that npm version.
+
+The same-day audit initially blocked vulnerable tar and untriaged semver. Scoped
+overrides resolve tar 7 consumers to tar 8.1.9 and semver 7 consumers to 7.8.6.
+node-gyp is upgraded to 13.2.0, which supports tar 8's new input-stream API;
+overriding tar alone would break the older node-gyp header downloader.
+The updated lockfile's audit reports ten moderate affected packages, no high or
+critical findings, zero policy blockers and zero exceptions. Those moderate
+findings remain subject to their existing remediation deadlines. The tar upgrade
+crosses a major version and requires archive create/extract compatibility checks;
+native desktop release verification remains separate. No security threshold or
+exception was changed to obtain a pass.
+
+CI now runs on pushes to every branch and PRs targeting every branch. This makes
+the same gates available everywhere; it does not guarantee that untested branches
+or future dependency audits pass. Hosted reruns are still needed to confirm the
+complete Linux/PostgreSQL/browser matrix.
+
+Local repair verification used a clean isolated NTFS install with npm 11.13.0
+(`npm ci --ignore-scripts --no-audit --no-fund`), followed by the compatible
+node-gyp update in that copy. All 66 targeted security/workflow,
+publication and README-link tests passed, as did lint, the action-pin proof,
+runtime inventory and documentation inventory. The patched tar module passed
+CommonJS imports, archive creation and file extraction;
+app-builder-lib resolved semver 7.8.6. A local HTTP fixture exercised Electron's
+actual node-gyp factory, header download, checksum verification and extraction
+with node-gyp 13.2.0 and tar 8.1.9. Type checks passed in the complete updated copy.
+Lifecycle scripts and native packaging were not part of that clean-install check.
+
 The November 19, 2026 audit reported zero vulnerabilities at that time, using
 Node.js 24.17.0 and npm 11.13.0. This is historical evidence. The December 11 follow-through audit
 again found **one high and ten moderate affected packages**; the blocking gate

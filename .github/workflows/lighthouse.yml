@@ -41,12 +41,15 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 22
+          node-version: 24.17.0
           cache: npm
+      - name: Use the validated npm lockfile resolver
+        run: npm install --global npm@11.13.0
       - run: npm ci
       - name: Prove deliberate quality regressions fail the report gate
         run: npm run quality:prove
       - name: Collect and assert real production public-page measurements
+        id: collect
         uses: treosh/lighthouse-ci-action@512cc908a55bfb0ad231facca52adf3d3a651df4 # v12
         with:
           configPath: ./.lighthouserc.cjs
@@ -54,7 +57,7 @@ jobs:
           uploadArtifacts: false
           temporaryPublicStorage: false
       - name: Require every route and repetition and enforce the shared budget
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.collect.outcome != 'skipped' && steps.collect.outcome != '' }}
         run: node scripts/quality/check.mjs "${{ matrix.profile }}" .lighthouseci
       - name: Retain private quality evidence on success and failure
         if: always()
