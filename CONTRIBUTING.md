@@ -166,6 +166,13 @@ npm run build
 
 `.github/workflows/ci.yml` runs these checks and the CF-087 critical browser gates. The broader `npm run test:e2e` suite requires `CLIENTFLOW_E2E_TESTS=1` and disposable local PostgreSQL; its runner provisions a separate app/database and rejects supplied application targets or account credentials. See [isolated E2E setup](docs/BROWSER_AUTH_STATE.md#isolated-e2e-setup-cf-088) for commands and state cleanup. It never reuses the working dev server.
 
+Browser and Lighthouse jobs pin Ubuntu 24.04 because the installed Playwright
+version does not support Ubuntu 26.04. Upgrade the runner only after validating
+browser installation and the full browser suites. The shared isolated-app copier
+must include application type contracts under `types/`; a missing contract can
+fail Lighthouse's production build before any measurements exist. Diagnose the
+first failed collection step before interpreting the later missing-report error.
+
 CI also provisions disposable PostgreSQL 17 for migration execution and real-client database regressions. Run `npm run typecheck:transactions` for these test types. The [real-client database guide](docs/DATABASE_TRANSACTIONS.md#real-client-database-gate-cf-084) documents the opt-in runner, local service prerequisites and evidence limits; unit-test DB aliases do not apply to that suite.
 
 ### Dependency security gate (CF-090)
@@ -190,7 +197,7 @@ regardless of the warning register. `no-explicit-any` is an error except in eigh
 explicitly listed legacy field-array adapters; their existing type debt remains
 visible as warnings. These exceptions do not relax React correctness rules.
 
-The reviewed warning baseline is **49 warnings in 28 file/rule buckets**. New
+The reviewed warning baseline is **32 warnings in 14 file/rule buckets**. New
 files, rule categories or counts fail. Fixing a warning also fails against a stale
 bucket: reduce its count or remove its entry in the same PR. Do not regenerate or
 increase the register to make new warnings pass. Any necessary policy expansion

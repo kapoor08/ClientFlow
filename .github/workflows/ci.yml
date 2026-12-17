@@ -24,7 +24,8 @@ jobs:
 
   critical-browser:
     name: Isolated browser sign-in and authorization matrix
-    runs-on: ubuntu-latest
+    # Playwright 1.58 supports Ubuntu 24.04; do not follow runner OS rollovers.
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     services:
       postgres:
@@ -63,7 +64,7 @@ jobs:
 
   production-csp-browser:
     name: Production CSP browser compatibility
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

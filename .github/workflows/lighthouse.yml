@@ -12,7 +12,8 @@ permissions:
 jobs:
   lighthouse:
     name: Public page quality (${{ matrix.profile }})
-    runs-on: ubuntu-latest
+    # Keep the browser measurement OS stable across hosted runner rollovers.
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       fail-fast: false

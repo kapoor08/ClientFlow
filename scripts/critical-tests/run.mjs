@@ -1,18 +1,11 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import {
-  cpSync,
-  copyFileSync,
-  existsSync,
-  mkdtempSync,
-  rmSync,
-  createWriteStream,
-  writeFileSync,
-} from "node:fs";
+import { mkdtempSync, rmSync, createWriteStream, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { runDatabaseTests } from "../database-tests/run.mjs";
 import { seedCriticalDatabase } from "./seed.mjs";
+import { copyApplicationSources } from "./application-source.mjs";
 import { assertE2EOptIn, e2eArguments } from "../e2e/options.mjs";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 /** @param {Record<string, string | undefined>} [env] */
@@ -63,39 +56,7 @@ export async function runCriticalTests(options = {}) {
     try {
       // Run byte-identical app sources in an owned project without .env files,
       // saved auth state or generated output from the user's working app.
-      for (const name of [
-        "app",
-        "components",
-        "config",
-        "constants",
-        "core",
-        "data",
-        "db",
-        "emails",
-        "hooks",
-        "lib",
-        "providers",
-        "public",
-        "schemas",
-        "server",
-        "shared",
-        "utils",
-      ])
-        if (existsSync(join(root, name)))
-          cpSync(join(root, name), join(directory, name), {
-            recursive: true,
-            filter: (source) => !source.split(/[\\/]/).pop().startsWith(".env"),
-          });
-      for (const name of [
-        "package.json",
-        "tsconfig.json",
-        "next.config.ts",
-        "postcss.config.mjs",
-        "middleware.ts",
-        "instrumentation.ts",
-        "components.json",
-      ])
-        if (existsSync(join(root, name))) copyFileSync(join(root, name), join(directory, name));
+      copyApplicationSources(root, directory);
       const identity = randomUUID();
       console.log("Starting the isolated application.");
       const identityPath = `/__cf087_${identity}.txt`;
@@ -154,6 +115,10 @@ export async function runCriticalTests(options = {}) {
         );
         build.stdout.pipe(serverLog, { end: false });
         build.stderr.pipe(serverLog, { end: false });
+        // The build receives only the synthetic fixture environment above.
+        // Let LHCI capture compiler diagnostics before teardown removes the log.
+        build.stdout.pipe(process.stdout, { end: false });
+        build.stderr.pipe(process.stderr, { end: false });
         const code = await new Promise((ok, fail) => {
           build.once("error", fail);
           build.once("close", ok);

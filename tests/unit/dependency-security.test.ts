@@ -18,6 +18,25 @@ const { load } = createRequire(import.meta.url)("js-yaml");
 const now = new Date("2026-12-08T12:00:00Z");
 const lock = { lockfileVersion: 3 };
 const emptyPolicy = { version: 1, exceptions: [] };
+
+describe("browser runner compatibility", () => {
+  it("keeps browser jobs on the supported Ubuntu release instead of a moving alias", () => {
+    const ci = load(readFileSync(".github/workflows/ci.yml", "utf8"));
+    const quality = load(readFileSync(".github/workflows/lighthouse.yml", "utf8"));
+    for (const job of [
+      ci.jobs["critical-browser"],
+      ci.jobs["production-csp-browser"],
+      quality.jobs.lighthouse,
+    ]) {
+      expect(job["runs-on"]).toBe("ubuntu-24.04");
+    }
+    for (const name of ["critical-browser", "production-csp-browser"]) {
+      expect(ci.jobs[name].steps).toContainEqual({
+        run: "npx playwright install --with-deps chromium",
+      });
+    }
+  });
+});
 const registry = {
   version: 1,
   entries: [{ package: "tar", owner: "maintainer", tracking: "issue/1", firstSeen: "2026-12-08" }],
