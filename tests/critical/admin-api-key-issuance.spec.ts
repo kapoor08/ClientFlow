@@ -20,7 +20,8 @@ test("admin key guidance retires the platform session and returns an organizatio
   expect(signedIn.status()).toBe(200);
   await completePlatformMfa(context);
   await page.goto(`${base}/admin/api-keys`);
-  await page.waitForLoadState("networkidle");
+  // The heading is the readiness signal; background session/HMR traffic can
+  // keep a fully rendered development page from reaching network idle.
   await expect(
     page.getByRole("heading", { name: "Create a key in an organization workspace" }),
   ).toBeVisible();

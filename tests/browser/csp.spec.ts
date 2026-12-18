@@ -96,7 +96,13 @@ test("production nonce CSP preserves rendering and features while blocking scrip
     "https://challenges.cloudflare.com",
   );
   expect(response?.headers()["content-security-policy-report-only"]).toBeUndefined();
-  await expect(page.getByText("Streamed content ready")).toBeVisible();
+  // React can retain a hidden streamed copy while committing the visible tree.
+  // Require exactly one visible result without selecting an arbitrary DOM copy.
+  const streamed = page
+    .getByText("Streamed content ready", { exact: true })
+    .filter({ visible: true });
+  await expect(streamed).toHaveCount(1);
+  await expect(streamed).toBeVisible();
   await page.getByRole("button", { name: "Reject non-essential" }).click();
   const csp = response!.headers()["content-security-policy"];
   expect(
@@ -121,6 +127,11 @@ test("production nonce CSP preserves rendering and features while blocking scrip
   expect(seen.some((url) => url.endsWith("/csp-widget"))).toBe(true);
   expect(seen.some((url) => url.startsWith(api.origin) && url.includes("/i/"))).toBe(false);
   await page.getByRole("button", { name: "Accept analytics" }).click();
+  // Consent loads the provider asynchronously. Its real config request proves
+  // initialization has run before the fixture configures and captures an event.
+  await expect
+    .poll(() => seen.some((url) => url.startsWith(assets.href) && url.includes("/array/")))
+    .toBe(true);
   await page.getByRole("button", { name: "Capture analytics" }).click();
   await expect
     .poll(() => seen.some((url) => url.startsWith(api.href) && /\/(i|e|s)\//.test(url)), {

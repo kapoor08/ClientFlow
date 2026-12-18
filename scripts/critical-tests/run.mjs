@@ -44,6 +44,7 @@ export async function runCriticalTests(options = {}) {
     console.log("Seeding synthetic critical-test records.");
     await seedCriticalDatabase(databaseUrl, {
       platformMfaSecret: "cf087-disposable-auth-secret-with-at-least-32-characters",
+      adminCollections: !quality && !e2e,
     });
     if (quality) {
       const { seedPublicPlans } = await import("../quality/seed.mjs");
