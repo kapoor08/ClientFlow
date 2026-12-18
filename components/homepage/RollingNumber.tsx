@@ -1,11 +1,20 @@
 "use client";
 
-import { useRef } from "react";
+import { useRef, useSyncExternalStore } from "react";
 import { useGSAP } from "@gsap/react";
 import gsap from "gsap";
 import styles from "./RollingNumber.module.css";
 
 gsap.registerPlugin(useGSAP);
+
+const reelMedia = "(min-width: 1000px) and (prefers-reduced-motion: no-preference)";
+function subscribeReels(changed: () => void) {
+  const media = window.matchMedia(reelMedia);
+  media.addEventListener("change", changed);
+  return () => media.removeEventListener("change", changed);
+}
+const reelsEnabled = () => window.matchMedia(reelMedia).matches;
+const staticReels = () => false;
 
 type Props = {
   value: string | number;
@@ -17,12 +26,13 @@ type Props = {
 function Reels({ value, active = true, fractionClassName }: Props) {
   const root = useRef<HTMLSpanElement>(null);
   const formatted = String(value);
+  const animated = useSyncExternalStore(subscribeReels, reelsEnabled, staticReels);
   useGSAP(
     (_, contextSafe) => {
       const element = root.current;
-      if (!element || !active) return;
+      if (!element || !active || !animated) return;
       const media = gsap.matchMedia();
-      media.add("(prefers-reduced-motion: no-preference)", () => {
+      media.add("(min-width: 1000px) and (prefers-reduced-motion: no-preference)", () => {
         let animation: gsap.core.Tween | undefined;
         const play = contextSafe!(() => {
           const tracks = element.querySelectorAll<HTMLElement>("[data-roll-track]");
@@ -59,8 +69,15 @@ function Reels({ value, active = true, fractionClassName }: Props) {
       });
       return () => media.revert();
     },
-    { scope: root, dependencies: [active], revertOnUpdate: true },
+    { scope: root, dependencies: [active, animated], revertOnUpdate: true },
   );
+
+  if (!animated)
+    return (
+      <span ref={root} className={styles.number} data-roll-value={formatted}>
+        {formatted}
+      </span>
+    );
 
   function characters(text: string, offset = 0) {
     return Array.from(text, (character, index) =>

@@ -20,7 +20,7 @@ const FeaturesPage = () => {
         <div className="absolute inset-0" style={{ background: "var(--cf-hero-gradient)" }} />
         <div className="relative container py-14 md:py-20">
           <motion.div
-            initial={{ opacity: 0, y: 16 }}
+            initial={false}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.4 }}
             className="mx-auto max-w-2xl text-center"
@@ -39,7 +39,7 @@ const FeaturesPage = () => {
         <div className="container">
           <motion.div
             variants={motionStagger.container}
-            initial="hidden"
+            initial={false}
             whileInView="show"
             viewport={{ once: true }}
             className="mx-auto grid max-w-5xl gap-4 md:grid-cols-2"

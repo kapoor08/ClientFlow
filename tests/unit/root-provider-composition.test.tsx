@@ -38,7 +38,9 @@ vi.mock("next/font/local", () => ({
   default: ({ variable }: { variable: string }) => ({ variable }),
 }));
 vi.mock("nextjs-toploader", () => ({ default: () => null }));
-vi.mock("@/components/analytics/PostHogProvider", () => ({ PostHogProvider: () => null }));
+vi.mock("@/components/analytics/OptionalAnalytics", () => ({
+  OptionalAnalytics: () => <span data-testid="analytics-client" />,
+}));
 vi.mock("@/components/consent/CookieConsentBanner", () => ({ CookieConsentBanner: () => null }));
 vi.mock("@/components/ui/sonner", () => ({ Toaster: () => null }));
 vi.mock("@/utils/auth-client", () => ({
@@ -175,6 +177,18 @@ afterEach(async () => {
 });
 
 describe("CF-067 actual root provider composition", () => {
+  it.each(["", "   ", "phc_synthetic_fixture"])(
+    "mounts the analytics client only with a configured key (%j)",
+    async (key) => {
+      vi.stubEnv("NEXT_PUBLIC_POSTHOG_KEY", key);
+      try {
+        await root(<p>Public content</p>);
+        expect(Boolean(screen.queryByTestId("analytics-client"))).toBe(Boolean(key.trim()));
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
   it("CF-069 preserves a search write overlapping filter retirement through the installed Next adapter", async () => {
     window.history.replaceState(
       null,
@@ -247,7 +261,7 @@ describe("CF-067 actual root provider composition", () => {
       };
       visit(source);
     }
-    expect(sites).toEqual(["providers/QueryProvider.tsx"]);
+    expect(sites).toEqual(["providers/RootQueryProvider.tsx"]);
   });
   it("mounts one real URL adapter with shared query defaults and intentionally distinct private caches", async () => {
     await root(

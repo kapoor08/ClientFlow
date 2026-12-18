@@ -72,6 +72,7 @@ export async function seedCriticalDatabase(databaseUrl, { platformMfaSecret } = 
       "ip",
       "expired",
       "fresh",
+      "onboarding",
       "suspended",
       "platform",
       "platform-enroll",
@@ -97,10 +98,12 @@ export async function seedCriticalDatabase(databaseUrl, { platformMfaSecret } = 
         "insert into account(id,account_id,provider_id,user_id,password,updated_at) values($1,$2,'credential',$2,$3,now())",
         [`gate-account-${name}`, id, hash],
       );
-      await client.query(
-        "insert into organization_memberships(id,organization_id,user_id,role_id,status) values($1,$2,$3,$4,'active')",
-        [`gate-member-${name}`, `gate-org-${tenant}`, id, `gate-role-${role}`],
-      );
+      if (name !== "onboarding") {
+        await client.query(
+          "insert into organization_memberships(id,organization_id,user_id,role_id,status) values($1,$2,$3,$4,'active')",
+          [`gate-member-${name}`, `gate-org-${tenant}`, id, `gate-role-${role}`],
+        );
+      }
     }
     if (platformMfaSecret) {
       await client.query(

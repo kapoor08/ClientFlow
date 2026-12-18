@@ -166,12 +166,51 @@ npm run build
 
 `.github/workflows/ci.yml` runs these checks and the CF-087 critical browser gates. The broader `npm run test:e2e` suite requires `CLIENTFLOW_E2E_TESTS=1` and disposable local PostgreSQL; its runner provisions a separate app/database and rejects supplied application targets or account credentials. See [isolated E2E setup](docs/BROWSER_AUTH_STATE.md#isolated-e2e-setup-cf-088) for commands and state cleanup. It never reuses the working dev server.
 
-Browser and Lighthouse jobs pin Ubuntu 24.04 because the installed Playwright
-version does not support Ubuntu 26.04. Upgrade the runner only after validating
-browser installation and the full browser suites. The shared isolated-app copier
+Browser and Lighthouse jobs pin Ubuntu 24.04 to keep measurements reproducible.
+The quality workflow pins Lighthouse CI 0.16.1 (Lighthouse 13.6.0). The previous
+action bundled Lighthouse 12.6; its simulated timings were incompatible with
+the current browser traces in the local comparison. Collection, assertions and
+the independent report gate retain the same routes, repetitions and thresholds.
+Playwright 1.60.0 fixes ZIP extraction hangs seen with older Playwright on Node
+24.16+. Browser installation has a five-minute step limit so setup stalls cannot
+consume the entire test job. Upgrade the runner only after validating browser
+installation and the full browser suites. The shared isolated-app copier
 must include application type contracts under `types/`; a missing contract can
 fail Lighthouse's production build before any measurements exist. Diagnose the
 first failed collection step before interpreting the later missing-report error.
+
+Public-page headings render visibly on the server. Session/role lookup suspends
+only the header. Loading fallbacks belong to the protected/admin route trees;
+a root loading boundary hides otherwise ready public content in a streamed segment.
+The mobile homepage keeps
+the hero and preview static and defers layout below the hero. Its pricing query
+has a separate Suspense boundary, and Geist has an explicit font preload and
+optional font display to avoid late text repaints. ScrollTrigger loads only for
+eligible desktop motion. Number widgets send plain server/mobile values and mount reel
+markup only for desktop motion. The consent banner's initial choice comes from
+the request cookie so first-visit text is present before hydration. The analytics
+SDK loads only with a configured public key and analytics consent. Keep the mobile performance budgets and
+the pessimistic color-contrast assertions enabled when changing motion or colors.
+
+The anonymous header loads authenticated account controls on demand. The root
+query provider uses the same shared defaults as authenticated scopes without
+importing their session guard into the anonymous bundle.
+The header reads identity with the authentication policy; workspace-feature
+authorization remains on workspace entry points. Browser fixtures keep the
+no-workspace `gate-onboarding` account separate from `gate-fresh` (a workspace
+eligible for its first trial), and platform checks complete MFA before testing
+their authorization result.
+
+The real-client DB suite permits only the explicit request/cache/provider fixtures
+listed in `scripts/database-tests/mock-policy.mjs`. These cover three action/provider
+suites; database clients, schemas, SQL results and domain services cannot be mocked.
+The session entry-point inventory includes the platform page guard, denied-access
+screen and MFA enrollment page with their distinct reviewed purposes.
+
+macOS artifact jobs use `macos-15-intel` for x64 and `macos-15` for arm64. An empty
+job with “not acquired by Runner” is a GitHub capacity failure, not an application
+build error. Retry the affected job after capacity recovers; increasing its execution
+timeout does not fix a failure to acquire a runner.
 
 CI also provisions disposable PostgreSQL 17 for migration execution and real-client database regressions. Run `npm run typecheck:transactions` for these test types. The [real-client database guide](docs/DATABASE_TRANSACTIONS.md#real-client-database-gate-cf-084) documents the opt-in runner, local service prerequisites and evidence limits; unit-test DB aliases do not apply to that suite.
 

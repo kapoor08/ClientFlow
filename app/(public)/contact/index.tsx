@@ -6,7 +6,9 @@ import { LoaderCircle } from "lucide-react";
 import { m as motion } from "framer-motion";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
-import { ControlledInput, ControlledSelect, ControlledTextarea } from "@/components/form";
+import { ControlledInput } from "@/components/form/controlled/input/ControlledInput";
+import { ControlledSelect } from "@/components/form/controlled/select/ControlledSelect";
+import { ControlledTextarea } from "@/components/form/controlled/input/ControlledTextarea";
 import { Button } from "@/components/ui/button";
 import { contactMethods } from "@/config/contact";
 import { type ContactActionState, submitContactFormAction } from "@/server/actions/contact";
@@ -73,7 +75,7 @@ const ContactPage = () => {
         <div className="absolute inset-0" style={{ background: "var(--cf-hero-gradient)" }} />
         <div className="relative container py-14 md:py-20">
           <motion.div
-            initial={{ opacity: 0, y: 16 }}
+            initial={false}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.4 }}
             className="mx-auto max-w-3xl text-center"

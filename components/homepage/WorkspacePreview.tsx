@@ -3,7 +3,7 @@
 import { useRef, useState, type KeyboardEvent } from "react";
 import { useGSAP } from "@gsap/react";
 import gsap from "gsap";
-import { ScrollTrigger } from "gsap/ScrollTrigger";
+import { useDesktopScrollTrigger } from "@/hooks/use-desktop-scroll-trigger";
 import {
   Check,
   Layers3,
@@ -18,7 +18,7 @@ import {
 import styles from "./Landing.module.css";
 import RollingNumber from "./RollingNumber";
 
-gsap.registerPlugin(useGSAP, ScrollTrigger);
+gsap.registerPlugin(useGSAP);
 
 const tabs = [
   { name: "Overview", icon: LayoutDashboard },
@@ -100,10 +100,12 @@ function ProjectCard({ project }: { project: (typeof projects)[number] }) {
 export default function WorkspacePreview() {
   const [active, setActive] = useState<Tab>("Overview");
   const panel = useRef<HTMLDivElement>(null);
+  const scrollTrigger = useDesktopScrollTrigger();
   useGSAP(
     () => {
+      if (!scrollTrigger) return;
       const media = gsap.matchMedia();
-      media.add("(prefers-reduced-motion: no-preference)", () => {
+      media.add("(min-width: 1000px) and (prefers-reduced-motion: no-preference)", () => {
         gsap.from(panel.current, {
           autoAlpha: 0,
           y: 8,
@@ -122,7 +124,7 @@ export default function WorkspacePreview() {
       });
       return () => media.revert();
     },
-    { scope: panel, dependencies: [active], revertOnUpdate: true },
+    { scope: panel, dependencies: [active, scrollTrigger], revertOnUpdate: true },
   );
   function onTabKey(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     const direction = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;

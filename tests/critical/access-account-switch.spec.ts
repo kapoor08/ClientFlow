@@ -74,12 +74,12 @@ test("onboarding account without a workspace can sign out without completing set
 }) => {
   const login = await context.request.post(`${base}/api/auth/sign-in/email`, {
     headers: { Origin: base },
-    data: { email: "gate-fresh@example.invalid", password: "Gate-Fixture-Password1!" },
+    data: { email: "gate-onboarding@example.invalid", password: "Gate-Fixture-Password1!" },
   });
   expect(login.status()).toBe(200);
   await page.goto(`${base}/onboarding/organization`);
   await expect(page.getByRole("region", { name: "Current account" })).toContainText(
-    "gate-fresh@example.invalid",
+    "gate-onboarding@example.invalid",
   );
   await expect(page.getByRole("heading", { name: "Set up your organization" })).toBeVisible();
   const reject = page.getByRole("button", { name: "Reject non-essential", exact: true });

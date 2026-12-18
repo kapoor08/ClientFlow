@@ -1,6 +1,6 @@
 import { LoaderCircle } from "lucide-react";
 
-export default function Loading() {
+export default function PageLoading() {
   return (
     <div
       role="status"

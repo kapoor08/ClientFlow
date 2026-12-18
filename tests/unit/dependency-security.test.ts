@@ -33,6 +33,7 @@ describe("browser runner compatibility", () => {
     for (const name of ["critical-browser", "production-csp-browser"]) {
       expect(ci.jobs[name].steps).toContainEqual({
         run: "npx playwright install --with-deps chromium",
+        "timeout-minutes": 5,
       });
     }
   });

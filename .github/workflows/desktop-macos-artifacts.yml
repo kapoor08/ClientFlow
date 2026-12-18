@@ -20,12 +20,16 @@ permissions:
 jobs:
   package:
     name: DMG ${{ matrix.arch }}
-    runs-on: macos-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        arch: [x64, arm64]
+        include:
+          - arch: x64
+            runner: macos-15-intel
+          - arch: arm64
+            runner: macos-15
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
     steps:

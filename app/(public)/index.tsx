@@ -8,15 +8,31 @@ import {
 } from "@/components/homepage";
 import { getPublicPlans } from "@/server/public/plans";
 import LandingMotion from "@/components/homepage/LandingMotion";
+import { Suspense } from "react";
 
-const Landing = async () => {
+async function PublicPricing() {
   const plans = await getPublicPlans();
+  return <PricingSection plans={plans} />;
+}
+
+const Landing = () => {
   return (
     <LandingMotion>
       <HeroSection />
       <WorkflowSection />
       <FeaturesSection />
-      <PricingSection plans={plans} />
+      <Suspense
+        fallback={
+          <section
+            id="pricing"
+            aria-label="Loading plans"
+            aria-busy="true"
+            className="min-h-[700px]"
+          />
+        }
+      >
+        <PublicPricing />
+      </Suspense>
       <FAQSection />
       <CTASection />
     </LandingMotion>
