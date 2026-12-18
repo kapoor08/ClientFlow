@@ -23,7 +23,7 @@ beforeAll(async () => {
       code: id("custom_code"),
       name: "Shared name",
       displayOrder: 7,
-      stripeProductId: "po025_private_provider_marker",
+      stripeProductId: "prod_po025_private_provider_marker",
     },
     { id: id("other"), code: id("other_code"), name: "Shared name", displayOrder: 7 },
     {

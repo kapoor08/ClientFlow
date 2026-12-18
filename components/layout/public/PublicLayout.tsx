@@ -1,9 +1,6 @@
-import type { ReactNode } from "react";
-import { headers } from "next/headers";
-import landingStyles from "@/components/homepage/Landing.module.css";
-import typography from "./PublicTypography.module.css";
+import { Suspense, type ReactNode } from "react";
 import PublicHeader from "./PublicHeader";
-import PublicFooter from "./PublicFooter";
+import PublicShell from "./PublicShell";
 import { getServerSession } from "@/server/auth/session";
 import {
   getOrganizationRoleLabel,
@@ -15,9 +12,8 @@ type PublicLayoutProps = {
   children: ReactNode;
 };
 
-const PublicLayout = async ({ children }: PublicLayoutProps) => {
-  const home = (await headers()).get("x-pathname") === "/";
-  const session = await getServerSession();
+async function ViewerHeader() {
+  const session = await getServerSession({ action: "authentication" });
   const organizationContext = session?.user
     ? await getOrganizationSettingsContextForUser(session.user.id)
     : null;
@@ -35,14 +31,20 @@ const PublicLayout = async ({ children }: PublicLayoutProps) => {
       }
     : null;
 
+  return <PublicHeader viewer={viewer} />;
+}
+
+const PublicLayout = ({ children }: PublicLayoutProps) => {
   return (
-    <div
-      className={`flex min-h-screen flex-col ${typography.publicPages} ${home ? landingStyles.shell : ""}`}
+    <PublicShell
+      header={
+        <Suspense fallback={<PublicHeader />}>
+          <ViewerHeader />
+        </Suspense>
+      }
     >
-      <PublicHeader viewer={viewer} home={home} />
-      <main className={`flex-1 ${home ? "" : typography.editorial}`}>{children}</main>
-      <PublicFooter home={home} />
-    </div>
+      {children}
+    </PublicShell>
   );
 };
 

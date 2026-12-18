@@ -80,9 +80,11 @@ describe("CF-092 repeated public quality measurements", () => {
     "missing-category",
     "invalid-category",
     "unexpected-route",
+    "old-engine",
   ])("fails closed for %s evidence", (kind) => {
     const reports = fixtureReports("mobile", now);
     if (kind === "missing") reports.pop();
+    if (kind === "old-engine") reports[0].lighthouseVersion = "12.6.1";
     if (kind === "duplicate") reports[1] = structuredClone(reports[0]);
     if (kind === "profile") reports[0].configSettings.formFactor = "desktop";
     if (kind === "emulation") reports[0].configSettings.screenEmulation.mobile = false;
@@ -108,12 +110,12 @@ describe("CF-092 repeated public quality measurements", () => {
     expect(job["continue-on-error"]).toBeUndefined();
     expect(job.services.postgres.image).toBe("postgres:17");
     expect(job.steps).toContainEqual(expect.objectContaining({ run: "npm run quality:prove" }));
-    const collect = job.steps.find((step: { uses?: string }) => step.uses?.startsWith("treosh/"));
-    expect(collect.with).toMatchObject({
-      runs: 3,
-      uploadArtifacts: false,
-      temporaryPublicStorage: false,
-    });
+    const collect = job.steps.find((step: { id?: string }) => step.id === "collect");
+    expect(collect.run.trim().split("\n")).toEqual([
+      "npm exec --yes --package=@lhci/cli@0.16.1 -- lhci collect --config=./.lighthouserc.cjs",
+      "npm exec --yes --package=@lhci/cli@0.16.1 -- lhci assert --config=./.lighthouserc.cjs",
+    ]);
+    expect(collect.run).not.toContain("upload");
     expect(JSON.stringify(job)).not.toContain("secrets.");
     expect(JSON.stringify(job)).not.toContain("|| true");
     const main = load(readFileSync(".github/workflows/ci.yml", "utf8"));

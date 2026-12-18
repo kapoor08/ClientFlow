@@ -40,10 +40,10 @@ export default function HeroSection() {
             best.
           </p>
           <div className={styles.actions} data-hero-actions>
-            <Link href="/auth/sign-up" className={styles.primaryButton}>
+            <Link prefetch={false} href="/auth/sign-up" className={styles.primaryButton}>
               Start free trial
             </Link>
-            <Link href="#workspace-preview" className={styles.secondaryButton}>
+            <Link prefetch={false} href="#workspace-preview" className={styles.secondaryButton}>
               Explore workspace
             </Link>
           </div>

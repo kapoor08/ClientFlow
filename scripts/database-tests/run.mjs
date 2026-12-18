@@ -99,6 +99,7 @@ export async function runDatabaseTests(operation, options = {}) {
           EMAIL_FROM: "ci@example.com",
           RESEND_API_KEY: "re_ci_dummy",
           STRIPE_SECRET_KEY: "sk_test_ci_dummy",
+          STRIPE_PLAN_ENCRYPTION_KEY: "11".repeat(32),
           DATABASE_URL: url(name),
           NEON_DATABASE_URL: url(name),
           CLIENTFLOW_DATABASE_TESTS: "1",

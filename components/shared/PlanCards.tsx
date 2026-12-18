@@ -1,9 +1,5 @@
-"use client";
-
-import { m as Motion } from "framer-motion";
 import { Check, ArrowRight } from "lucide-react";
 import Link from "next/link";
-import { useHomeMotion } from "@/hooks/use-home-motion";
 import type { PublicPlan } from "@/server/public/plans";
 
 interface PlanCardsProps {
@@ -27,8 +23,6 @@ function planCta(plan: PublicPlan): { label: string; href: string } {
 }
 
 const PlanCards = ({ plans, className = "mt-20" }: PlanCardsProps) => {
-  const motionFx = useHomeMotion();
-
   if (plans.length === 0) {
     return (
       <div
@@ -40,9 +34,7 @@ const PlanCards = ({ plans, className = "mt-20" }: PlanCardsProps) => {
   }
 
   return (
-    <Motion.div
-      variants={motionFx.stagger.variants.container}
-      {...motionFx.stagger.inView}
+    <div
       className={`mx-auto grid max-w-7xl items-stretch gap-5 md:grid-cols-${Math.min(plans.length, 3)} ${className}`}
     >
       {plans.map((plan) => {
@@ -52,11 +44,7 @@ const PlanCards = ({ plans, className = "mt-20" }: PlanCardsProps) => {
 
         if (isFeatured) {
           return (
-            <Motion.div
-              key={plan.code}
-              variants={motionFx.stagger.variants.item}
-              className="relative flex"
-            >
+            <div key={plan.code} className="relative flex">
               <span className="text-primary absolute left-1/2 z-10 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white px-4 py-1 text-[11px] font-bold tracking-wider whitespace-nowrap uppercase shadow-sm">
                 Most Popular
               </span>
@@ -100,6 +88,7 @@ const PlanCards = ({ plans, className = "mt-20" }: PlanCardsProps) => {
 
                 <div className="mt-7 space-y-2.5">
                   <Link
+                    prefetch={false}
                     href={cta.href}
                     className="group text-primary flex w-full items-center justify-center gap-2 rounded-xl bg-white py-3 text-[13.5px] font-bold transition-all duration-200 hover:bg-white/90"
                   >
@@ -116,14 +105,13 @@ const PlanCards = ({ plans, className = "mt-20" }: PlanCardsProps) => {
                   )}
                 </div>
               </div>
-            </Motion.div>
+            </div>
           );
         }
 
         return (
-          <Motion.div
+          <div
             key={plan.code}
-            variants={motionFx.stagger.variants.item}
             className="group border-border bg-card hover:border-primary/20 flex flex-col rounded-2xl border p-7 shadow-sm transition-all duration-300 hover:shadow-[0_8px_30px_hsl(var(--primary)/0.08)]"
           >
             <h3 className="font-display text-foreground text-xl font-bold">{plan.name}</h3>
@@ -164,21 +152,22 @@ const PlanCards = ({ plans, className = "mt-20" }: PlanCardsProps) => {
 
             <div className="mt-7">
               <Link
+                prefetch={false}
                 href={cta.href}
                 className="border-border bg-background text-foreground hover:border-primary/30 hover:text-primary flex w-full items-center justify-center rounded-xl border py-3 text-[13.5px] font-semibold transition-all duration-200"
               >
                 {cta.label}
               </Link>
               {isCustom && (
-                <p className="text-muted-foreground/50 mt-2 text-center text-[11px]">
+                <p className="text-muted-foreground mt-2 text-center text-[11px]">
                   Custom onboarding included
                 </p>
               )}
             </div>
-          </Motion.div>
+          </div>
         );
       })}
-    </Motion.div>
+    </div>
   );
 };
 

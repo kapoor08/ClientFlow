@@ -3,7 +3,7 @@
 import { useRef } from "react";
 import { useGSAP } from "@gsap/react";
 import gsap from "gsap";
-import { ScrollTrigger } from "gsap/ScrollTrigger";
+import { refreshDesktopScrollTrigger } from "@/hooks/use-desktop-scroll-trigger";
 import Link from "next/link";
 import { Plus } from "lucide-react";
 import styles from "./Landing.module.css";
@@ -41,7 +41,7 @@ const questions = [
   },
 ];
 
-gsap.registerPlugin(useGSAP, ScrollTrigger);
+gsap.registerPlugin(useGSAP);
 
 export default function FAQSection() {
   const root = useRef<HTMLElement>(null);
@@ -73,7 +73,7 @@ export default function FAQSection() {
                   details.open = opening;
                   delete details.dataset.expanded;
                   gsap.set(answer, { clearProps: "height,opacity" });
-                  ScrollTrigger.refresh();
+                  refreshDesktopScrollTrigger();
                 },
               },
             );
@@ -111,7 +111,9 @@ export default function FAQSection() {
           <p>
             Curious about something else?
             <br />
-            <Link href="/contact">We’re happy to help.</Link>
+            <Link prefetch={false} href="/contact">
+              We’re happy to help.
+            </Link>
           </p>
         </div>
         <div className={styles.faqList}>

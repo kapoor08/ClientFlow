@@ -1,5 +1,5 @@
 import policy from "./policy.cjs";
-const { configuration, origin, routes } = policy;
+const { configuration, origin, routes, lighthouseVersion } = policy;
 const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
 export function evaluateReports(reports, profile, now = new Date()) {
   const assertions = configuration(profile).ci.assert.assertions;
@@ -25,7 +25,7 @@ export function evaluateReports(reports, profile, now = new Date()) {
       report.configSettings?.formFactor !== profile ||
       report.configSettings?.throttlingMethod !== "simulate" ||
       report.configSettings?.screenEmulation?.mobile !== (profile === "mobile") ||
-      !/^\d+\./.test(report.lighthouseVersion || "")
+      report.lighthouseVersion !== lighthouseVersion
     )
       throw new Error("Unexpected, stale, duplicate, redirected or failed Lighthouse report.");
     seen.add(key);

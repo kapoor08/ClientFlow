@@ -151,7 +151,9 @@ export default function FeaturesSection() {
                 Give clients a dedicated portal for project updates, shared files, and invoices.
                 Keep everyone on the same page.
               </p>
-              <Link href="/features">Explore the platform</Link>
+              <Link prefetch={false} href="/features">
+                Explore the platform
+              </Link>
             </div>
             <div className={styles.portalMini} data-feature-visual>
               <div>
@@ -193,7 +195,9 @@ export default function FeaturesSection() {
               Role-based permissions, two-factor authentication, IP allowlisting, and audit logs.
             </p>
           </div>
-          <Link href="/security">Explore security</Link>
+          <Link prefetch={false} href="/security">
+            Explore security
+          </Link>
         </div>
         <div className={styles.smallCapabilities}>
           <span>

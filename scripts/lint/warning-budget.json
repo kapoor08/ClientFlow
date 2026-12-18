@@ -14,12 +14,6 @@
       "reason": "Existing activity-feed document-navigation behavior remains tracked; do not add or transfer warnings."
     },
     {
-      "file": "components/admin/plans/PlanFormDialog.tsx",
-      "rule": "@typescript-eslint/no-unused-vars",
-      "count": 1,
-      "reason": "Existing unused binding cleanup remains tracked; do not add or transfer warnings."
-    },
-    {
       "file": "components/files/FilePreviewModal.tsx",
       "rule": "@next/next/no-img-element",
       "count": 2,

@@ -1,5 +1,4 @@
 import type { Metadata, Viewport } from "next";
-import { GeistSans } from "geist/font/sans";
 import { GeistMono } from "geist/font/mono";
 import localFont from "next/font/local";
 import ClientProviders from "@/providers/ClientProviders";
@@ -7,9 +6,10 @@ import NextTopLoader from "nextjs-toploader";
 import { seoConfig } from "@/config/seo";
 import { organizationSchema, webSiteSchema } from "@/lib/jsonLd";
 import { CookieConsentBanner } from "@/components/consent/CookieConsentBanner";
-import { PostHogProvider } from "@/components/analytics/PostHogProvider";
+import { OptionalAnalytics } from "@/components/analytics/OptionalAnalytics";
 import { Suspense } from "react";
 import { headers } from "next/headers";
+import { parseConsentCookie } from "@/lib/consent";
 import "./globals.css";
 
 const sora = localFont({
@@ -95,6 +95,13 @@ export default async function RootLayout({
       className={`${sora.variable} ${sourceSans.variable} ${jetbrainsMono.variable}`}
     >
       <head>
+        <link
+          rel="preload"
+          href="/fonts/GeistSans.woff2"
+          as="font"
+          type="font/woff2"
+          crossOrigin="anonymous"
+        />
         {/* Organization + WebSite JSON-LD - site-wide structured data */}
         <script
           nonce={nonce}
@@ -107,7 +114,7 @@ export default async function RootLayout({
           dangerouslySetInnerHTML={{ __html: webSiteSchema() }}
         />
       </head>
-      <body className={`${GeistSans.variable} ${GeistMono.variable} scrollbar-thin antialiased`}>
+      <body className={`font-geist-sans ${GeistMono.variable} scrollbar-thin antialiased`}>
         {passwordForm && (
           <noscript>
             <p className="text-muted-foreground p-6 text-sm">
@@ -127,11 +134,15 @@ export default async function RootLayout({
           speed={200}
         />
         <ClientProviders nonce={nonce}>{children}</ClientProviders>
-        {/* Suspense required because PostHogProvider reads useSearchParams */}
-        <Suspense fallback={null}>
-          <PostHogProvider />
-        </Suspense>
-        <CookieConsentBanner />
+        {/* Omit the analytics client and SDK entirely when it is not configured. */}
+        {process.env.NEXT_PUBLIC_POSTHOG_KEY?.trim() && (
+          <Suspense fallback={null}>
+            <OptionalAnalytics />
+          </Suspense>
+        )}
+        <CookieConsentBanner
+          initialChoice={parseConsentCookie(requestHeaders.get("cookie") ?? "")}
+        />
       </body>
     </html>
   );

@@ -22,10 +22,10 @@ export default function CTASection() {
             Bring it all into flow.
           </p>
           <div className={styles.actions}>
-            <Link href="/auth/sign-up" className={styles.primaryButton}>
+            <Link prefetch={false} href="/auth/sign-up" className={styles.primaryButton}>
               Find your flow
             </Link>
-            <Link href="/contact" className={styles.secondaryButton}>
+            <Link prefetch={false} href="/contact" className={styles.secondaryButton}>
               Talk to our team
             </Link>
           </div>

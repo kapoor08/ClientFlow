@@ -46,8 +46,11 @@ export default function WorkflowSection() {
     () => Number(storyRef.current?.dataset.activeStep ?? 0),
     () => 0,
   );
+  const previousStep = useRef(activeStep);
   useGSAP(
     () => {
+      if (previousStep.current === activeStep) return;
+      previousStep.current = activeStep;
       const media = gsap.matchMedia();
       media.add(
         {

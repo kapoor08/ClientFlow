@@ -2051,6 +2051,10 @@
   }
 }
 @media (max-width: 700px) {
+  .landing > section:not(:first-child) {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 700px;
+  }
   .container {
     width: calc(100% - 36px);
   }
@@ -2116,9 +2120,7 @@
     left: calc(50% - 350px);
   }
   .backdropWord {
-    font-size: 100px;
-    top: -36px;
-    left: 15px;
+    display: none;
   }
   .floatingReview {
     top: 15px;

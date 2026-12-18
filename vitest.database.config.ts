@@ -6,6 +6,7 @@ import path from "node:path";
 export default defineConfig({
   test: {
     environment: "node",
+    env: { STRIPE_PLAN_ENCRYPTION_KEY: "11".repeat(32) },
     include: ["tests/database/*.test.ts"],
     setupFiles: ["tests/database/setup.ts"],
     pool: "forks",

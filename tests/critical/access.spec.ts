@@ -1,4 +1,5 @@
 import { test, expect, type BrowserContext } from "@playwright/test";
+import { completePlatformMfa } from "./helpers/platform-mfa";
 const password = "Gate-Fixture-Password1!";
 const base = "http://127.0.0.1:3187";
 let caller = 10;
@@ -17,6 +18,7 @@ async function login(context: BrowserContext, role: string) {
     headers: { Origin: base },
   });
   expect(response.status(), `sign-in ${role}`).toBe(200);
+  if (role === "platform") await completePlatformMfa(context);
   await context.addCookies([
     {
       name: "active_org_id",
