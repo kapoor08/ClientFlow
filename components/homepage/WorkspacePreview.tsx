@@ -1,8 +1,8 @@
 "use client";
 
 import { useRef, useState, type KeyboardEvent } from "react";
-import { useGSAP } from "@gsap/react";
-import gsap from "gsap";
+import { useDesktopGsap } from "@/hooks/use-desktop-gsap";
+
 import { useDesktopScrollTrigger } from "@/hooks/use-desktop-scroll-trigger";
 import {
   Check,
@@ -17,8 +17,6 @@ import {
 } from "lucide-react";
 import styles from "./Landing.module.css";
 import RollingNumber from "./RollingNumber";
-
-gsap.registerPlugin(useGSAP);
 
 const tabs = [
   { name: "Overview", icon: LayoutDashboard },
@@ -101,8 +99,8 @@ export default function WorkspacePreview() {
   const [active, setActive] = useState<Tab>("Overview");
   const panel = useRef<HTMLDivElement>(null);
   const scrollTrigger = useDesktopScrollTrigger();
-  useGSAP(
-    () => {
+  useDesktopGsap(
+    (gsap) => {
       if (!scrollTrigger) return;
       const media = gsap.matchMedia();
       media.add("(min-width: 1000px) and (prefers-reduced-motion: no-preference)", () => {

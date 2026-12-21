@@ -1,8 +1,8 @@
 "use client";
 
 import { useRef } from "react";
-import { useGSAP } from "@gsap/react";
-import gsap from "gsap";
+import { useDesktopGsap } from "@/hooks/use-desktop-gsap";
+
 import { refreshDesktopScrollTrigger } from "@/hooks/use-desktop-scroll-trigger";
 import Link from "next/link";
 import { Plus } from "lucide-react";
@@ -41,12 +41,10 @@ const questions = [
   },
 ];
 
-gsap.registerPlugin(useGSAP);
-
 export default function FAQSection() {
   const root = useRef<HTMLElement>(null);
-  useGSAP(
-    (_, contextSafe) => {
+  useDesktopGsap(
+    (gsap, contextSafe) => {
       const media = gsap.matchMedia();
       media.add("(prefers-reduced-motion: no-preference)", () => {
         const cleanups = Array.from(root.current?.querySelectorAll("details") ?? [], (details) => {

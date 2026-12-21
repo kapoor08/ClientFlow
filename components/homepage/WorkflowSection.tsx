@@ -1,13 +1,9 @@
 "use client";
 
 import { useCallback, useRef, useSyncExternalStore, type KeyboardEvent } from "react";
-import { useGSAP } from "@gsap/react";
-import gsap from "gsap";
 import { Check, CheckCheck, ClipboardList, FolderKanban, Receipt, Users } from "lucide-react";
 import styles from "./Landing.module.css";
 import RollingNumber from "./RollingNumber";
-
-gsap.registerPlugin(useGSAP);
 
 const steps = [
   {
@@ -46,35 +42,6 @@ export default function WorkflowSection() {
     () => Number(storyRef.current?.dataset.activeStep ?? 0),
     () => 0,
   );
-  const previousStep = useRef(activeStep);
-  useGSAP(
-    () => {
-      if (previousStep.current === activeStep) return;
-      previousStep.current = activeStep;
-      const media = gsap.matchMedia();
-      media.add(
-        {
-          compact: "(max-width: 999px), (max-height: 719px)",
-          reduce: "(prefers-reduced-motion: reduce)",
-        },
-        (context) => {
-          if (!context.conditions?.compact || context.conditions?.reduce) return;
-          const panel = storyRef.current?.querySelector(`[data-story-panel][data-selected="true"]`);
-          if (panel)
-            gsap.from(panel, {
-              autoAlpha: 0,
-              y: 16,
-              duration: 0.42,
-              ease: "power3.out",
-              clearProps: "opacity,visibility,transform",
-            });
-        },
-      );
-      return () => media.revert();
-    },
-    { scope: storyRef, dependencies: [activeStep], revertOnUpdate: true },
-  );
-
   function chooseStep(index: number) {
     const story = storyRef.current;
     if (!story) return;

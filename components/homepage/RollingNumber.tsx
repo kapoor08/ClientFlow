@@ -1,13 +1,12 @@
 "use client";
 
 import { useRef, useSyncExternalStore } from "react";
-import { useGSAP } from "@gsap/react";
-import gsap from "gsap";
+import { useDesktopGsap } from "@/hooks/use-desktop-gsap";
+import type gsap from "gsap";
 import styles from "./RollingNumber.module.css";
 
-gsap.registerPlugin(useGSAP);
-
-const reelMedia = "(min-width: 1000px) and (prefers-reduced-motion: no-preference)";
+const reelMedia =
+  "(min-width: 1000px) and (min-height: 720px) and (prefers-reduced-motion: no-preference)";
 function subscribeReels(changed: () => void) {
   const media = window.matchMedia(reelMedia);
   media.addEventListener("change", changed);
@@ -27,8 +26,8 @@ function Reels({ value, active = true, fractionClassName }: Props) {
   const root = useRef<HTMLSpanElement>(null);
   const formatted = String(value);
   const animated = useSyncExternalStore(subscribeReels, reelsEnabled, staticReels);
-  useGSAP(
-    (_, contextSafe) => {
+  useDesktopGsap(
+    (gsap, contextSafe) => {
       const element = root.current;
       if (!element || !active || !animated) return;
       const media = gsap.matchMedia();

@@ -55,9 +55,15 @@ describe("CF-078 real electron-builder artifact expansion", () => {
     expect(workflow.jobs.package["runs-on"]).toBe("${{ matrix.runner }}");
     expect(workflow.jobs.package.strategy.matrix.include).toEqual([
       { arch: "x64", runner: "macos-15-intel" },
-      { arch: "arm64", runner: "macos-15" },
+      { arch: "arm64", runner: "macos-15-intel" },
     ]);
     expect(workflow.permissions).toEqual({ contents: "read" });
+    expect(builder.files).toContain("!node_modules/**/*");
+    expect(
+      workflow.jobs.package.steps.find((step: { run?: string }) =>
+        step.run?.startsWith("npx electron-builder"),
+      ).run,
+    ).toContain("--config.npmRebuild=false");
     expect(workflow.on.push.branches).toEqual(["codex/cf-078-native-verification-*"]);
     expect(
       workflow.jobs.package.steps.some((step: { run?: string }) =>

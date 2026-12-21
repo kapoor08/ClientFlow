@@ -1,13 +1,11 @@
 "use client";
 
 import { useRef, useState, type ReactNode } from "react";
-import { useGSAP } from "@gsap/react";
-import gsap from "gsap";
+import { useDesktopGsap } from "@/hooks/use-desktop-gsap";
+import type gsap from "gsap";
 import { useDesktopScrollTrigger } from "@/hooks/use-desktop-scroll-trigger";
 import { Pause, Play } from "lucide-react";
 import styles from "./Landing.module.css";
-
-gsap.registerPlugin(useGSAP);
 
 export default function LandingMotion({ children }: { children: ReactNode }) {
   const root = useRef<HTMLDivElement>(null);
@@ -17,8 +15,8 @@ export default function LandingMotion({ children }: { children: ReactNode }) {
   const [paused, setPaused] = useState(false);
   const ScrollTrigger = useDesktopScrollTrigger();
 
-  useGSAP(
-    () => {
+  useDesktopGsap(
+    (gsap) => {
       if (!ScrollTrigger) return;
       const media = gsap.matchMedia();
       const container = root.current;

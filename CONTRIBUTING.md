@@ -186,7 +186,9 @@ The mobile homepage keeps
 the hero and preview static and defers layout below the hero. Its pricing query
 has a separate Suspense boundary, and Geist has an explicit font preload and
 optional font display to avoid late text repaints. ScrollTrigger loads only for
-eligible desktop motion. Number widgets send plain server/mobile values and mount reel
+eligible desktop motion. The GSAP engine itself also loads only for eligible desktop
+viewports; compact FAQ and workflow interactions keep their native/static behavior.
+Number widgets send plain server/mobile values and mount reel
 markup only for desktop motion. The consent banner's initial choice comes from
 the request cookie so first-visit text is present before hydration. The analytics
 SDK loads only with a configured public key and analytics consent. Keep the mobile performance budgets and
@@ -207,10 +209,17 @@ suites; database clients, schemas, SQL results and domain services cannot be moc
 The session entry-point inventory includes the platform page guard, denied-access
 screen and MFA enrollment page with their distinct reviewed purposes.
 
-macOS artifact jobs use `macos-15-intel` for x64 and `macos-15` for arm64. An empty
-job with “not acquired by Runner” is a GitHub capacity failure, not an application
-build error. Retry the affected job after capacity recovers; increasing its execution
-timeout does not fix a failure to acquire a runner.
+macOS artifact verification jobs use `macos-15-intel` for both targets to avoid
+the ARM hosted-runner acquisition failures. The thin shell ships no native addons;
+electron-builder packages the requested Electron architecture, and the macOS verifier
+mounts each DMG and requires the matching `lipo` architecture. This verifies ARM
+packaging on Intel, not execution on Apple Silicon. Native ARM runtime testing remains
+a separate release check. This validation workflow skips rebuilding excluded web-app
+native dependencies. Increasing a job timeout does not fix runner acquisition.
+
+Quality artifacts explicitly include the allowlisted reports under `.lighthouseci`.
+Hidden-directory uploads must remain enabled there so failures retain individual
+Lighthouse JSON/HTML reports as well as the policy summary.
 
 CI also provisions disposable PostgreSQL 17 for migration execution and real-client database regressions. Run `npm run typecheck:transactions` for these test types. The [real-client database guide](docs/DATABASE_TRANSACTIONS.md#real-client-database-gate-cf-084) documents the opt-in runner, local service prerequisites and evidence limits; unit-test DB aliases do not apply to that suite.
 

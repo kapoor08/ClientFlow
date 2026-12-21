@@ -116,6 +116,16 @@ describe("CF-092 repeated public quality measurements", () => {
       "npm exec --yes --package=@lhci/cli@0.16.1 -- lhci assert --config=./.lighthouserc.cjs",
     ]);
     expect(collect.run).not.toContain("upload");
+    const evidence = job.steps.find((step: { uses?: string }) =>
+      step.uses?.startsWith("actions/upload-artifact@"),
+    );
+    expect(evidence.with["include-hidden-files"]).toBe(true);
+    expect(evidence.with.path.trim().split("\n")).toEqual([
+      ".lighthouseci/lhr-*.json",
+      ".lighthouseci/lhr-*.html",
+      ".lighthouseci/assertion-results.json",
+      "test-results/quality/${{ matrix.profile }}-policy.json",
+    ]);
     expect(JSON.stringify(job)).not.toContain("secrets.");
     expect(JSON.stringify(job)).not.toContain("|| true");
     const main = load(readFileSync(".github/workflows/ci.yml", "utf8"));
