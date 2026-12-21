@@ -18,7 +18,7 @@ function permittedAction(file: string): string | undefined {
     file.startsWith("app/api/admin/") ||
     file.startsWith("app/admin/") ||
     file.startsWith("server/actions/admin/") ||
-    file === "server/auth/admin-guard.ts"
+    ["server/auth/admin-guard.ts", "server/auth/admin-page.ts"].includes(file)
   )
     return "platform-admin";
   if (
@@ -27,11 +27,14 @@ function permittedAction(file: string): string | undefined {
     file.startsWith("app/invite/") ||
     [
       "app/ip-blocked/page.tsx",
+      "app/unauthorized.tsx",
       "app/desktop/return-prep/route.ts",
       "server/organization-settings.ts",
     ].includes(file)
   )
     return "authentication";
+  // This page permits MFA enrollment/proof only; it cannot run admin mutations.
+  if (file === "app/account/security/page.tsx") return "platform-security";
   if (
     file.startsWith("app/(onboarding)/") ||
     ["app/plans/page.tsx", "server/actions/onboarding.ts"].includes(file)

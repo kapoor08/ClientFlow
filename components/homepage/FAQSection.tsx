@@ -1,9 +1,9 @@
 "use client";
 
 import { useRef } from "react";
-import { useGSAP } from "@gsap/react";
-import gsap from "gsap";
-import { ScrollTrigger } from "gsap/ScrollTrigger";
+import { useDesktopGsap } from "@/hooks/use-desktop-gsap";
+
+import { refreshDesktopScrollTrigger } from "@/hooks/use-desktop-scroll-trigger";
 import Link from "next/link";
 import { Plus } from "lucide-react";
 import styles from "./Landing.module.css";
@@ -41,12 +41,10 @@ const questions = [
   },
 ];
 
-gsap.registerPlugin(useGSAP, ScrollTrigger);
-
 export default function FAQSection() {
   const root = useRef<HTMLElement>(null);
-  useGSAP(
-    (_, contextSafe) => {
+  useDesktopGsap(
+    (gsap, contextSafe) => {
       const media = gsap.matchMedia();
       media.add("(prefers-reduced-motion: no-preference)", () => {
         const cleanups = Array.from(root.current?.querySelectorAll("details") ?? [], (details) => {
@@ -73,7 +71,7 @@ export default function FAQSection() {
                   details.open = opening;
                   delete details.dataset.expanded;
                   gsap.set(answer, { clearProps: "height,opacity" });
-                  ScrollTrigger.refresh();
+                  refreshDesktopScrollTrigger();
                 },
               },
             );
@@ -111,7 +109,9 @@ export default function FAQSection() {
           <p>
             Curious about something else?
             <br />
-            <Link href="/contact">We’re happy to help.</Link>
+            <Link prefetch={false} href="/contact">
+              We’re happy to help.
+            </Link>
           </p>
         </div>
         <div className={styles.faqList}>

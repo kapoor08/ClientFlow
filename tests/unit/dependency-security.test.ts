@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import {
   evaluateAudit,
@@ -18,6 +18,26 @@ const { load } = createRequire(import.meta.url)("js-yaml");
 const now = new Date("2026-12-08T12:00:00Z");
 const lock = { lockfileVersion: 3 };
 const emptyPolicy = { version: 1, exceptions: [] };
+
+describe("browser runner compatibility", () => {
+  it("keeps browser jobs on the supported Ubuntu release instead of a moving alias", () => {
+    const ci = load(readFileSync(".github/workflows/ci.yml", "utf8"));
+    const quality = load(readFileSync(".github/workflows/lighthouse.yml", "utf8"));
+    for (const job of [
+      ci.jobs["critical-browser"],
+      ci.jobs["production-csp-browser"],
+      quality.jobs.lighthouse,
+    ]) {
+      expect(job["runs-on"]).toBe("ubuntu-24.04");
+    }
+    for (const name of ["critical-browser", "production-csp-browser"]) {
+      expect(ci.jobs[name].steps).toContainEqual({
+        run: "npx playwright install --with-deps chromium",
+        "timeout-minutes": 5,
+      });
+    }
+  });
+});
 const registry = {
   version: 1,
   entries: [{ package: "tar", owner: "maintainer", tracking: "issue/1", firstSeen: "2026-12-08" }],
@@ -191,6 +211,34 @@ describe("CF-090 dependency policy", () => {
 });
 
 describe("CF-090 immutable workflow references", () => {
+  it("runs the shared CI on every branch and pins the resolver before every clean install", () => {
+    const ci = load(readFileSync(".github/workflows/ci.yml", "utf8"));
+    expect(ci.on.push.branches).toEqual(["**"]);
+    expect(ci.on).toHaveProperty("pull_request");
+    expect(ci.on.pull_request?.branches).toBeUndefined();
+    expect(ci.on).toHaveProperty("workflow_dispatch");
+    for (const file of readdirSync(".github/workflows").filter((file) => file.endsWith(".yml"))) {
+      const workflow = load(readFileSync(`.github/workflows/${file}`, "utf8"));
+      for (const job of Object.values(workflow.jobs) as Array<{
+        steps?: Array<{ run?: string; uses?: string; with?: Record<string, unknown> }>;
+      }>) {
+        const steps = job.steps ?? [];
+        const installs = steps.flatMap((step, index) =>
+          /^npm ci(?:\s|$)/.test(step.run ?? "") ? [index] : [],
+        );
+        for (const install of installs) {
+          const setup = steps.findIndex((step) => step.uses?.startsWith("actions/setup-node@"));
+          const resolver = steps.findIndex(
+            (step) => step.run === "npm install --global npm@11.13.0",
+          );
+          expect(setup, `${file} node setup`).toBeGreaterThanOrEqual(0);
+          expect(steps[setup].with?.["node-version"], `${file} node version`).toBe("24.17.0");
+          expect(resolver, `${file} npm setup`).toBeGreaterThan(setup);
+          expect(install, `${file} installation order`).toBeGreaterThan(resolver);
+        }
+      }
+    }
+  });
   it.each(["success", "failure", "cancelled", "skipped", ""])(
     "makes the existing required check fail closed for security result %s",
     (result) => {

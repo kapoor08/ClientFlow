@@ -1,13 +1,11 @@
 "use client";
 
 import { useRef, useState, type ReactNode } from "react";
-import { useGSAP } from "@gsap/react";
-import gsap from "gsap";
-import { ScrollTrigger } from "gsap/ScrollTrigger";
+import { useDesktopGsap } from "@/hooks/use-desktop-gsap";
+import type gsap from "gsap";
+import { useDesktopScrollTrigger } from "@/hooks/use-desktop-scroll-trigger";
 import { Pause, Play } from "lucide-react";
 import styles from "./Landing.module.css";
-
-gsap.registerPlugin(useGSAP, ScrollTrigger);
 
 export default function LandingMotion({ children }: { children: ReactNode }) {
   const root = useRef<HTMLDivElement>(null);
@@ -15,9 +13,11 @@ export default function LandingMotion({ children }: { children: ReactNode }) {
   const pausedRef = useRef(false);
   const typingPlayed = useRef(false);
   const [paused, setPaused] = useState(false);
+  const ScrollTrigger = useDesktopScrollTrigger();
 
-  useGSAP(
-    () => {
+  useDesktopGsap(
+    (gsap) => {
+      if (!ScrollTrigger) return;
       const media = gsap.matchMedia();
       const container = root.current;
       media.add(
@@ -28,7 +28,9 @@ export default function LandingMotion({ children }: { children: ReactNode }) {
           reduce: "(prefers-reduced-motion: reduce)",
         },
         (context) => {
-          if (context.conditions?.reduce) return;
+          // Preserve the server-painted mobile hero: hiding it at hydration
+          // postpones LCP until JavaScript and the intro animation finish.
+          if (context.conditions?.reduce || !context.conditions?.desktop) return;
           const select = gsap.utils.selector(root);
           const intro = gsap.timeline({ defaults: { ease: "power3.out" } });
           intro
@@ -303,7 +305,7 @@ export default function LandingMotion({ children }: { children: ReactNode }) {
         container?.removeAttribute("data-motion-ready");
       };
     },
-    { scope: root },
+    { scope: root, dependencies: [ScrollTrigger] },
   );
 
   function toggleAmbient() {

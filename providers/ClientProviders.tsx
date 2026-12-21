@@ -3,7 +3,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { purgeLegacySearchHistory } from "@/core/search/history";
 import type { ReactNode } from "react";
-import { QueryProvider } from "./QueryProvider";
+import { QueryProvider } from "./RootQueryProvider";
 import { reloadDocument } from "@/core/infrastructure/document-navigation";
 import {
   subscribeQueryTransition,

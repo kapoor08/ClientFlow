@@ -52,8 +52,18 @@ describe("CF-078 real electron-builder artifact expansion", () => {
   });
   it("keeps native verification jobs for both DMGs without publishing", () => {
     const workflow = load(readFileSync(".github/workflows/desktop-macos-artifacts.yml", "utf8"));
-    expect(workflow.jobs.package.strategy.matrix.arch).toEqual(["x64", "arm64"]);
+    expect(workflow.jobs.package["runs-on"]).toBe("${{ matrix.runner }}");
+    expect(workflow.jobs.package.strategy.matrix.include).toEqual([
+      { arch: "x64", runner: "macos-15-intel" },
+      { arch: "arm64", runner: "macos-15-intel" },
+    ]);
     expect(workflow.permissions).toEqual({ contents: "read" });
+    expect(builder.files).toContain("!node_modules/**/*");
+    expect(
+      workflow.jobs.package.steps.find((step: { run?: string }) =>
+        step.run?.startsWith("npx electron-builder"),
+      ).run,
+    ).toContain("--config.npmRebuild=false");
     expect(workflow.on.push.branches).toEqual(["codex/cf-078-native-verification-*"]);
     expect(
       workflow.jobs.package.steps.some((step: { run?: string }) =>

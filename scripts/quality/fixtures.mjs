@@ -4,7 +4,7 @@ export function fixtureReports(profile, time = new Date()) {
   const config = policy.configuration(profile);
   return policy.routes.flatMap((route) =>
     [0, 1, 2].map((run) => ({
-      lighthouseVersion: "12.6.0",
+      lighthouseVersion: policy.lighthouseVersion,
       requestedUrl: policy.origin + route,
       finalDisplayedUrl: policy.origin + route,
       fetchTime: new Date(time.getTime() - run * 1000).toISOString(),

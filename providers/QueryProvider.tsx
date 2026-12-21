@@ -1,9 +1,8 @@
 "use client";
 
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useState } from "react";
+import { QueryProvider } from "./RootQueryProvider";
+import { type ReactNode, useEffect } from "react";
 import {
-  registerQueryClient,
   beginQueryTransition,
   queryTransitionSnapshot,
 } from "@/core/infrastructure/query-transition";
@@ -17,29 +16,7 @@ import { getDocumentWorkspaceId } from "@/core/infrastructure/workspace-fetch";
  * client's cache. Keep policy changes here so all scopes share the defaults.
  */
 
-export function QueryProvider({ children }: { children: ReactNode }) {
-  const [queryClient] = useState(
-    () =>
-      new QueryClient({
-        defaultOptions: {
-          queries: {
-            // Preserve the root provider's one-minute freshness policy.
-            staleTime: 60 * 1000,
-            // Retry failed requests 1 time
-            retry: 1,
-            refetchOnWindowFocus: false,
-          },
-          mutations: {
-            // Retry failed mutations 0 times (don't retry by default)
-            retry: 0,
-          },
-        },
-      }),
-  );
-
-  useEffect(() => registerQueryClient(queryClient), [queryClient]);
-  return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
-}
+export { QueryProvider };
 
 export type QueryIdentity = { userId: string; sessionId: string; organizationId?: string };
 export function queryIdentityKey(identity: QueryIdentity) {

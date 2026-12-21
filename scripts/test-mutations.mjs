@@ -9,7 +9,7 @@ export const mutations = {
     to: "return 1 + Number(",
   },
   "api-key-hash": {
-    source: "server/auth/api-key-auth.ts",
+    source: "lib/auth/api-key-hash.ts",
     test: "tests/unit/api-key-auth.test.ts",
     name: "binds the production SHA-256 digest",
     from: 'createHash("sha256")',

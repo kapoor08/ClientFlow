@@ -1,4 +1,5 @@
 const origin = "http://127.0.0.1:3187";
+const lighthouseVersion = "13.6.0";
 const routes = ["/", "/pricing", "/features", "/about", "/contact"];
 const profiles = {
   desktop: { performance: 0.85, fcp: 2000, lcp: 2500, tbt: 300 },
@@ -64,4 +65,13 @@ function configuration(profile) {
     },
   };
 }
-module.exports = { origin, routes, profiles, categories, metrics, requiredAudits, configuration };
+module.exports = {
+  origin,
+  lighthouseVersion,
+  routes,
+  profiles,
+  categories,
+  metrics,
+  requiredAudits,
+  configuration,
+};

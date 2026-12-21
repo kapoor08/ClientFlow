@@ -5,6 +5,10 @@ import { fileURLToPath } from "node:url";
 import { mutations } from "./test-mutations.mjs";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export async function checkTestMutations() {
+  for (const [name, probe] of Object.entries(mutations)) {
+    if (!readFileSync(join(root, probe.source), "utf8").includes(probe.from))
+      throw new Error(`Production mutation ${name} source anchor moved; review its target.`);
+  }
   mkdirSync(join(root, "test-results"), { recursive: true });
   const directory = mkdtempSync(join(root, "test-results/cf085-mutations-"));
   async function run(name) {

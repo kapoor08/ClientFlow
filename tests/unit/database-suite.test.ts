@@ -9,6 +9,7 @@ import {
   readFixturePayload,
 } from "../../scripts/database-tests/http-gateway.mjs";
 import { fixtureHttpEndpoint } from "../../scripts/database-tests/target.mjs";
+import { databaseMockViolations } from "../../scripts/database-tests/mock-policy.mjs";
 const require = createRequire(import.meta.url);
 const { load } = require("js-yaml");
 describe("CF-084 database suite separation", () => {
@@ -85,9 +86,34 @@ describe("CF-084 database suite separation", () => {
     expect(config.test?.include).toEqual(["tests/database/*.test.ts"]);
     for (const file of readdirSync("tests/database").filter((name) => name.endsWith(".ts"))) {
       const source = readFileSync(`tests/database/${file}`, "utf8");
-      expect(source).not.toMatch(/\b(?:vi|vitest)\s*\.\s*(?:mock|doMock|spyOn)\s*\(/);
+      expect(databaseMockViolations(file, source)).toEqual([]);
       expect(source).not.toContain("transaction-harness");
     }
+  });
+  it("rejects database/domain replacements even in a reviewed boundary-fixture suite", () => {
+    for (const file of ["application-adapter.test.ts", "admin-audit-feed.test.ts"]) {
+      for (const target of [
+        "@/server/db/client",
+        "@/db/schema",
+        "@/server/admin/audit-logs",
+        "@/server/auth/session",
+      ])
+        expect(
+          databaseMockViolations(file, `vi.mock(${JSON.stringify(target)}, () => ({}));`).length,
+        ).toBe(file === "admin-audit-feed.test.ts" && target === "@/server/auth/session" ? 0 : 1);
+    }
+    expect(
+      databaseMockViolations("admin-audit-feed.test.ts", 'vi.spyOn(db, "execute");'),
+    ).toHaveLength(1);
+    expect(
+      databaseMockViolations("admin-audit-feed.test.ts", 'vi . mock("@/server/db/client");'),
+    ).toHaveLength(1);
+    expect(
+      databaseMockViolations("admin-audit-feed.test.ts", "vi.mock(variable, () => ({}));"),
+    ).toHaveLength(1);
+    expect(
+      databaseMockViolations("admin-audit-feed.test.ts", '// vi.mock("not executable")'),
+    ).toEqual([]);
   });
   it("requires opt-in and cannot select a target from application credentials", () => {
     expect(() => databaseTestPort({ DATABASE_URL: "postgres://production.invalid/app" })).toThrow(

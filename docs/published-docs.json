@@ -9,6 +9,18 @@
     "CHANGELOG.md"
   ],
   "maintained": [
+    "docs/ADMIN_ORGANIZATION_DETAIL.md",
+    "docs/ADMIN_PLAN_FILTERS.md",
+    "docs/ADMIN_TIME_RENDERING.md",
+    "docs/PLATFORM_ACCESS_REPAIR.md",
+    "docs/PLATFORM_ACCOUNT_SECURITY.md",
+    "docs/PLATFORM_ADMIN_BOOTSTRAP.md",
+    "docs/PLATFORM_AUDIT_FEED.md",
+    "docs/PLATFORM_REVENUE_METRICS.md",
+    "docs/STATUS_PROBE_DIAGNOSTICS.md",
+    "docs/STATUS_PROBE_SECURITY.md",
+    "docs/SUBSCRIPTION_RECOVERY.md",
+    "docs/STRIPE_PLAN_SETUP.md",
     "docs/ACCOUNT_ERASURE.md",
     "docs/ACCOUNT_LIFECYCLE_POLICY.md",
     "docs/API_ERROR_CONTRACT.md",

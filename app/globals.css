@@ -14,6 +14,18 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+@font-face {
+  font-family: "Geist Sans";
+  src: url("/fonts/GeistSans.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: optional;
+}
+
+.font-geist-sans {
+  --font-geist-sans: "Geist Sans", "Segoe UI", sans-serif;
+}
+
 :root {
   --cf-brand-900: 207 75% 17%; /* Tailwind sky-950 */
   --cf-brand-700: 207 73% 27%; /* Tailwind sky-800 */

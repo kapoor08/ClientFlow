@@ -1,10 +1,14 @@
 import { Client } from "@neondatabase/serverless";
 import { hashPassword, symmetricEncrypt } from "better-auth/crypto";
 import { createHash } from "node:crypto";
+import { seedAdminCollections } from "./seed-admin-collections.mjs";
 export const password = "Gate-Fixture-Password1!";
 export const apiKey = "cf_gate_fixture_key_only";
 export const platformTotpSecret = "disposable-platform-totp-secret-only";
-export async function seedCriticalDatabase(databaseUrl, { platformMfaSecret } = {}) {
+export async function seedCriticalDatabase(
+  databaseUrl,
+  { platformMfaSecret, adminCollections = false } = {},
+) {
   const client = new Client(databaseUrl);
   await client.connect();
   try {
@@ -72,6 +76,7 @@ export async function seedCriticalDatabase(databaseUrl, { platformMfaSecret } = 
       "ip",
       "expired",
       "fresh",
+      "onboarding",
       "suspended",
       "platform",
       "platform-enroll",
@@ -97,10 +102,12 @@ export async function seedCriticalDatabase(databaseUrl, { platformMfaSecret } = 
         "insert into account(id,account_id,provider_id,user_id,password,updated_at) values($1,$2,'credential',$2,$3,now())",
         [`gate-account-${name}`, id, hash],
       );
-      await client.query(
-        "insert into organization_memberships(id,organization_id,user_id,role_id,status) values($1,$2,$3,$4,'active')",
-        [`gate-member-${name}`, `gate-org-${tenant}`, id, `gate-role-${role}`],
-      );
+      if (name !== "onboarding") {
+        await client.query(
+          "insert into organization_memberships(id,organization_id,user_id,role_id,status) values($1,$2,$3,$4,'active')",
+          [`gate-member-${name}`, `gate-org-${tenant}`, id, `gate-role-${role}`],
+        );
+      }
     }
     if (platformMfaSecret) {
       await client.query(
@@ -189,6 +196,7 @@ export async function seedCriticalDatabase(databaseUrl, { platformMfaSecret } = 
     await client.query(
       "INSERT INTO status_check_results(id,component_id,success,http_status,latency_ms,error) VALUES('gate-diagnostic-check','gate-diagnostic-api',false,401,136,'legacy-error-po019-private-token')",
     );
+    if (adminCollections) await seedAdminCollections(client);
     await client.query("COMMIT");
   } catch (error) {
     await client.query("ROLLBACK");

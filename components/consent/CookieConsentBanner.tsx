@@ -5,7 +5,12 @@ import { usePathname } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import { CONSENT_OPEN_SETTINGS_EVENT, readConsent, writeConsent } from "@/lib/consent";
+import {
+  CONSENT_OPEN_SETTINGS_EVENT,
+  readConsent,
+  writeConsent,
+  type ConsentChoice,
+} from "@/lib/consent";
 
 /**
  * GDPR / ePrivacy cookie consent banner.
@@ -17,13 +22,13 @@ import { CONSENT_OPEN_SETTINGS_EVENT, readConsent, writeConsent } from "@/lib/co
  * Re-openable by dispatching the `cf:consent-open` event - see
  * `openConsentSettings()` in `@/lib/consent`.
  */
-export function CookieConsentBanner() {
+export function CookieConsentBanner({ initialChoice }: { initialChoice?: ConsentChoice | null }) {
   const home = usePathname() === "/";
-  const [mounted, setMounted] = useState(false);
-  const [visible, setVisible] = useState(false);
+  const [mounted, setMounted] = useState(initialChoice !== undefined);
+  const [visible, setVisible] = useState(initialChoice === null);
   const [showDetails, setShowDetails] = useState(false);
-  const [analytics, setAnalytics] = useState(false);
-  const [marketing, setMarketing] = useState(false);
+  const [analytics, setAnalytics] = useState(initialChoice?.analytics ?? false);
+  const [marketing, setMarketing] = useState(initialChoice?.marketing ?? false);
 
   useEffect(() => {
     // Mount + initial-state hydration. setState-in-effect is the canonical
@@ -32,9 +37,8 @@ export function CookieConsentBanner() {
     /* eslint-disable react-hooks/set-state-in-effect */
     setMounted(true);
     const existing = readConsent();
-    if (!existing) {
-      setVisible(true);
-    } else {
+    setVisible(!existing);
+    if (existing) {
       setAnalytics(existing.analytics);
       setMarketing(existing.marketing);
     }
@@ -100,7 +104,11 @@ export function CookieConsentBanner() {
             <p id="cookie-consent-body" className="text-muted-foreground mt-1 text-sm">
               Essential cookies keep you signed in and the app working. With your consent, we&apos;d
               also like to use analytics and marketing cookies. See our{" "}
-              <Link href="/legal/cookies" className="text-foreground underline underline-offset-2">
+              <Link
+                prefetch={false}
+                href="/legal/cookies"
+                className="text-foreground underline underline-offset-2"
+              >
                 Cookie Policy
               </Link>
               .

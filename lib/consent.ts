@@ -31,8 +31,13 @@ function isBrowser(): boolean {
 
 export function readConsent(): ConsentChoice | null {
   if (!isBrowser()) return null;
-  const raw = document.cookie
-    .split("; ")
+  return parseConsentCookie(document.cookie);
+}
+
+export function parseConsentCookie(cookie: string): ConsentChoice | null {
+  const raw = cookie
+    .split(";")
+    .map((part) => part.trim())
     .find((c) => c.startsWith(`${CONSENT_COOKIE}=`))
     ?.split("=")[1];
   if (!raw) return null;

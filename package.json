@@ -2,6 +2,7 @@
   "name": "clientflow",
   "version": "0.1.0",
   "private": true,
+  "packageManager": "npm@11.13.0",
   "main": "desktop/dist/desktop/main.js",
   "scripts": {
     "dev": "next dev --webpack",
@@ -148,6 +149,9 @@
     "zod": "^4.6.7"
   },
   "overrides": {
+    "node-gyp": "^13.2.0",
+    "tar@>=7 <8": "^8.1.9",
+    "semver@>=7 <8": "^7.8.6",
     "@opentelemetry/auto-instrumentations-node": "^0.80.0",
     "brace-expansion@1": "^1.1.22",
     "gaxios": {
@@ -167,7 +171,7 @@
     "@commitlint/cli": "^19.5.0",
     "@commitlint/config-conventional": "^19.5.0",
     "@next/bundle-analyzer": "^16.4.6",
-    "@playwright/test": "^1.58.2",
+    "@playwright/test": "1.60.0",
     "@tailwindcss/postcss": "^4",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.2",

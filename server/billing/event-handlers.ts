@@ -1,10 +1,11 @@
 import type { BillingEventPlan } from "./event-plan";
+import { findPlanByStripePriceId } from "./plan-price-lookup";
 import { stageProviderInvoice } from "./provider-invoice";
 import { DeferredBillingEvent } from "./event-ordering";
 import "server-only";
 
 import type Stripe from "stripe";
-import { and, count, eq, or, sql } from "drizzle-orm";
+import { and, count, eq, sql } from "drizzle-orm";
 import { stripe, withStripeBreaker } from "@/server/third-party/stripe";
 import { db } from "@/server/db/client";
 import {
@@ -101,15 +102,15 @@ async function upsertSubscriptionFromStripe(
   const organizationId = existing?.organizationId ?? stripeSub.metadata?.organizationId;
   if (!organizationId) throw new DeferredBillingEvent();
   const priceId = stripeSub.items.data[0]?.price?.id;
-  const [plan] = await db
-    .select({ id: plans.id })
-    .from(plans)
-    .where(
-      priceId
-        ? or(eq(plans.stripeMonthlyPriceId, priceId), eq(plans.stripeYearlyPriceId, priceId))
-        : eq(plans.code, stripeSub.metadata?.planCode ?? ""),
-    )
-    .limit(1);
+  const plan = priceId
+    ? await findPlanByStripePriceId(priceId)
+    : (
+        await db
+          .select({ id: plans.id })
+          .from(plans)
+          .where(eq(plans.code, stripeSub.metadata?.planCode ?? ""))
+          .limit(1)
+      )[0];
   if (!plan) throw new DeferredBillingEvent();
   const { periodStart, periodEnd, trialEnd } = getSubscriptionPeriod(stripeSub);
   const subscriptionId = existing?.id ?? createId();
@@ -237,16 +238,7 @@ async function handleSubscriptionUpdated(stripeSub: Stripe.Subscription, work: B
         storedPlan?.stripeMonthlyPriceId === newPriceId ||
         storedPlan?.stripeYearlyPriceId === newPriceId;
       if (storedPlan && !isSamePlan) {
-        const [newPlan] = await db
-          .select({ code: plans.code })
-          .from(plans)
-          .where(
-            or(
-              eq(plans.stripeMonthlyPriceId, newPriceId),
-              eq(plans.stripeYearlyPriceId, newPriceId),
-            ),
-          )
-          .limit(1);
+        const newPlan = await findPlanByStripePriceId(newPriceId);
         work.effects.push({
           kind: "analytics",
           input: {
@@ -256,7 +248,6 @@ async function handleSubscriptionUpdated(stripeSub: Stripe.Subscription, work: B
               organizationId: existingSub.organizationId,
               fromPlanCode: storedPlan.code,
               toPlanCode: newPlan?.code ?? "unknown",
-              stripePriceId: newPriceId,
             },
           },
         });

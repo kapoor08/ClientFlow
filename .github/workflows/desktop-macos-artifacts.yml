@@ -20,12 +20,18 @@ permissions:
 jobs:
   package:
     name: DMG ${{ matrix.arch }}
-    runs-on: macos-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        arch: [x64, arm64]
+        include:
+          - arch: x64
+            runner: macos-15-intel
+          - arch: arm64
+            # The shell contains no native addons. Cross-package ARM Electron on
+            # Intel to avoid the unavailable ARM runner pool; lipo verifies ARM.
+            runner: macos-15-intel
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
     steps:
@@ -39,7 +45,9 @@ jobs:
       - run: npm ci
       - run: npm run desktop:build
       - name: Build architecture-specific DMG without publishing
-        run: npx electron-builder --config desktop/electron-builder.development.mjs --config.directories.output=desktop/dist-installer --mac dmg --${{ matrix.arch }} --publish never
+        # Only Electron and Node built-ins ship; do not rebuild web-app addons
+        # for a target CPU when node_modules is excluded from the DMG.
+        run: npx electron-builder --config desktop/electron-builder.development.mjs --config.directories.output=desktop/dist-installer --config.npmRebuild=false --mac dmg --${{ matrix.arch }} --publish never
       - name: Verify image, filename and executable architecture
         run: node scripts/verify-macos-artifact.mjs ${{ matrix.arch }} desktop/dist-installer
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

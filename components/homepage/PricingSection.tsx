@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Check, ChevronDown } from "lucide-react";
-import { ScrollTrigger } from "gsap/ScrollTrigger";
+import { refreshDesktopScrollTrigger } from "@/hooks/use-desktop-scroll-trigger";
 import type { PublicPlan } from "@/server/public/plans";
 import styles from "./Landing.module.css";
 import pricing from "./Pricing.module.css";
@@ -152,7 +152,11 @@ export default function PricingSection({ plans }: { plans: PublicPlan[] }) {
                   </div>
                   <p className={pricing.description}>{plan.description}</p>
                   <PlanAmount plan={plan} yearly={yearly} />
-                  <Link href={custom ? "/contact" : "/auth/sign-up"} className={pricing.button}>
+                  <Link
+                    prefetch={false}
+                    href={custom ? "/contact" : "/auth/sign-up"}
+                    className={pricing.button}
+                  >
                     {custom ? "Talk to our team" : "Start free trial"}
                   </Link>
                   <div className={pricing.features}>
@@ -188,12 +192,12 @@ export default function PricingSection({ plans }: { plans: PublicPlan[] }) {
               <div className={pricing.trialPrice}>
                 <PlanAmount plan={plan} yearly={false} />
               </div>
-              <Link href="/auth/sign-up" className={pricing.trialButton}>
+              <Link prefetch={false} href="/auth/sign-up" className={pricing.trialButton}>
                 Explore ClientFlow
               </Link>
             </div>
             {!!plan.features.length && (
-              <details className={pricing.trialDetails} onToggle={() => ScrollTrigger.refresh()}>
+              <details className={pricing.trialDetails} onToggle={refreshDesktopScrollTrigger}>
                 <summary>
                   See what’s included in your trial <ChevronDown size={16} aria-hidden="true" />
                 </summary>
@@ -210,11 +214,17 @@ export default function PricingSection({ plans }: { plans: PublicPlan[] }) {
         ))}
         {!plans.length && (
           <p className={styles.pricingEmpty}>
-            We’re updating our plans. <Link href="/contact">Contact us for pricing.</Link>
+            We’re updating our plans.{" "}
+            <Link prefetch={false} href="/contact">
+              Contact us for pricing.
+            </Link>
           </p>
         )}
         <p className={pricing.help}>
-          Need a hand choosing? <Link href="/contact">Talk to our team.</Link>
+          Need a hand choosing?{" "}
+          <Link prefetch={false} href="/contact">
+            Talk to our team.
+          </Link>
         </p>
       </div>
     </section>
