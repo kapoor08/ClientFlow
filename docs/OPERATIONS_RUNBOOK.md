@@ -89,6 +89,23 @@ the missing `crons` entry here is not evidence that Vercel removed that feature 
 that an external scheduler is absent. Do not add a Vercel GET schedule for a
 POST-only handler without a reviewed compatibility change.
 
+Email heartbeat success has two stages. A response with `delivery: "queued"`,
+`sent: 0` and `queued: 1` establishes queue submission only. Check the matching
+Production Inngest event and `send-email` function run; sync the app to the final
+canonical `https://www.client-flow.in/api/inngest` endpoint after origin or key
+changes. Event and signing keys must belong to that environment. Existing events
+in another environment are not moved by changing keys. Provider acceptance is
+reported as `delivery: "provider_accepted"`; suppressed, opted-out or unconfigured
+sends fail the heartbeat instead of claiming a send. The worker preserves skipped
+outcomes. Actual accepted sends await the best-effort health-signal write before
+returning; recording failures remain logged as `status.signal.bump_failed` without
+failing an already accepted business email. Provider acceptance is not inbox
+delivery. A status probe reads the stored signal and does not send heartbeat mail.
+Validate recovery after a new scheduled heartbeat completes, not just a deployment
+or queue acknowledgement. Keep the actual heartbeat cadence below the configured
+signal freshness limit; the source daily default still requires an explicit
+operator-reviewed cadence/TTL alignment.
+
 | Work                                                        | Expected invocation intent                                  | Primary owner role            |
 | ----------------------------------------------------------- | ----------------------------------------------------------- | ----------------------------- |
 | Analytics, expirations, housekeeping, task notices, dunning | Daily, at catalog UTC times                                 | Platform / billing operations |

@@ -11,8 +11,9 @@ import { inngestFunctions } from "@/server/queue/functions";
  *   1. Sign up at inngest.com.
  *   2. Create an app, copy `INNGEST_EVENT_KEY` and `INNGEST_SIGNING_KEY` to
  *      Vercel env vars (production + preview).
- *   3. Set the Inngest "serve URL" to https://client-flow.in/api/inngest.
- *   4. Inngest auto-discovers the registered functions on first deploy.
+ *   3. Set the Production app's serve URL to https://www.client-flow.in/api/inngest.
+ *   4. Sync the app in the matching Inngest environment and verify send-email
+ *      is registered. Redeployment alone does not establish a successful sync.
  *
  * Until step 2 is done, calls to `sendEmail()` fall through to the existing
  * synchronous send path - the Inngest dispatch only kicks in when the env

@@ -143,9 +143,7 @@ async function sendEmail(input: SendEmailInput) {
       void error;
       throw new Error("Email enqueue failed.");
     }
-    return isAuthenticationMail(input.tags)
-      ? { delivered: false, reason: "queued" as const }
-      : undefined;
+    return { delivered: false, reason: "queued" as const };
   }
   return sendEmailNow(input);
 }
@@ -174,7 +172,7 @@ async function sendEmailNowInternal(input: SendEmailInput) {
   // complained addresses. Critical modules (auth, billing, security) bypass.
   const critical = isCritical(input.tags);
   if (!critical && (await isSuppressed(input.to))) {
-    return;
+    return { delivered: false, reason: "suppressed" as const };
   }
 
   // Category opt-out check. Honored only for non-critical mail; the user's
@@ -184,7 +182,7 @@ async function sendEmailNowInternal(input: SendEmailInput) {
     const moduleTag = input.tags?.find((t) => t.name === "module")?.value;
     const category = categoryForModule(moduleTag);
     if (!(await isCategoryAllowed(input.to, category))) {
-      return;
+      return { delivered: false, reason: "category-disabled" as const };
     }
   }
 
@@ -212,7 +210,7 @@ async function sendEmailNowInternal(input: SendEmailInput) {
     );
     // Best-effort heartbeat. Status page reads `email_send_success` to
     // derive the email-delivery component state without making test sends.
-    void bumpSignal(SIGNAL_KEYS.EMAIL_SEND_SUCCESS, { provider: "emailjs" });
+    if (result.delivered) await bumpSignal(SIGNAL_KEYS.EMAIL_SEND_SUCCESS, { provider: "emailjs" });
     return result;
   }
   const result = await sendWithRetry(
@@ -225,7 +223,7 @@ async function sendEmailNowInternal(input: SendEmailInput) {
       }),
     { tags: input.tags, provider: "resend" },
   );
-  void bumpSignal(SIGNAL_KEYS.EMAIL_SEND_SUCCESS, { provider: "resend" });
+  if (result.delivered) await bumpSignal(SIGNAL_KEYS.EMAIL_SEND_SUCCESS, { provider: "resend" });
   return result;
 }
 
