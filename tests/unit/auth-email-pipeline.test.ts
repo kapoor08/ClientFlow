@@ -32,10 +32,92 @@ import {
   sendVerifyEmail,
   sendSignInOtp,
   sendEmailNow,
+  sendGenericNotification,
 } from "@/server/email/send";
+import { bumpSignal } from "@/server/status/signals";
+import { isSuppressed } from "@/server/email/suppressions";
+import { isCategoryAllowed } from "@/server/email/category-preferences";
 
 const recipient = "private@example.com";
 const secret = "https://app.example/reset?token=secret-sentinel OTP=937641";
+describe("email health signals", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.queued = false;
+    vi.stubEnv("EMAILJS_PUBLIC_KEY", "");
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each(["resend", "emailjs"])(
+    "awaits the saved %s signal before completing a send",
+    async (provider) => {
+      vi.stubEnv("EMAILJS_PUBLIC_KEY", provider === "emailjs" ? "fixture-key" : "");
+      mocks.provider.mockResolvedValue({ delivered: true, reason: null });
+      let release = () => {};
+      vi.mocked(bumpSignal).mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            release = resolve;
+          }),
+      );
+      let completed = false;
+      const pending = sendEmailNow({
+        to: recipient,
+        subject: "fixture",
+        html: "fixture",
+        text: "fixture",
+        tags: [{ name: "module", value: "security" }],
+      }).then(() => {
+        completed = true;
+      });
+      await vi.waitFor(() =>
+        expect(bumpSignal).toHaveBeenCalledWith("email_send_success", { provider }),
+      );
+      expect(completed).toBe(false);
+      release();
+      await pending;
+      expect(completed).toBe(true);
+    },
+  );
+
+  it("does not mark a skipped provider response healthy", async () => {
+    vi.stubEnv("EMAILJS_PUBLIC_KEY", "fixture-key");
+    mocks.provider.mockResolvedValue({ delivered: false, reason: "missing-config" });
+    expect(
+      await sendEmailNow({
+        to: recipient,
+        subject: "fixture",
+        html: "fixture",
+        text: "fixture",
+        tags: [{ name: "module", value: "security" }],
+      }),
+    ).toEqual({ delivered: false, reason: "missing-config" });
+    expect(bumpSignal).not.toHaveBeenCalled();
+  });
+
+  it("reports a queued heartbeat without recording provider success", async () => {
+    mocks.queued = true;
+    mocks.enqueue.mockResolvedValue({ ids: ["fixture-event"] });
+    expect(
+      await sendGenericNotification(recipient, { recipient_name: "Fixture", title: "Heartbeat" }),
+    ).toEqual({ delivered: false, reason: "queued" });
+    expect(mocks.provider).not.toHaveBeenCalled();
+    expect(bumpSignal).not.toHaveBeenCalled();
+  });
+
+  it.each(["suppressed", "category-disabled"] as const)(
+    "reports %s heartbeat without recording success",
+    async (reason) => {
+      vi.mocked(isSuppressed).mockResolvedValueOnce(reason === "suppressed");
+      if (reason === "category-disabled") vi.mocked(isCategoryAllowed).mockResolvedValueOnce(false);
+      expect(
+        await sendGenericNotification(recipient, { recipient_name: "Fixture", title: "Heartbeat" }),
+      ).toEqual({ delivered: false, reason });
+      expect(mocks.provider).not.toHaveBeenCalled();
+      expect(bumpSignal).not.toHaveBeenCalled();
+    },
+  );
+});
 it("CF-073 never sends historical-reference tombstone addresses to either mail provider", async () => {
   for (const providerKey of ["", "emailjs"]) {
     vi.stubEnv("EMAILJS_PUBLIC_KEY", providerKey);

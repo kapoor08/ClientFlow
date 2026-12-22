@@ -27,10 +27,9 @@ export const sendEmailFn = inngest.createFunction(
   },
   { event: "email/send.requested" },
   async ({ event, step }) => {
-    await step.run("dispatch-to-provider", async () => {
-      await sendEmailNow(event.data);
-      return { ok: true };
+    const result = await step.run("dispatch-to-provider", async () => {
+      return sendEmailNow(event.data);
     });
-    return { sent: true };
+    return result;
   },
 );

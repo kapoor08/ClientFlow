@@ -4,15 +4,15 @@ import { sendGenericNotification } from "@/server/email/send";
 import { logger } from "@/server/observability/logger";
 
 /**
- * Daily heartbeat email.
+ * Scheduled heartbeat email. Configure cadence below the signal freshness limit.
  *
  * The email-delivery status component is signal-based: it reads
  * `status_service_signals.email_send_success.lastObservedAt` and considers
- * the signal stale after some threshold (default 30 min). On a low-traffic
+ * the signal stale after its configured threshold. On a low-traffic
  * day there may simply be no real customer email to keep the signal fresh,
  * which would surface as a false-positive degraded state.
  *
- * This cron sends one minimal email per day to a designated address. The
+ * This cron submits one minimal email to a designated address. The
  * existing instrumentation inside `sendEmailNow` bumps the
  * `email_send_success` signal on success, so the prober sees fresh data
  * regardless of organic email volume.
@@ -31,11 +31,17 @@ export async function POST(request: Request) {
   }
 
   return runCron("status-email-heartbeat", async () => {
-    await sendGenericNotification(recipient, {
+    const result = await sendGenericNotification(recipient, {
       recipient_name: "Status heartbeat",
       title: "ClientFlow Status email heartbeat",
-      body: `Daily heartbeat to keep the email-delivery status signal fresh. Sent at ${new Date().toISOString()}.`,
+      body: `Scheduled heartbeat to check email provider acceptance. Requested at ${new Date().toISOString()}.`,
     });
-    return { sent: 1, recipient };
+    if (result.delivered) return { sent: 1, queued: 0, delivery: "provider_accepted" };
+    if (result.reason === "queued") return { sent: 0, queued: 1, delivery: "queued" };
+    // A suppressed, opted-out or unconfigured recipient cannot establish health.
+    // Keep provider details and recipient identities out of scheduler responses.
+    throw new Error(
+      "Heartbeat email was not accepted; review recipient policy and provider configuration.",
+    );
   });
 }
