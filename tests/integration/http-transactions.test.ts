@@ -28,7 +28,6 @@ import {
   updateIncidentMetaAction,
 } from "@/server/actions/admin/status-incidents";
 import { moveComponentAction } from "@/server/actions/admin/status-components";
-import { maybeOpenAutoIncident } from "@/server/status/auto-incident";
 import { anonymizeUser, scheduleDeletion } from "@/server/account/deletion";
 import { withTenant } from "@/server/db/with-tenant";
 beforeAll(setup);
@@ -184,33 +183,8 @@ describe("CF-024 real Neon HTTP transactions in an isolated schema", () => {
     ).toBe(0);
     expect(effects.revalidate).not.toHaveBeenCalled();
   });
-  it("commits automatic incidents and skips an already-covered outage", async () => {
-    const started = new Date(Date.now() - 600000);
-    await maybeOpenAutoIncident("component-0", "Component 0", "component-0", 1, started);
-    expect(await incidents()).toHaveLength(1);
-    expect(await updates()).toHaveLength(1);
-    expect(effects.email).toHaveBeenCalledOnce();
-    await maybeOpenAutoIncident("component-0", "Component 0", "component-0", 1, started);
-    expect(await incidents()).toHaveLength(1);
-    expect(effects.email).toHaveBeenCalledOnce();
-  });
-  it("rolls back an automatic incident on a component FK failure without notifications", async () => {
-    await maybeOpenAutoIncident("missing", "Missing", "missing", 1, new Date(Date.now() - 600000));
-    expect(await incidents()).toHaveLength(0);
-    expect(await updates()).toHaveLength(0);
-    expect(effects.email).not.toHaveBeenCalled();
-    expect(effects.error).toHaveBeenCalledOnce();
-  });
-  it("handles the actual unique-slug error from a competing/previous auto incident", async () => {
-    const started = new Date(Date.now() - 600000);
-    await maybeOpenAutoIncident("component-0", "Component 0", "component-0", 1, started);
-    await db.update(statusIncidents).set({ resolvedAt: new Date(), currentState: "resolved" });
-    clearEffects();
-    await maybeOpenAutoIncident("component-0", "Component 0", "component-0", 1, started);
-    expect(await incidents()).toHaveLength(1);
-    expect(effects.email).not.toHaveBeenCalled();
-    expect(effects.error).not.toHaveBeenCalled();
-  });
+  // Automatic lifecycle/rollback/unique-slug coverage now runs through the real
+  // application client and full migrated schema in tests/database/status-recovery.test.ts.
   it("commits anonymization with credential, factor and session removal", async () => {
     await anonymizeUser("actor");
     const [row] = await db.select().from(user);

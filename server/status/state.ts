@@ -4,6 +4,7 @@ import { and, desc, eq, gte, isNull, lte } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { statusCheckResults, statusIncidents, statusIncidentComponents } from "@/db/schema";
 import type { ComponentState } from "@/db/schemas/status";
+import { checkFreshness } from "./freshness";
 
 /**
  * State derivation tunables.
@@ -52,13 +53,14 @@ export async function deriveCurrentState(componentId: string): Promise<Component
   const [inMaintenance, recent] = await Promise.all([
     isComponentInMaintenance(componentId),
     db
-      .select({ success: statusCheckResults.success })
+      .select({ success: statusCheckResults.success, checkedAt: statusCheckResults.checkedAt })
       .from(statusCheckResults)
       .where(eq(statusCheckResults.componentId, componentId))
-      .orderBy(desc(statusCheckResults.checkedAt))
+      .orderBy(desc(statusCheckResults.checkedAt), desc(statusCheckResults.id))
       .limit(RECENT_WINDOW),
   ]);
 
+  if (!inMaintenance && checkFreshness(recent[0]?.checkedAt ?? null) !== "fresh") return "unknown";
   return deriveStateFromResults(recent, inMaintenance);
 }
 

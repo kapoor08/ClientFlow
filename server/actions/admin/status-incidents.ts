@@ -190,6 +190,7 @@ export async function updateIncidentMetaAction(
         .set({
           title: parsed.data.title,
           impact: parsed.data.impact,
+          automationPaused: true,
           updatedAt: new Date(),
         })
         .where(eq(statusIncidents.id, incidentId)),

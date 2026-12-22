@@ -1,12 +1,14 @@
 import "server-only";
 
-import { and, asc, desc, eq, gte, isNotNull, isNull, or } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { checkFreshness } from "./freshness";
 import { db } from "@/server/db/client";
 import {
   statusComponents,
   statusIncidents,
   statusIncidentUpdates,
   statusIncidentComponents,
+  statusCheckResults,
 } from "@/db/schema";
 import type { ComponentState, IncidentImpact, IncidentState } from "@/db/schemas/status";
 
@@ -17,6 +19,9 @@ export type PublicComponent = {
   description: string | null;
   currentState: ComponentState;
   stateUpdatedAt: Date | null;
+  lastCheckedAt: Date | null;
+  freshness: "fresh" | "stale" | "missing";
+  lastKnownState: ComponentState;
 };
 
 /**
@@ -25,7 +30,7 @@ export type PublicComponent = {
  * from this; no recomputation on the read path.
  */
 export async function listActiveComponents(): Promise<PublicComponent[]> {
-  return db
+  const rows = await db
     .select({
       id: statusComponents.id,
       slug: statusComponents.slug,
@@ -33,38 +38,50 @@ export async function listActiveComponents(): Promise<PublicComponent[]> {
       description: statusComponents.description,
       currentState: statusComponents.currentState,
       stateUpdatedAt: statusComponents.stateUpdatedAt,
+      lastCheckedAt: sql<
+        string | null
+      >`(select to_char(r.checked_at,'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') from ${statusCheckResults} r where r.component_id=status_components.id order by r.checked_at desc,r.id desc limit 1)`,
     })
     .from(statusComponents)
     .where(eq(statusComponents.isActive, true))
     .orderBy(asc(statusComponents.displayOrder), asc(statusComponents.name));
+  const now = new Date();
+  return rows.map((row) => {
+    const lastCheckedAt = row.lastCheckedAt ? new Date(row.lastCheckedAt) : null;
+    const freshness = checkFreshness(lastCheckedAt, now);
+    return {
+      ...row,
+      lastCheckedAt,
+      freshness,
+      lastKnownState: row.currentState,
+      currentState: freshness === "fresh" ? row.currentState : "unknown",
+    };
+  });
 }
 
 /**
- * Banner state for the page header. Order of severity: outage trumps
- * degraded trumps maintenance trumps operational. `unknown` is treated as
- * operational for the banner so a freshly-added component doesn't scare
- * users with a yellow flag.
+ * Known failures take priority; missing/stale monitoring never implies health.
  */
-export type BannerState = "operational" | "degraded" | "outage" | "maintenance";
+export type BannerState = "operational" | "degraded" | "outage" | "maintenance" | "unknown";
 
 export function deriveBannerState(components: PublicComponent[]): BannerState {
   const states = components.map((c) => c.currentState);
   if (states.includes("outage")) return "outage";
   if (states.includes("degraded")) return "degraded";
   if (states.includes("maintenance")) return "maintenance";
+  if (!states.length || states.includes("unknown")) return "unknown";
   return "operational";
 }
 
 /**
- * Most recent state-update timestamp across all components - used as the
- * "last updated" footer line. Returns null when no components have been
- * probed yet.
+ * Most recent recorded check. Per-service freshness is reported separately;
+ * one healthy component cannot conceal stale monitoring for another.
  */
-export function latestStateUpdate(components: PublicComponent[]): Date | null {
+export function latestProbeCheck(components: PublicComponent[]): Date | null {
   let latest: Date | null = null;
   for (const c of components) {
-    if (!c.stateUpdatedAt) continue;
-    if (!latest || c.stateUpdatedAt > latest) latest = c.stateUpdatedAt;
+    if (!c.lastCheckedAt) continue;
+    if (!latest || c.lastCheckedAt > latest) latest = c.lastCheckedAt;
   }
   return latest;
 }

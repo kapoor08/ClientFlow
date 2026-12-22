@@ -62,7 +62,7 @@ describe("read-only status diagnostics", () => {
       success: false,
     });
     expect(result.currentState).toBe("operational");
-    expect(result.derivedState).toBe("outage");
+    expect(result.derivedState).toBe("unknown");
   });
   it("excludes raw errors/configuration and secret values while showing presence only", async () => {
     const result = (await getAdminProbeDiagnostics(id("http")))!;

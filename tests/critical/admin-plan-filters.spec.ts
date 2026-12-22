@@ -54,6 +54,7 @@ for (const kind of ["organizations", "billing"] as const) {
     // filtered count/page, so Next cannot act on the preceding page's props.
     await expect(page.getByText(/Showing 1.*20 of 25 results/)).toBeVisible();
     await page.keyboard.press("Escape");
+    await expect(page.locator('[data-slot="popover-content"]')).toBeHidden();
     await page.getByRole("button", { name: "Next", exact: true }).click({ noWaitAfter: true });
     await expect(page).toHaveURL(/page=2/);
     await expect(rows).toHaveCount(5);

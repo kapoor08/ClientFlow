@@ -64,6 +64,14 @@ export default function AdminIncidentDetailPage({ detail, components }: Props) {
         </div>
       </header>
 
+      {incident.isAutoOpened && !isResolved && (
+        <p className="text-muted-foreground text-sm">
+          {incident.automationPaused
+            ? "Automatic recovery is paused. An operator must resolve this incident."
+            : "Automatic recovery is active. Posting an update or editing this incident transfers recovery control to the operator."}
+        </p>
+      )}
+
       <Timeline updates={updates} />
 
       {!isResolved && (

@@ -10,6 +10,8 @@ Start with [current architecture](SYSTEM_ARCHITECTURE.md), the [operations runbo
 
 Only files selected in [the publication manifest](published-docs.json) are intended for GitHub. [Publication policy](DOCUMENTATION_POLICY.md) explains review, tracking and clean-clone checks. Older local drafts/audits stay excluded.
 
+For monitoring freshness, automated incident recovery, operator takeover and migration requirements, see [Status recovery](STATUS_RECOVERY.md).
+
 The [dated feature/evidence matrix](PRODUCTION_EVIDENCE.md) distinguishes supported
 source capabilities, observed local results, failed/skipped checks and pending
 production verification. It replaces aggregate readiness scores as the release

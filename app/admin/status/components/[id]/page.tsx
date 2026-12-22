@@ -40,10 +40,11 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         ))}
       </dl>
       <p>
-        State uses the latest five checks: three leading failures mean outage; other failures mean
-        degraded; all successes mean operational. No checks means unknown. An active maintenance
-        window overrides this. Cached state can differ until the next probe cycle. Historical checks
-        may use an older configuration; they do not store configuration snapshots.
+        Fresh state uses the latest five checks: three leading failures mean outage; other failures
+        mean degraded; all successes mean operational. Missing, stale or future-dated latest checks
+        mean unknown. An active maintenance window overrides this. Cached state can differ until the
+        next probe cycle. Historical checks may use an older configuration; they do not store
+        configuration snapshots.
       </p>
       <p>
         A cron or Probe now API returning HTTP 200 means the job completed. Target HTTP status and
