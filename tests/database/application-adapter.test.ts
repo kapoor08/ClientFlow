@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { NeonHttpDatabase } from "drizzle-orm/neon-http";
@@ -20,6 +20,14 @@ import { transitionOpenIncident } from "@/server/status/incident-transitions";
 // No vi.mock/spies or substituted db/schema modules in this suite. Every table,
 // constraint, function and trigger comes from the real original migration chain.
 let orgA: string, orgB: string, clientA: string, clientB: string;
+let fixtureIncidentId: string | undefined;
+afterEach(async () => {
+  // Global incident pagination must not see another test's synthetic incident.
+  if (fixtureIncidentId) {
+    await db.delete(statusIncidents).where(eq(statusIncidents.id, fixtureIncidentId));
+    fixtureIncidentId = undefined;
+  }
+});
 beforeAll(async () => {
   await db
     .insert(user)
@@ -180,6 +188,7 @@ describe("CF-084 application client against migrated PostgreSQL", () => {
   });
   it("rolls back a production state transition when the timeline's user FK fails", async () => {
     const id = randomUUID();
+    fixtureIncidentId = id;
     await db.insert(statusIncidents).values({
       id,
       slug: id,
@@ -204,6 +213,7 @@ describe("CF-084 application client against migrated PostgreSQL", () => {
   });
   it("serializes concurrent resolutions and prevents a late timeline mutation", async () => {
     const id = randomUUID();
+    fixtureIncidentId = id;
     await db.insert(statusIncidents).values({
       id,
       slug: id,

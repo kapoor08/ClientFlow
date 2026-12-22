@@ -49,15 +49,25 @@ export async function POST(request: Request) {
     let rows = 0;
     for (const org of orgs) {
       for (const featureKey of METERED_FEATURES) {
-        await db.insert(usageCounters).values({
-          id: crypto.randomUUID(),
-          organizationId: org.id,
-          featureKey,
-          periodStart: thisMonthStart,
-          periodEnd: nextMonthStart,
-          usedValue: 0,
-        });
-        rows++;
+        const inserted = await db
+          .insert(usageCounters)
+          .values({
+            id: crypto.randomUUID(),
+            organizationId: org.id,
+            featureKey,
+            periodStart: thisMonthStart,
+            periodEnd: nextMonthStart,
+            usedValue: 0,
+          })
+          .onConflictDoNothing({
+            target: [
+              usageCounters.organizationId,
+              usageCounters.featureKey,
+              usageCounters.periodStart,
+            ],
+          })
+          .returning({ id: usageCounters.id });
+        rows += inserted.length;
       }
     }
     results.usageCountersOpened = rows;
