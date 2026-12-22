@@ -194,7 +194,7 @@ export async function seedCriticalDatabase(
       ],
     );
     await client.query(
-      "INSERT INTO status_check_results(id,component_id,success,http_status,latency_ms,error) VALUES('gate-diagnostic-check','gate-diagnostic-api',false,401,136,'legacy-error-po019-private-token')",
+      "INSERT INTO status_check_results(id,component_id,checked_at,success,http_status,latency_ms,error) VALUES('gate-diagnostic-check','gate-diagnostic-api',timezone('UTC',now())-interval '1 day',false,401,136,'legacy-error-po019-private-token')",
     );
     if (adminCollections) await seedAdminCollections(client);
     await client.query("COMMIT");

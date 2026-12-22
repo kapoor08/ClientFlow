@@ -5,7 +5,7 @@ import {
   listActiveIncidents,
   listIncidentsByDay,
   deriveBannerState,
-  latestStateUpdate,
+  latestProbeCheck,
   type BannerState,
   type PublicComponent,
   type PublicIncidentSummary,
@@ -29,7 +29,8 @@ export default async function StatusPage() {
     listIncidentsByDay(14),
   ]);
   const banner = deriveBannerState(components);
-  const lastUpdate = latestStateUpdate(components);
+  const lastUpdate = latestProbeCheck(components);
+  const staleCount = components.filter((c) => c.freshness !== "fresh").length;
   const barsByComponent =
     components.length > 0
       ? await getUptimeBarsByComponent(components.map((c) => c.id))
@@ -38,6 +39,12 @@ export default async function StatusPage() {
   return (
     <div className="space-y-10">
       <Banner state={banner} lastUpdate={lastUpdate} />
+      {staleCount > 0 && (
+        <p role="alert" className="text-sm text-amber-700 dark:text-amber-400">
+          Monitoring is incomplete: {staleCount} of {components.length} services have missing or
+          stale checks. Current service health is unverified.
+        </p>
+      )}
       {activeIncidents.length > 0 && (
         <IncidentsSection title="Active incidents" incidents={activeIncidents} />
       )}
@@ -66,7 +73,7 @@ function Banner({ state, lastUpdate }: { state: BannerState; lastUpdate: Date | 
           <p className="text-muted-foreground mt-1 text-sm">{conf.subtitle}</p>
           {lastUpdate ? (
             <p className="text-muted-foreground mt-3 text-xs">
-              Last checked {formatRelative(lastUpdate)}
+              Latest recorded check {formatRelative(lastUpdate)}
             </p>
           ) : null}
         </div>
@@ -86,6 +93,14 @@ const BANNER_CONFIG: Record<
     iconClass: string;
   }
 > = {
+  unknown: {
+    title: "Service Health Unverified",
+    subtitle: "Monitoring checks are missing or stale. Current availability cannot be confirmed.",
+    icon: MinusCircle,
+    bgClass: "bg-amber-500/5",
+    borderClass: "border-amber-500/20",
+    iconClass: "text-amber-600",
+  },
   operational: {
     title: "All Systems Operational",
     subtitle: "All ClientFlow services are responding normally.",
@@ -154,6 +169,19 @@ function ComponentList({
                 {c.description ? (
                   <p className="text-muted-foreground mt-0.5 text-xs">{c.description}</p>
                 ) : null}
+                <p className="text-muted-foreground mt-1 text-xs">
+                  {c.lastCheckedAt
+                    ? `Last checked ${formatRelative(c.lastCheckedAt)}`
+                    : "No checks recorded"}
+                  {c.freshness !== "fresh"
+                    ? ` · ${c.freshness === "stale" ? "Monitoring stale" : "Monitoring missing"} · Last known state: ${c.lastKnownState}`
+                    : ""}
+                </p>
+                {c.stateUpdatedAt && (
+                  <p className="text-muted-foreground mt-1 text-xs">
+                    State last changed {formatRelative(c.stateUpdatedAt)}
+                  </p>
+                )}
               </div>
               <StatePill state={c.currentState} />
             </div>
@@ -220,7 +248,9 @@ function PastIncidentDay({ day }: { day: { date: Date; incidents: PublicIncident
         ) : null}
       </h3>
       {day.incidents.length === 0 ? (
-        <p className="text-muted-foreground text-xs italic">No incidents reported.</p>
+        <p className="text-muted-foreground text-xs italic">
+          No resolved incidents started on this day. Ongoing incidents appear above.
+        </p>
       ) : (
         <ul className="space-y-3">
           {day.incidents.map((inc) => (

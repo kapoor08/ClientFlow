@@ -15,7 +15,7 @@ export async function transitionOpenIncident(input: {
   const result = await db.execute<{ slug: string }>(sql`
     with changed as (
       update ${statusIncidents}
-      set current_state = ${input.state}, updated_at = ${now},
+      set current_state = ${input.state}, updated_at = ${now}, automation_paused = true,
           resolved_at = case when ${input.state} = 'resolved' then ${now}::timestamp else resolved_at end
       where ${statusIncidents.id} = ${input.incidentId} and ${statusIncidents.resolvedAt} is null
       returning id, slug

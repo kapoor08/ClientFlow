@@ -40,6 +40,7 @@ export async function dispatchIncidentEmails(args: {
   incidentId: string;
   kind: IncidentNotificationKind;
   updateBody: string;
+  updateId?: string;
 }): Promise<void> {
   try {
     const incidentRow = await loadIncidentForEmail(args.incidentId);
@@ -106,6 +107,7 @@ export async function dispatchIncidentEmails(args: {
             {
               module: "status",
               unsubscribeUrlOverride: getStatusUnsubscribeUrl(sub.email),
+              idempotencyKey: args.updateId ? `status:${args.updateId}:${sub.id}` : undefined,
             },
           );
           await db

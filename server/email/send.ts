@@ -1139,7 +1139,7 @@ type GenericNotificationVars = {
 export async function sendGenericNotification(
   to: string,
   vars: GenericNotificationVars,
-  options?: { unsubscribeUrlOverride?: string; module?: string },
+  options?: { unsubscribeUrlOverride?: string; module?: string; idempotencyKey?: string },
 ) {
   const bodyParagraph = vars.body
     ? `<p style="margin:0 0 20px;font-size:14px;line-height:1.7;color:#6b7280;">${vars.body}</p>`
@@ -1160,5 +1160,6 @@ export async function sendGenericNotification(
     text: `${vars.title}\n\n${vars.body ?? ""}${vars.action_url ? `\n\n${vars.action_url}` : ""}`,
     tags: [{ name: "module", value: options?.module ?? "notifications" }],
     unsubscribeUrlOverride: options?.unsubscribeUrlOverride,
+    idempotencyKey: options?.idempotencyKey,
   });
 }

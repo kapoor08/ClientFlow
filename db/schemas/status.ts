@@ -190,6 +190,8 @@ export const statusIncidents = pgTable(
      * communication in admin views.
      */
     isAutoOpened: boolean("is_auto_opened").notNull().default(false),
+    /** Operator edits permanently hand this incident back to human control. */
+    automationPaused: boolean("automation_paused").notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
