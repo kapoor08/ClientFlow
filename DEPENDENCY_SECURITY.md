@@ -1,5 +1,20 @@
 # Dependency security maintenance
 
+December 23, 2026 CI repair: the dependency audit blocked `domutils` 4.0.2
+under six advisories, including the high-severity
+[document traversal](https://github.com/advisories/GHSA-42h4-gpjh-8xhf) and
+[feed parsing](https://github.com/advisories/GHSA-67qx-9g9r-35qr) findings.
+The push and PR verify jobs stopped at their dependency-policy prerequisite;
+their typecheck, lint, unit-test and build stages did not execute.
+
+The lockfile now resolves `domutils` 4.1.2 within `htmlparser2`'s existing
+`^4.0.2` range, with its required `dom-serializer` 3.2.0 and nested `entities`
+9.0.0. Direct dependency specifications and security policy are unchanged.
+The fresh full-lockfile audit reports zero affected packages, zero blockers and
+zero exceptions at verification time. This dated result cannot guarantee that
+future registry advisories or hosted checks will pass; rerun the maintained audit
+and CI gates for the proposed revision.
+
 December 17, 2026 CI repair: the development PR's browser, database and public
 quality jobs failed during `npm ci`, before executing their tests. An isolated
 npm 10.9.4 reproduction rejected the lockfile with missing esbuild 0.27.7 entries.
