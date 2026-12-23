@@ -51,6 +51,81 @@ Optional `BREAKING CHANGE:` footer when the change moves a public surface
 
 ## 4. The gate
 
+### Development handoff for people and agents
+
+Use the same sequence for a human change or an agent-assisted change:
+
+1. **Define:** describe the user-visible outcome, acceptance criteria and affected
+   boundaries. Inspect the current branch, staged/unstaged work and CI failure
+   before changing files. Keep unrelated work intact.
+2. **Implement:** make a bounded change and run focused checks as feedback. Keep
+   tests behavioral; preserve authorization, isolation and failure handling.
+3. **Verify:** run the applicable complete gates on the final source in an owned
+   synthetic environment. Reuse a stable dependency installation only while its
+   lockfile matches. Preserve the original failure when investigating a retry.
+4. **Review:** compare the final diff with acceptance criteria and the matrix
+   below. Check for accidental test weakening, secrets and omitted recovery cases.
+   Record any gate that could not run and its actual blocker.
+5. **Handoff:** record source identity, command exit results and private evidence
+   paths. Review/stage only when requested. After an authorized push, assess all
+   applicable checks for the current PR revision, including the merge result.
+   Passing local checks is a preflight, not a guarantee of hosted CI success.
+
+For a larger task, the coordinator can use these roles when delegation is
+authorized. The planner supplies the acceptance/check matrix; the implementer
+owns specified source files; the verifier exercises the resulting behavior; the
+reviewer challenges the diff and evidence. Roles may be sequential in one agent.
+Parallel agents need separate file ownership or worktrees and must return the
+tested revision and exact results. Do not let one agent edit inputs while another
+claims to verify them. Run Lighthouse without concurrent compilation or test load.
+These are working responsibilities, not provisioned background agents.
+
+| Changed boundary                                                                   | Additional verification before handoff                                                                                                                                                        |
+| ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Maintained application or test source                                              | Focused regression, full app/desktop and test typechecks, full lint, unit coverage, mutation probes, production build and bundle budget; use the complete `verify` job as the source of truth |
+| Public pages or shared layouts/providers, motion, fonts, CSS, consent or analytics | Production CSP browser test and both complete Lighthouse profiles; all five routes and three runs per route, plus relevant responsive/navigation browser flows                                |
+| Authentication, permissions, sessions, tenant boundaries or API admission          | Critical browser authorization matrix, relevant real-database regressions and affected authenticated E2E journeys                                                                             |
+| Schema, SQL, transactions, billing, quotas or background state                     | Migration drift check, real migration execution, application DB suite and transaction regressions; rehearse release/restore requirements separately                                           |
+| Dependencies, lockfile, CI or desktop tooling                                      | Exact locked installation, dependency/action policy and the affected browser/native artifact workflows                                                                                        |
+| Documentation or repository instructions                                           | Publication inventory/link checks, formatting and final diff review; do not run unrelated application suites solely for prose changes                                                         |
+
+This matrix adds scope; it does not remove the existing required GitHub jobs or
+replace their full command lists. `npm run test:all:local` covers unit coverage
+and PostgreSQL suites only. It does not establish a passing build, Lighthouse,
+CSP, critical browser, dependency audit, Redis, native signing or deployed-service
+result. See the workflow files for current tool versions and prerequisites.
+
+For every handoff record:
+
+- Base/head commit and whether tested inputs include uncommitted changes. For an
+  isolated snapshot also retain its source/lock digests. Local evidence from a
+  different tree must not be attributed to the proposed release.
+- Commands with pass/fail/blocked status, evidence locations and the first failing
+  stage. Redact provider data and credentials; keep raw test artifacts private.
+- Remaining hosted checks and any manual browser, MFA, provider or native steps.
+
+GitHub's `pull_request` checkout normally tests a synthetic merge with the base
+branch; a passing `push` run therefore does not replace a failed PR run. Inspect
+the event and checked-out SHA before comparing results. See [GitHub's event
+reference](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows).
+
+For a Lighthouse failure, download the run's `public-quality-mobile` or
+`public-quality-desktop` artifact. Compare the failed route's three raw reports,
+median metrics, traces, JavaScript requests and runner/browser versions. The job
+summary displays budget breaches; JSON/HTML reports remain the detailed evidence.
+Classify build/setup failure separately from missing reports and real budget
+breaches. Local hardware differences limit comparisons with hosted measurements.
+Do not select the best repetition, drop routes, lower thresholds or retry until
+one run passes. Aim for performance headroom above the required 85 rather than
+optimizing exactly to that boundary. This is an engineering target, not a changed
+gate. [Lighthouse documents score variability](https://developer.chrome.com/docs/lighthouse/performance/performance-scoring).
+
+Keep the PR open until applicable required checks pass on its current revision.
+Repository branch protection and Vercel promotion settings are external controls:
+this guide does not configure them. Preview success is not production acceptance;
+production deployment and migrations retain their separate authorization and
+release procedure.
+
 ### Isolated verification snapshot (CF-098)
 
 Use a clean Linux or NTFS checkout for installation and production builds. The

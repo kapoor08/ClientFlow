@@ -57,6 +57,9 @@ jobs:
       - name: Require every route and repetition and enforce the shared budget
         if: ${{ !cancelled() && steps.collect.outcome != 'skipped' && steps.collect.outcome != '' }}
         run: node scripts/quality/check.mjs "${{ matrix.profile }}" .lighthouseci
+      - name: Summarize measurements and exact budget breaches
+        if: always()
+        run: node scripts/quality/summary.mjs "${{ matrix.profile }}" "test-results/quality/${{ matrix.profile }}-policy.json"
       - name: Retain private quality evidence on success and failure
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
