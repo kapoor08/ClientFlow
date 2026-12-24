@@ -18,7 +18,10 @@ const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   transitions: [] as Array<{ restore(): void }>,
 }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: mocks.push }) }));
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/navigation")>()),
+  useRouter: () => ({ push: mocks.push }),
+}));
 vi.mock("@/utils/auth-client", () => ({
   authClient: { useSession: () => ({ isPending: true, data: null, error: null }) },
 }));

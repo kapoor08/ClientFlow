@@ -70,7 +70,14 @@ async function getIncident(id: string) {
   return (await db.select().from(statusIncidents).where(eq(statusIncidents.id, id)))[0];
 }
 afterAll(async () => {
-  await db.delete(statusIncidents).where(like(statusIncidents.id, `${prefix}%`));
+  // Automatically opened incidents have UUIDs, so also follow this fixture's links.
+  await db.delete(statusIncidents).where(sql`
+    ${statusIncidents.id} like ${`${prefix}%`}
+    or ${statusIncidents.id} in (
+      select incident_id from ${statusIncidentComponents}
+      where component_id like ${`${prefix}%`}
+    )
+  `);
   await db.delete(statusComponents).where(like(statusComponents.id, `${prefix}%`));
   await db.delete(user).where(eq(user.id, prefix));
 });

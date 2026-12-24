@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { createOTP } from "@better-auth/utils/otp";
 import { base32 } from "@better-auth/utils/base32";
+import { readSessionControls } from "../helpers/session-controls-read";
 const base = "http://127.0.0.1:3187";
 const password = "Gate-Fixture-Password1!";
 test("admin enrollment, session proof, backup recovery and self-session controls", async ({
@@ -31,7 +32,7 @@ test("admin enrollment, session proof, backup recovery and self-session controls
     ).toBeVisible();
     const reject = page.getByRole("button", { name: "Reject non-essential", exact: true });
     if (await reject.isVisible()) await reject.click();
-    expect((await context.request.get(`${base}/api/security/sessions`)).status()).toBe(200);
+    expect((await readSessionControls(context.request, base)).status()).toBe(200);
     let externalSecretRequest = false;
     page.on("request", (request) => {
       if (request.url().includes("qrserver.com")) externalSecretRequest = true;
@@ -92,7 +93,7 @@ test("admin enrollment, session proof, backup recovery and self-session controls
       data: { code: backupCodes[0] },
     });
     expect(replay.ok()).toBe(false);
-    const sessions = await (await context.request.get(`${base}/api/security/sessions`)).json();
+    const sessions = await (await readSessionControls(context.request, base)).json();
     expect(JSON.stringify(sessions)).not.toContain('"token"');
     expect(
       (
@@ -101,7 +102,7 @@ test("admin enrollment, session proof, backup recovery and self-session controls
         })
       ).status(),
     ).toBe(200);
-    expect((await older.request.get(`${base}/api/security/sessions`)).status()).toBe(401);
+    expect((await readSessionControls(older.request, base)).status()).toBe(401);
   } finally {
     await older.close();
   }

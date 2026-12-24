@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useSyncExternalStore } from "react";
+import { usePathname } from "next/navigation";
 import { purgeLegacySearchHistory } from "@/core/search/history";
 import type { ReactNode } from "react";
 import { QueryProvider } from "./RootQueryProvider";
@@ -23,6 +24,7 @@ type ClientProvidersProps = {
 };
 
 export default function ClientProviders({ children, nonce }: ClientProvidersProps) {
+  const homepage = usePathname() === "/";
   useEffect(() => {
     purgeLegacySearchHistory();
   }, []);
@@ -44,7 +46,13 @@ export default function ClientProviders({ children, nonce }: ClientProvidersProp
       ) : (
         <QueryProvider key={transition.version}>
           <ThemeProvider attribute="class" forcedTheme="light" enableSystem={false} nonce={nonce}>
-            <LazyMotion features={loadMotionFeatures}>{children}</LazyMotion>
+            {/* The homepage uses desktop-only GSAP, not Framer Motion. Mount
+                LazyMotion on other routes so navigation still loads its features. */}
+            {homepage ? (
+              children
+            ) : (
+              <LazyMotion features={loadMotionFeatures}>{children}</LazyMotion>
+            )}
             <Toaster position="bottom-right" richColors />
           </ThemeProvider>
         </QueryProvider>
